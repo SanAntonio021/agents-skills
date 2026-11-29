@@ -37,7 +37,7 @@ Proxy 或 Edge 重启会清空 task、token、归属、session 和 ref；浏览�
 
 ## 维护和版本切换
 
-常规前检复用浏览器身份、端口和协议能力均通过检查的 `existing` Broker，空闲时也保留连接。`check-deps` 的 `brokerVersion` 是当前前检脚本对应的版本，`runningBrokerVersion` 是健康接口返回的运行版本。两者不同时，以运行版本实际声明的能力为准。任务需要的能力缺失时，报告版本差异及缺少的能力。
+常规前检复用浏览器身份、端口和协议能力均通过检查的在用 Broker，空闲时也保留连接。`check-deps` 的 `brokerVersion` 是当前前检脚本对应的版本，`runningBrokerVersion` 是健康接口返回的运行版本。两者不同时，以运行版本实际声明的能力为准。任务需要的能力缺失时，报告版本差异及缺少的能力。
 
 修改和回归测试使用 `tests/run-integration.mjs` 的隔离进程与模拟 CDP。发布更新安装文件。验收用 `--status-only --no-probe` 和 `/health` 读回在用 Broker 的 PID 与 `lastHandshakeAt`，确认连接继续复用。新版本在 Broker 下次启动时加载。用户明确要求立即切换时，核对 PID、Broker 归属和任务状态，待活动任务与 Broker 自有标签全部清理后，切换一次到正式安装副本。Edge 可能要求授权这条新连接。旧协议按[迁移指南](migration-dual-proxy.2.md#旧-proxy-处理)处理。
 

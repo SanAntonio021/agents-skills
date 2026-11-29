@@ -49,6 +49,39 @@ test('managed browser identity requires the exact profile and debugging port', (
   assert.equal(
     commandMatchesManagedEdge(
       '"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" ' +
+        '--no-default-browser-check --no-first-run --remote-debugging-port=9222 ' +
+        '--user-data-dir="C:\\Users\\Example\\managed-edge-profile" --restore-last-session --restart',
+      profilePath,
+    ),
+    true,
+  );
+  assert.equal(
+    commandMatchesManagedEdge(
+      '"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" ' +
+        '--remote-debugging-port=9222 "--user-data-dir=C:\\Users\\Example\\managed-edge-profile"',
+      profilePath,
+    ),
+    true,
+  );
+  assert.equal(
+    commandMatchesManagedEdge(
+      '"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" ' +
+        '--remote-debugging-port=9222 --user-data-dir="C:\\Users\\Example\\managed-edge-profile-other"',
+      profilePath,
+    ),
+    false,
+  );
+  assert.equal(
+    commandMatchesManagedEdge(
+      '"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" ' +
+        '--remote-debugging-port=92220 --user-data-dir="C:\\Users\\Example\\managed-edge-profile"',
+      profilePath,
+    ),
+    false,
+  );
+  assert.equal(
+    commandMatchesManagedEdge(
+      '"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe" ' +
         '--user-data-dir=C:\\Users\\Example\\daily-profile',
       profilePath,
     ),

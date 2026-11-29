@@ -286,11 +286,24 @@ export function getManagedEdgeProcesses(profilePath) {
   }
 }
 
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function commandHasFlagValue(commandLine, flag, value) {
+  const escapedFlag = escapeRegExp(flag);
+  const escapedValue = escapeRegExp(value);
+  const pattern = new RegExp(
+    `(?:^|\\s)(?:"${escapedFlag}=${escapedValue}"|${escapedFlag}="${escapedValue}"|${escapedFlag}=${escapedValue})(?=$|\\s)`,
+  );
+  return pattern.test(commandLine);
+}
+
 export function commandMatchesManagedEdge(commandLine, profilePath, cdpPort = managedEdgeCdpPort()) {
   const normalized = String(commandLine || '').toLowerCase().replaceAll('/', '\\');
   const normalizedProfile = path.resolve(profilePath).toLowerCase().replaceAll('/', '\\');
-  return normalized.includes(`--user-data-dir=${normalizedProfile}`) &&
-    normalized.includes(`--remote-debugging-port=${cdpPort}`) &&
+  return commandHasFlagValue(normalized, '--user-data-dir', normalizedProfile) &&
+    commandHasFlagValue(normalized, '--remote-debugging-port', String(cdpPort)) &&
     !normalized.includes('--type=');
 }
 

@@ -1868,14 +1868,19 @@ try {
       assert.doesNotMatch(legacy.toString('utf8'), /^WEB_ACCESS_BROWSER_MODE=/m);
       const before = await getHealth(instance.port);
       const connections = mock.totalConnections;
+      const managedCdpPort = await freePort();
+      const isolatedEnv = {
+        ...instance.env,
+        WEB_ACCESS_MANAGED_EDGE_CDP_PORT: String(managedCdpPort),
+      };
       const check = async () => {
-        const defaultMode = spawnNode([checkDepsScript, '--status-only', '--no-probe', '--json'], instance.env);
+        const defaultMode = spawnNode([checkDepsScript, '--status-only', '--no-probe', '--json'], isolatedEnv);
         assert.equal(await waitForExit(defaultMode, 30000), 1, `${defaultMode.stdoutText}\n${defaultMode.stderrText}`);
         const defaultReport = JSON.parse(defaultMode.stdoutText);
         assert.equal(defaultReport.status, 'managed_browser_start_required');
         assert.equal(defaultReport.browserMode, 'managed');
         assert.equal(defaultReport.controlProbe.skipped, true);
-        const child = spawnNode([checkDepsScript, '--mode', 'existing', '--status-only', '--no-probe', '--json'], instance.env);
+        const child = spawnNode([checkDepsScript, '--mode', 'existing', '--status-only', '--no-probe', '--json'], isolatedEnv);
         assert.equal(await waitForExit(child, 30000), 0, `${child.stdoutText}\n${child.stderrText}`);
         const report = JSON.parse(child.stdoutText);
         assert.equal(report.ready, true);

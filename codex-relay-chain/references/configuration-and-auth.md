@@ -277,7 +277,7 @@ CC Switch 的 `preserveCodexOfficialAuthOnSwitch = true` 只防止后续切换�
 provider key 直连也为 200；只有旧任务失败；旧任务报告的 URL 与当前转发目标不一致，或本地代理
 日志中没有对应失败请求。若同一 provider 的当前 key 直连也返回 401，再按 [key 覆盖检查](relay-modes-and-providers.md#5-处理-key-被旧值覆盖) 处理。
 
-需要保留历史继续工作时，优先使用 Codex 的同目录对话分叉：
+需要保留历史继续工作时，优先使用 Codex 的同目录对话分叉（以下 `fork_thread` / `same-directory` / `wait_threads` 工具名适用于 Codex 原生子任务环境）：
 
 - 只有用户已经授权新任务或分叉时才执行；否则先说明判断并询问。
 - `fork_thread` 使用 `same-directory`，不是 Git branch，也不创建 worktree，也不复制项目文件。
@@ -286,3 +286,9 @@ provider key 直连也为 200；只有旧任务失败；旧任务报告的 URL �
 - 用 `wait_threads` 验证子任务完成且没有认证错误；需要时为子任务设置可识别标题。
 - 不反复重试已确认失效的旧任务。只有用户明确要求保留旧任务 ID 并接受中断其他活动任务时，才考虑
   完全重启 Codex Desktop；重启也不保证清除持久化的任务上下文。
+
+#### T3 Code 的已有 Codex 配置
+
+- `setupMode: "existing"` 使用已有 Codex 配置。未设置 `homePath`、`shadowHomePath`，且继承或实例环境中的 `CODEX_HOME` 未改向时，通常使用 `%USERPROFILE%\.codex`。T3 Code 管理经 stdio 通信的 `codex app-server` 运行会话，启动参数仍可能覆盖文件配置。
+- CC Switch 将远端供应商配置写入文件后，先用新会话核对实际线路，已有运行会话仍使用旧配置时再按已有授权重载 T3 Code（模型列表仍为旧值时再按需刷新并核对）。客户端固定连接 CC Switch 本地代理时，按现有链路模式核对代理路由与日志。
+- 重载后只有原对话失败时，结合当前线路、新会话结果及具体错误分别核对 HTTP 401、供应商上下文不匹配与加密内容错误，不仅凭旧对话失败改写当前有效 key。`modelProviderMismatch` 可按当前版本支持使用 T3 Code 原生 Fork；加密思考或压缩记录错误（如 `invalid_encrypted_content`）在原生 Fork 后仍复现时，用必要的文本交接开启新对话再验证续聊。

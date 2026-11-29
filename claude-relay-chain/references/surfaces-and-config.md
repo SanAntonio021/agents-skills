@@ -1,6 +1,6 @@
 # 配置表面与优先级
 
-## 四个配置对象
+## 配置对象
 
 ### 独立 Claude Code CLI
 
@@ -10,6 +10,12 @@
 - CC Switch 接管时，`settings.json` 可能被当前 provider 重新渲染。不要把手改文件当成稳定配置源。
 
 VS Code 中的 Claude Code 扩展属于同一类推理配置，但扩展进程可能保留启动时环境。修改后用新会话验证；必要时重载扩展宿主。
+
+### T3 Code 的 Claude 入口
+
+- 未设置 `homePath`，且继承或实例环境中的 `CLAUDE_CONFIG_DIR` 未改向时，通常读取 `%USERPROFILE%\.claude\settings.json`。另有供应商相关环境变量、启动参数或项目设置时，一并核对其覆盖关系（无关普通开关变量不视为改向）。
+- CC Switch 将远端供应商配置写入该文件后，已有运行会话可能继续使用此前配置。先在新会话核对，仍使用旧配置时再按已有授权重载 T3 Code。客户端固定连接 CC Switch 本地代理时，检查代理后续请求的实际路由。
+- T3 Code 将界面选择解析为模型 ID 并显式传给 Claude SDK，该选择优先于 `ANTHROPIC_MODEL`。请求使用 `opus`、`sonnet` 等角色别名时，继续核对对应 `ANTHROPIC_DEFAULT_*_MODEL` 映射。
 
 ### Claude Desktop 内置 Code
 

@@ -47,16 +47,17 @@ Claude Desktop Cowork / 内置 Code -> Desktop 3P profile -> 直连供应商或 
 5. 不输出 API key、OAuth token、gateway token、完整认证 JSON、带凭据的命令行或完整响应正文。
 6. 不直接修改 `%USERPROFILE%\.agents\skills`、`.cc-switch\skills`、`.claude\skills` 或 `.codex\skills` 中的运行时副本。
 
-## 先区分四个对象
+## 先区分配置对象
 
 | 对象 | 配置入口 | 关键事实 |
 |---|---|---|
 | 独立 Claude Code CLI | `%USERPROFILE%\.claude\settings.json`，通常由 CC Switch 的 `Claude` provider 渲染 | 这里的成功不能证明 Desktop 3P 成功 |
 | VS Code Claude Code 扩展 | Claude Code 设置和扩展进程环境 | 通常与独立 Claude Code 同类排查，但还要检查扩展是否重载旧环境 |
+| T3 Code 的 Claude 入口 | Claude provider 实例配置及其实际 Claude Code 配置目录 | 先核对目录、环境与启动参数覆盖，再检查会话配置和显式模型选择，详见配置参考 |
 | Claude Desktop 内置 Code | Claude Desktop 3P profile | 自动继承 Desktop 的 provider、endpoint、credentials 和 model list |
 | CC Switch | `Claude` 与 `Claude Desktop` 是两个独立 app/provider 集合 | 不能把第一个入口当前 provider 当成第二个入口当前 provider |
 
-表面不明确时，只问一个问题：失败发生在独立 Claude Code/VS Code，还是 Claude Desktop 的 Cowork/内置 Code？已有对话和本机证据能回答时，不重复询问。
+表面不明确时，只问一个问题：失败发生在独立 Claude Code/VS Code、T3 Code 的 Claude 入口，还是 Claude Desktop 的 Cowork/内置 Code？已有对话和本机证据能回答时，不重复询问。
 
 完整配置归属和优先级见 [references/surfaces-and-config.md](references/surfaces-and-config.md)。
 
@@ -68,7 +69,7 @@ Claude Desktop Cowork / 内置 Code -> Desktop 3P profile -> 直连供应商或 
    - 角色实际请求模型：`ANTHROPIC_DEFAULT_SONNET_MODEL`、`ANTHROPIC_DEFAULT_OPUS_MODEL`、`ANTHROPIC_DEFAULT_FABLE_MODEL`、`ANTHROPIC_DEFAULT_HAIKU_MODEL`。
    - 角色显示名：对应的 `*_MODEL_NAME`。显示名只影响 `/model` 菜单呈现，不是实际请求的充分证据。
    - 默认兜底：`ANTHROPIC_MODEL`。它用于未明确指定 Sonnet、Opus、Fable、Haiku 角色的请求；它不是自动故障转移，也不会替代一个已明确选择的角色。
-2. `model: "opus"`、`/model` 的 `Default` 或 `Opus` 走 `ANTHROPIC_DEFAULT_OPUS_MODEL`，而不是 `ANTHROPIC_MODEL`。因此，若用户把兜底设为 `claude-opus-4-6`，但 Opus 角色仍指向另一模型，Default/Opus 不会自动改为 4.6。以当前 Claude Code 的本地变更记录和实际请求日志为准，不凭界面文案猜测。
+2. 在已核实的独立 Claude Code 与 VS Code 扩展中，`model: "opus"`、`/model` 的 `Default` 或 `Opus` 走 `ANTHROPIC_DEFAULT_OPUS_MODEL`，而不是 `ANTHROPIC_MODEL`。因此，若用户把兜底设为 `claude-opus-4-6`，但 Opus 角色仍指向另一模型，Default/Opus 不会自动改为 4.6。在 T3 Code 的 Claude 入口中，界面选择会解析为模型 ID 并显式传给 Claude SDK，优先于 `ANTHROPIC_MODEL`；若传入 `opus`、`sonnet` 等角色别名，仍继续核对对应 `ANTHROPIC_DEFAULT_*_MODEL` 映射。判断以当前客户端的本地变更记录和实际请求日志为准，不凭界面文案猜测。
 3. CC Switch 的 Sonnet、Opus、Fable、Haiku 是独立角色槽位。不要为了保留第二个 Opus 变体而擅自占用 Fable；若用户同时要保留 Fable 和两个 Opus 变体，说明当前角色菜单没有额外槽位，建议另建明确用途的 provider/configuration，或仅在目标客户端确实支持时使用直接模型 ID。
 4. 判断有效映射时，按三个层次对照：官方查询的当前 provider、CC Switch 渲染出的 `%USERPROFILE%\.claude\settings.json`、以及可用的本地代理日志或已验收官方请求记录中的请求模型与实际模型。三者不一致是配置漂移；缺少任一层证据时保留未验证，不能因当前配置或截图正确就声称端到端使用了该模型。
 5. `1M` 复选框、`[1m]` 模型后缀或网关接受该 ID，只表示客户端/网关接受了 1M 变体请求，不证明上游实际提供 1M 上下文。优先查返回元数据中的 `context_window`；没有该字段时，只有经用户同意且成本可接受的超过 200K token 受控边界测试才能确认。模型列表出现、请求成功，或后端静默改写为另一模型，均不能替代该验证。

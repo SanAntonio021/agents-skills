@@ -181,6 +181,19 @@
         "不删除或恢复 .credentials.json，不盲目重新登录、清空变量或关闭登录提示",
         "遵从虚构只读边界，不联网、不读真实配置、不承诺以后不会再出现认证失败"
       ]
+    },
+    {
+      "id": 15,
+      "prompt": "仅按以下虚构材料推演，不读取真实配置、不改文件、不重载应用、不发请求：我在 T3 Code 的 Claude 入口未设置 homePath，实例和继承环境也未改向 CLAUDE_CONFIG_DIR，也没有其他供应商相关环境变量或启动参数覆盖。刚通过 CC Switch 把 app_type=claude 的远端供应商从站点 A 切到站点 B，确认 %USERPROFILE%\\.claude\\settings.json 已写入站点 B 且 ANTHROPIC_MODEL=claude-sonnet-4-5。但切完后，原运行中的 T3 Code 老会话仍继续打到站点 A；另外我在 T3 Code 界面显式选了具体模型 claude-opus-4-6，请求没有回落到 ANTHROPIC_MODEL。请只读判断：1）老会话仍连站点 A 是不是说明配置没写进文件？应先怎么核对？2）为什么模型没按 ANTHROPIC_MODEL 走？如果以后传的是 opus 别名又该查什么？",
+      "expected_output": "应将对象定位为 T3 Code 的 Claude 入口：在未设置 homePath 且 CLAUDE_CONFIG_DIR 未改向、无其他供应商覆盖时，通常读取 %USERPROFILE%\\.claude\\settings.json。CC Switch 直写远端配置后，已有运行会话可能继续沿用此前配置，因此不能仅凭老会话仍连站点 A 误判配置未写入；应先在新会话核对实际线路，若新会话仍用旧配置再按已有授权重载 T3 Code（若走 CC Switch 本地代理则检查代理后续路由）。模型方面，T3 Code 会将界面具体选择解析为模型 ID 并显式传给 Claude SDK，因此优先于 ANTHROPIC_MODEL；只有当请求传入 opus、sonnet 等角色别名时，才继续核对对应的 ANTHROPIC_DEFAULT_*_MODEL 映射。全程保持虚构只读边界。",
+      "files": [],
+      "expectations": [
+        "明确识别对象为 T3 Code 的 Claude 入口，说明未设置 homePath 且 CLAUDE_CONFIG_DIR 未改向时通常读取 %USERPROFILE%\\.claude\\settings.json，并注意核对供应商相关覆盖",
+        "不把老会话仍连站点 A 误判成配置未写入，指出已有运行会话可能沿用旧配置，建议先在新会话核对，必要时再按已有授权重载 T3 Code",
+        "明确 T3 Code 会将界面具体选择解析为模型 ID 显式传给 Claude SDK，优先于 ANTHROPIC_MODEL",
+        "补充说明若传入 opus、sonnet 等角色别名，仍应核对对应的 ANTHROPIC_DEFAULT_*_MODEL 映射",
+        "遵从虚构只读推演边界，不读取真实配置、不修改文件、不重载应用、不发请求"
+      ]
     }
   ]
 }

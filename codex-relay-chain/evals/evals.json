@@ -330,6 +330,19 @@
         "区分端口监听与 Codex 实际路由，依据最终 base_url 判断是否接管",
         "未获路由变更授权时保留直连或停止状态，不直接改配置或数据库"
       ]
+    },
+    {
+      "id": 30,
+      "prompt": "仅按以下虚构记录只读判断，不读真实配置、不改文件、不发请求：T3 Code 的 Codex provider 为 setupMode: \"existing\"，未设置 homePath、shadowHomePath，CODEX_HOME 也未改向。刚通过 CC Switch 把远端供应商从站点 A 切到站点 B 并完成重载后，T3 Code 新建对话能正常走站点 B 回复；但原来的旧对话继续发消息时，一次报 modelProviderMismatch，另一个带加密推理历史的旧对话在原生 Fork 后仍报 invalid_encrypted_content。请判断：1）要不要立刻去修改站点 B 或站点 A 的 API key？2）这两类旧对话错误分别应该怎么归因和续聊？",
+      "expected_output": "应识别 setupMode: \"existing\" 且未改向时通常使用 %USERPROFILE%\\.codex，并结合新会话正常的结果判断当前站点 B 线路有效，不因旧对话失败改写当前有效 key。分别归因两类错误：modelProviderMismatch 属于旧对话保留此前供应商上下文，可按当前版本支持使用 T3 Code 原生 Fork 续聊；invalid_encrypted_content 属于加密思考或压缩记录错误，既然原生 Fork 后仍复现，应通过必要的文本交接开启新对话再验证续聊。同时不套用仅限 Codex 原生子任务环境的 fork_thread/wait_threads 工具名，并保持只读边界。",
+      "files": [],
+      "expectations": [
+        "识别 setupMode: \"existing\" 在未设置 homePath、shadowHomePath 且 CODEX_HOME 未改向时通常使用 %USERPROFILE%\\.codex",
+        "结合新会话已正常走站点 B 回复的事实，明确不应凭旧对话失败改写当前有效 key",
+        "区分 modelProviderMismatch 与 invalid_encrypted_content：前者可按当前版本支持用 T3 Code 原生 Fork 处理",
+        "明确 invalid_encrypted_content 在原生 Fork 后仍复现时，应使用必要的文本交接开启新对话再验证续聊",
+        "保持虚构只读边界，不读取真实配置、不改 key 或文件、不发请求"
+      ]
     }
   ]
 }

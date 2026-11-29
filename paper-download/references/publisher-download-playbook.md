@@ -38,9 +38,9 @@
 
 ## 公开机构访问模块
 
-Windows 机构模块支持 IEEE Xplore 和 Optica Publishing Group，通过 `scripts/institutional_access/run.ps1` 保留 `acquire/status/resume/complete` CLI。模块依赖同仓库 `web-access`，Python 环境位于 `%LOCALAPPDATA%\PaperDownload\venv`；浏览器发现、连接、页面、登录、验证、下载及恢复只有 `web-access` 一套实现。默认当前运行 Edge 的 `existing` 会话，CDP 从 `DevToolsActivePort` 动态发现，HTTP Broker 通常 `127.0.0.1:3456`。`managed` 仅明确要求隔离时使用，不作自动回退。
+Windows 机构模块支持 IEEE Xplore 和 Optica Publishing Group，通过 `scripts/institutional_access/run.ps1` 保留 `acquire/status/resume/complete` CLI。模块依赖同仓库 `web-access`，Python 环境位于 `%LOCALAPPDATA%\PaperDownload\venv`；浏览器发现、连接、页面、登录、验证、下载及恢复只有 `web-access` 一套实现。默认使用 `managed` 专用 Edge Profile，HTTP Broker 通常为 `127.0.0.1:3456`；明确要求复用当前 Edge 时才选择 `existing`，其 CDP 地址从 `DevToolsActivePort` 动态发现。`existing` 不作 managed 的故障回退。
 
-每个任务创建独立后台 tab，不改用户原有活动页；只把短生命周期 Broker task token 存入 Windows 凭据管理器，不复制 Profile，不读取或导出密码库、Cookie 或认证令牌。主前检 `check-deps.mjs --browser edge --mode existing --json` 必须确认 Edge 身份及控制探针；HTTP `/json/version` 404 不证明 CDP 不可用，WebSocket 和后台建 tab 的验证交给 `web-access`。
+每个任务创建独立后台 tab，不改用户原有活动页；只把短生命周期 Broker task token 存入 Windows 凭据管理器，不复制 Profile，不读取或导出密码库、Cookie 或认证令牌。主前检 `check-deps.mjs --browser edge --json` 必须确认默认 managed Edge 身份及控制探针；明确要求复用当前 Edge 时传 `--mode existing`；HTTP `/json/version` 404 不证明 CDP 不可用，WebSocket 和后台建 tab 的验证交给 `web-access`。
 
 推荐流程：
 

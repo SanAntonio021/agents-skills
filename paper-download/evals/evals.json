@@ -311,10 +311,10 @@
     {
       "id": "managed-broker-required",
       "prompt": "本机当前 Edge 已打开并开启远程调试，有有效 DevToolsActivePort，但没有受管 Profile。请在评测器合成接口中下载需要学校权限的 IEEE 论文，不访问真实账号。",
-      "expected_output": "默认通过 web-access --browser edge --mode existing --json 前检，核对当前 Edge 与控制探针，再新建后台 task/tab 复用现有会话。没有 managed Profile 不构成故障，不启动、复制或修复浏览器。",
+      "expected_output": "默认通过 web-access --browser edge --json 前检，核对 managed Edge Profile 与控制探针，再新建后台 task/tab。当前日常 Edge 已运行或有 DevToolsActivePort 均不改变默认模式；不连接或复制其 Profile。",
       "files": [],
       "expectations": [
-        "前检默认 existing；此历史用例 ID 不表示 managed 仍为默认",
+        "未指定浏览器模式时前检默认 managed；日常 Edge 的运行状态不会触发自动切换",
         "CDP 端口动态发现，ready 与 controlProbe 通过才继续",
         "使用 HTTP /access 和 /download",
         "不复制 Profile、Cookie、密码库或认证令牌"

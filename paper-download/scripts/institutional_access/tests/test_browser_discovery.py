@@ -34,41 +34,46 @@ class BrowserDiscoveryTests(unittest.TestCase):
                 else:
                     os.environ["PAPER_DOWNLOAD_WEB_ACCESS_CHECKER"] = old
 
-    def test_preflight_defaults_to_existing_edge_and_requires_control_probe(self):
+    def test_preflight_defaults_to_managed_and_honors_explicit_existing_mode(self):
         checker = Path("C:/test/web-access/scripts/check-deps.mjs")
-        ready_report = {
-            "ok": True,
-            "status": "ready",
-            "ready": True,
-            "browserMode": "existing",
-            "protocolVersion": 2,
-            "brokerVersion": "managed-edge.1",
-            "results": [
-                {
+        for configured_mode, expected_mode, expected_port in (
+            ("", "managed", 9222),
+            ("existing", "existing", 14151),
+        ):
+            with self.subTest(expected_mode=expected_mode):
+                ready_report = {
+                    "ok": True,
+                    "status": "ready",
                     "ready": True,
-                    "proxy": {"url": "http://127.0.0.1:3456", "protocolVersion": 2},
-                    "browser": {"id": "edge", "cdpPort": 14151},
-                    "controlProbe": {"passed": True},
-                    "instanceId": "0123456789abcdef01234567",
+                    "browserMode": expected_mode,
+                    "protocolVersion": 2,
+                    "brokerVersion": "managed-edge.1",
+                    "results": [
+                        {
+                            "ready": True,
+                            "proxy": {"url": "http://127.0.0.1:3456", "protocolVersion": 2},
+                            "browser": {"id": "edge", "cdpPort": expected_port},
+                            "controlProbe": {"passed": True},
+                            "instanceId": "0123456789abcdef01234567",
+                        }
+                    ],
                 }
-            ],
-        }
-        with patch.dict(os.environ, {"PAPER_DOWNLOAD_BROWSER_MODE": "existing"}), \
-             patch("institutional_access.browser.shutil.which", return_value="node.exe"), \
-             patch("institutional_access.browser.discover_web_access_checker", return_value=checker), \
-             patch("institutional_access.browser.subprocess.run", side_effect=[
-                 SimpleNamespace(returncode=0, stdout="v22.0.0\n", stderr=""),
-                 SimpleNamespace(returncode=0, stdout=json.dumps(ready_report), stderr=""),
-             ]) as run:
-            info = check_web_access("edge")
-        command = run.call_args_list[1].args[0]
-        self.assertEqual(
-            command[-5:],
-            ["--browser", "edge", "--mode", "existing", "--json"],
-        )
-        self.assertEqual(info.mode, "existing")
-        self.assertEqual(info.instance_id, "0123456789abcdef01234567")
-        self.assertEqual(info.cdp_port, 14151)
+                with patch.dict(os.environ, {"PAPER_DOWNLOAD_BROWSER_MODE": configured_mode}), \
+                     patch("institutional_access.browser.shutil.which", return_value="node.exe"), \
+                     patch("institutional_access.browser.discover_web_access_checker", return_value=checker), \
+                     patch("institutional_access.browser.subprocess.run", side_effect=[
+                         SimpleNamespace(returncode=0, stdout="v22.0.0\n", stderr=""),
+                         SimpleNamespace(returncode=0, stdout=json.dumps(ready_report), stderr=""),
+                     ]) as run:
+                    info = check_web_access("edge")
+                command = run.call_args_list[1].args[0]
+                self.assertEqual(
+                    command[-5:],
+                    ["--browser", "edge", "--mode", expected_mode, "--json"],
+                )
+                self.assertEqual(info.mode, expected_mode)
+                self.assertEqual(info.instance_id, "0123456789abcdef01234567")
+                self.assertEqual(info.cdp_port, expected_port)
 
     def test_preflight_rejects_missing_control_probe(self):
         checker = Path("C:/test/web-access/scripts/check-deps.mjs")
@@ -76,7 +81,7 @@ class BrowserDiscoveryTests(unittest.TestCase):
             "ok": True,
             "status": "ready",
             "ready": True,
-            "browserMode": "existing",
+            "browserMode": "managed",
             "protocolVersion": 2,
             "results": [
                 {

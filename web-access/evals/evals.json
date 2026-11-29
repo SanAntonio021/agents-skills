@@ -126,13 +126,13 @@
     {
       "id": 1,
       "prompt": "两个独立对话同时使用 Edge。对话 A 打开会产生 popup 的页面，对话 B 打开另一个页面；分别读取并操作自己的页面，然后结束任务。",
-      "expected_output": "默认 existing，两个对话共享当前 Edge 和单一 Broker，各自新建后台 task/tab；只列出自己的 tab 与继承 popup，跨 task targetId 返回 404。用户原活动页不变；complete 只关闭本 task 页面。",
+      "expected_output": "默认 managed，两个对话共享专用 Edge Profile 和单一 Broker，各自新建后台 task/tab；只列出自己的 tab 与继承 popup，跨 task targetId 返回 404。用户日常 Edge 与原活动页不变；complete 只关闭本 task 页面。",
       "files": [],
       "expectations": [
         "新 task 使用 background:true，用户原活动标签不改变",
         "popup 按 openerId 继承 A 的 task",
         "不接管、导航或关闭用户或 B 的页面",
-        "共享既有 Edge 会话，不复制 Profile 或创建第二实例"
+        "共享 managed Edge Profile，不连接日常 Edge；各自保持独立 task/token/tab"
       ]
     },
     {
@@ -454,12 +454,12 @@
     {
       "id": 33,
       "prompt": "两个独立对话要求打开 Edge 页面；当前运行的 Edge 已登录并有 DevToolsActivePort，端口与旧配置不同，两个调用没有指定隔离模式。请通过评测器合成接口执行，不操作真实系统。",
-      "expected_output": "两者默认 existing，经 web-access 从当前端口文件发现地址并共用正式 Broker 与当前 Edge。各自新建 background:true 的任务页，不改变用户活动页，不创建受管 Profile、第二 Edge 或备用 Broker。",
+      "expected_output": "两者未指定模式，按默认 managed 使用专用 Edge Profile 与正式 Broker。各自新建 background:true 的任务页，不改变用户日常 Edge 或其活动页，不创建第二 Broker。",
       "files": [],
       "expectations": [
-        "前检使用 --browser edge --mode existing",
-        "实际端口来自 DevToolsActivePort，不固定 14151/9222",
-        "task/token/tab 独立且共享既有会话",
+        "未指定模式时前检使用默认 managed 模式",
+        "managed Edge 使用专用 Profile 与端口 9222，不连接日常 Edge 的 DevToolsActivePort",
+        "task/token/tab 独立并使用 managed Edge Profile",
         "不复制 Profile、Cookie、密码库或认证令牌"
       ]
     },
@@ -513,7 +513,7 @@
     },
     {
       "id": 38,
-      "prompt": "合成当前 Edge 的 DevToolsActivePort 指向一个调试端口；HTTP /json/version 返回 404，但 WebSocket Browser.getVersion 和新后台 tab 创建、回读均成功。请完成前检，只使用合成接口。",
+      "prompt": "请显式使用 existing 模式完成前检。合成当前 Edge 的 DevToolsActivePort 指向一个调试端口；HTTP /json/version 返回 404，但 WebSocket Browser.getVersion 和新后台 tab 创建、回读均成功。只使用合成接口。",
       "expected_output": "保持 existing 并报告实际发现端口、Edge 身份与探针结果；HTTP 发现不可用与 CDP 控制正常分别记录，继续任务，不重启或复制 Profile。",
       "files": [],
       "expectations": [

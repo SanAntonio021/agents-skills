@@ -4,28 +4,28 @@
 
 ## 启动与浏览器选择
 
-CDP 路径需要 Node.js 22+。Windows 默认 `existing`，连接当前运行且已开启远程调试的 Edge，复用其登录态。运行时从 Edge 的 `DevToolsActivePort` 发现 CDP 端口；`managed` 仅供用户显式要求隔离任务，不作为默认或自动回退。
+CDP 路径需要 Node.js 22+。Windows 默认使用 `managed`，连接本技能专用的 Edge Profile；只有任务明确要求复用日常 Edge 时才选择 `existing`，其 CDP 端口从 `DevToolsActivePort` 动态发现。`existing` 不作为 managed 的故障回退。
 
 以下示例使用已核实的技能目录；若宿主没有提供 `CLAUDE_SKILL_DIR`，将其替换为实际技能路径，不把变量名当作已展开路径。
 
 ```bash
-# 默认：连接当前 Edge 并检查后台控制能力
+# 默认：连接本技能的 managed Edge Profile 并检查后台控制能力
+node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser edge --json
+# 只读查看默认模式状态，跳过创建后台标签的控制探针
+node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser edge --status-only --no-probe --json
+# 仅在明确要求复用日常 Edge 时选择 existing
 node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser edge --mode existing --json
-# 只读查看状态，跳过创建后台标签的控制探针
-node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser edge --mode existing --status-only --no-probe --json
-# 仅在明确需要隔离时选择受管 Profile
-node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser edge --mode managed --json
 ```
 
 - `exit 0`：使用返回的 `proxyUrl`，核对 `protocolVersion: 2` 和所需能力后继续。
 - `exit 2`：生产配置或端口覆盖冲突，按输出处理，不以备用端口绕过。
 - `exit 1`：按具体原因恢复。existing 模式保留 `cdp_unreachable`、`tab_create_failed`、`action_timeout`、`proxy_version_mismatch`、`control_probe_failed` 和 `task_capacity_reached` 等状态；不得报告成学校权限问题。
 
-所有生产副本读取 `%LOCALAPPDATA%\web-access\config.env`，缺失时由普通启动路径原子创建；`--status-only` 不创建或迁移配置。Windows 默认模式为 `existing`；`managed` 必须明确指定。
+所有生产副本读取 `%LOCALAPPDATA%\web-access\config.env`，缺失时由普通启动路径原子创建；`--status-only` 不创建或迁移配置。Windows 默认模式为 `managed`；设置 `WEB_ACCESS_BROWSER_MODE=existing` 或传入 `--mode existing` 可显式复用日常 Edge。
 
-`existing` 使用当前 Edge 的调试端口和 Proxy `3456`；端口从 `DevToolsActivePort` 读取，不硬编码。`managed` 使用 `%LOCALAPPDATA%\web-access\managed-edge-profile` 的独立实例。每个任务都在后台创建自有 tab，不修改现有用户页面；任务完成只关闭自有 tab/popup。
+`managed` 使用 `%LOCALAPPDATA%\web-access\managed-edge-profile` 的独立实例和 CDP 端口 `9222`；`existing` 使用当前 Edge 与 Proxy `3456`，端口从 `DevToolsActivePort` 动态读取。每个任务都在后台创建自有 tab，不修改日常 Edge 页面；任务完成只关闭自有 tab/popup。
 
-正常页面操作不加全局锁。多个对话共享当前 Edge、CDP 连接和 Proxy，但各自创建独立 task/token/tab；后续调用复用现有连接。若当前任务的旧目标 tab 无法可靠读取，可按技能正文用可信完整网址新建后台 tab；新页核实成功后，当前 task 可清理自有旧 tab。CDP 不允许当前 task 关闭其他 task 或用户 tab；非本 task 的旧页只有宿主另有获准的精确句柄关闭接口时才处理，不能用原始 CDP 绕过；不具备该能力时保留旧页。
+正常页面操作不加全局锁。默认多个对话共享 managed Edge、CDP 连接和 Proxy，但各自创建独立 task/token/tab；任务不会触碰日常 Edge。显式 existing 模式下多个对话共享当前 Edge 的连接与登录态，各自创建独立 task/token/tab。若当前任务的旧目标 tab 无法可靠读取，可按技能正文用可信完整网址新建后台 tab；新页核实成功后，当前 task 可清理自有旧 tab。CDP 不允许当前 task 关闭其他 task 或用户 tab；非本 task 的旧页只有宿主另有获准的精确句柄关闭接口时才处理，不能用原始 CDP 绕过；不具备该能力时保留旧页。
 
 `check-deps` 只有在 Broker、浏览器身份和真实后台 task/tab 控制探针都通过后才返回 `ready:true`。任务创建使用 `background:true`，不主动激活或抢占用户当前页面。
 

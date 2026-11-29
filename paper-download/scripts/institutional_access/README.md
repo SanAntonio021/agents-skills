@@ -9,7 +9,7 @@ library readback passes.
 
 The module does not capture, return, log or store school passwords, browser
 passwords, cookies or authorization headers, and does not copy browser profiles.
-Existing sessions stay inside the running Edge. A short-lived Broker task token
+In explicit existing mode, sessions stay inside the running Edge. The default managed profile is separate from the daily Edge. A short-lived Broker task token
 is kept in Windows Credential Manager to resume the same task; it is not a
 publisher login token.
 
@@ -63,21 +63,20 @@ Exit code 0 means completion, 2 means unfinished, and 1 means an input or depend
 
 ## Browser execution contract
 
-The default is the currently running Edge (`existing`), using its existing
-sessions. `web-access` discovers the current CDP endpoint from
-`DevToolsActivePort`; no CDP port is hard-coded. Its Edge HTTP Broker normally
-uses `127.0.0.1:3456`. The preflight command is:
+The default is the dedicated managed Edge profile, separate from the daily
+Edge session. Its CDP port is `9222`, and the Edge HTTP Broker normally uses
+`127.0.0.1:3456`. The default preflight command is:
 
 ```powershell
-node <web-access>\scripts\check-deps.mjs --browser edge --mode existing --json
+node <web-access>\scripts\check-deps.mjs --browser edge --json
 ```
 
-Require `ready:true`, the requested browser mode, Edge identity and a passed
-control probe before creating a task. An HTTP `/json/version` 404 alone does not
-mean CDP is unavailable: `web-access` verifies the WebSocket and background-tab
-control. `managed` is an explicit isolation option only, not a default or an
-automatic recovery path. This module never launches, repairs or reconnects a
-browser itself.
+Require `ready:true`, the managed Edge identity and a passed control probe before
+creating a task. Use `--mode existing` only when the task explicitly requires the
+currently running daily Edge, whose CDP endpoint is discovered from
+`DevToolsActivePort`. An HTTP `/json/version` 404 alone does not mean CDP is
+unavailable: `web-access` verifies the WebSocket and background-tab control.
+This module never launches, repairs or reconnects a browser itself.
 
 Each session has its own Broker task, token and new background tab. Do not
 navigate, close or adopt user-owned tabs. `complete` closes only task-owned pages;

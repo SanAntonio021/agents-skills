@@ -98,7 +98,7 @@ def check_web_access(browser: str | None = None) -> ProxyInfo:
     # Browser control lives in web-access. Default to the running daily Edge
     # (existing mode) so the task reuses the user's real login state; managed
     # stays available only when explicitly requested.
-    mode = (os.environ.get("PAPER_DOWNLOAD_BROWSER_MODE") or "existing").lower()
+    mode = (os.environ.get("PAPER_DOWNLOAD_BROWSER_MODE") or "managed").lower()
     if mode not in {"existing", "managed"}:
         raise BrowserError(
             "invalid_browser_mode",

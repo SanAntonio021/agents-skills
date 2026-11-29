@@ -1478,7 +1478,7 @@ async function main() {
     return;
   }
   const node = checkNode();
-  opts.mode = opts.mode || configInfo.config.WEB_ACCESS_BROWSER_MODE || 'existing';
+  opts.mode = opts.mode || configInfo.config.WEB_ACCESS_BROWSER_MODE || 'managed';
 
   let results;
   if (opts.mode === 'managed') {

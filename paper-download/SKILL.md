@@ -15,7 +15,7 @@ description: 获取、复用或导入论文 PDF 到 Zotero，先查已有条目�
 - Zotero 是默认文献库；未指定资料库时用个人库，不猜当前选中分类。论文沿用 [`zotero-workspace-library`](../zotero-workspace-library/SKILL.md) 确定的工作区集合；同一资料复用条目和附件，不按文章或检索任务复制分类。
 - 用户明确只要本地文件时按指定位置交付；要求项目副本时从 Zotero 导出。索引仅在用户要求或有效项目约定需要时维护，不默认创建 `paper_index.md`、引用账本或另一套 PDF 库。
 - 阅读复用已有笔记。文献本身的方法、结果、局限及原文位置留在 Zotero；当前文章的引用用途和待核问题留在工作区已有材料，不默认批量重做精读。
-- Windows 机构访问只复用用户已有合法权限；`web-access` 是唯一浏览器执行层，默认当前 Edge 的 `existing` 会话。常规登录、验证和下载按任务授权由该层处理，不复制 Profile，不读取或导出学校密码、浏览器密码库、Cookie 或认证令牌；真正短信、动态口令、刷脸或系统级验证才交还用户。
+- Windows 机构访问只复用用户已有合法权限；`web-access` 是唯一浏览器执行层，默认使用 `web-access` 的 managed Profile；任务明确要求时才使用 `existing` 复用当前 Edge。常规登录、验证和下载按任务授权由该层处理，不复制 Profile，不读取或导出学校密码、浏览器密码库、Cookie 或认证令牌；真正短信、动态口令、刷脸或系统级验证才交还用户。
 
 ## 目标版本
 
@@ -33,7 +33,7 @@ description: 获取、复用或导入论文 PDF 到 Zotero，先查已有条目�
    - 第三层：继续查作者主页、研究组主页、机构仓储、学科仓储和作者公开平台。取得可读且身份匹配的作者稿、排版稿或预印本时先保存并如实标记实际 `version`，同时保留 `official_status=pending`；只有用户明确只要出版社正式版时才停止非正式版本归档。
    - 每层至少检查一个独立入口；某一入口失败后继续下一个独立入口，直到获得已核验文件，或已记录所有可用渠道及具体阻塞原因。访问机构资源失败时，先核对实际登录态（页面是否显示机构名称或「Access provided by」字样），未登录或登录态已失效时按 `web-access` 重新完成机构登录再重试，不得在未确认登录态的情况下断言机构无订阅。未适配的助手、工具故障或页面访问检查不能当成学校无订阅。
    - 找到并核验目标版本即可停止扩渠道；若只找到其他版本，仍应按用户允许范围归档，并明确正式版是否待补，不能把“作者公开 PDF 已保存”写成“出版社正式版已取得”。
-4. **取得并核验 PDF**：先加载 `web-access`，再由其选择和执行具体论文页面及 PDF 的访问与下载；不得在技能外自行使用 HTTP 脚本、curl 或其他下载器试抓出版社入口。Windows 默认当前 Edge 的 `existing` 会话和本任务后台标签；“后台”指浏览器后台任务，不等于脱离会话的直接 HTTP 请求。公开、稳定且已确认的静态 PDF 也由 `web-access` 决定是否使用普通下载，不要求所有公开文件启动浏览器。机构模块消费 HTTP Broker 的 `/access` 与 `/download`，不重写浏览器或认证逻辑。搜索与公开元数据按 `web-access` 选择工具。IEEE Xplore 或 Optica 文章需要机构访问时，优先使用本技能的 [公开机构访问模块](scripts/institutional_access/README.md)。下载到本次任务暂存目录，按下文核验文件身份、可读性及版本。
+4. **取得并核验 PDF**：先加载 `web-access`，再由其选择和执行具体论文页面及 PDF 的访问与下载；不得在技能外自行使用 HTTP 脚本、curl 或其他下载器试抓出版社入口。Windows 默认使用本技能的 managed Edge Profile 和本任务后台标签；只有明确要求复用日常 Edge 时才选择 existing 模式；“后台”指浏览器后台任务，不等于脱离会话的直接 HTTP 请求。公开、稳定且已确认的静态 PDF 也由 `web-access` 决定是否使用普通下载，不要求所有公开文件启动浏览器。机构模块消费 HTTP Broker 的 `/access` 与 `/download`，不重写浏览器或认证逻辑。搜索与公开元数据按 `web-access` 选择工具。IEEE Xplore 或 Optica 文章需要机构访问时，优先使用本技能的 [公开机构访问模块](scripts/institutional_access/README.md)。下载到本次任务暂存目录，按下文核验文件身份、可读性及版本。
    - **验证页必须接续**：返回 `Please wait`、JavaScript 跳转、`checkjs.cfm`、登录页或 HTML 时，先记录实际响应，再通过 `web-access` 在同一任务浏览器页观察、等待脚本和跳转，并在工具允许范围内完成页面验证；核对页面变化和 PDF 入口后继续下载。不能只记录 `not_pdf` 就结束该入口，也不能反复直抓同一验证地址。真实用户接管、站点明确拒绝或工具限制按 `web-access` 处理，不能承诺所有验证都能自动通过。
    - **超时先查原状态**：工具超时、页面仍加载或出现 `.crdownload` 时，先检查同一任务页面、下载状态及输出文件，再按 `web-access` 的有界等待和重试规则接续。记录发生超时的层次；验证页未完成、传输超时、文件截断、浏览器控制失败及权限拒绝分别报告，不把它们统称超时或学校无订阅。当前入口确有阻塞后继续第 3 步的其他来源。
 5. **原生入库与回读**：本地文件通过 [下载归档入口](scripts/zotero_archive.py) 的 `--request` 提交，机构下载使用 `finalize --session --request`；两者调用同一公共身份定位和归档实现。指定 `--required-version` 保留请求版本，`--parent-key-source` 默认 `user`；只有 key 确实来自助手交接时才传 `assistant`。业务入口复核 PDF 身份，助手错 key 仅在同库唯一目标时纠正；输出原 key、采用的 key 和依据，错误条目及其附件、集合、标签、笔记、批注保持原样。用户冲突或无唯一目标返回 `identity_review_required`，先说明差异再询问。原操作未知或仍在运行时查询原编号；只有明确终止且确认零内容写入才可提交纠正后的新请求。`finalize` 在归档与回读通过后才执行既有 `complete`；入库成功而收尾失败时再次运行同一命令，只续做收尾。请求超时保留 operation 编号及有效文件，先 `operation status`，确认原操作结束后才 `operation resume`；不重放或切换 Connector。
@@ -45,7 +45,7 @@ description: 获取、复用或导入论文 PDF 到 Zotero，先查已有条目�
 
 Windows 机构模块支持 Python 3.10+、Node.js 22+、IEEE Xplore 和 Optica Publishing Group，依赖同仓库的 `web-access`。Python 环境位于 `%LOCALAPPDATA%\PaperDownload\venv`；短生命周期 Broker task token 保存在 Windows 凭据管理器，不是出版社认证令牌。模块只保留出版物识别、身份/PDF/版本验证与既有 CLI，入库使用 `zotero-workspace-library`，请求格式见其接口契约。
 
-默认前检 `check-deps.mjs --browser edge --mode existing --json`，由 `web-access` 从 `DevToolsActivePort` 发现当前 Edge 的实际 CDP 地址，连接 HTTP Broker（通常 `127.0.0.1:3456`）。每个任务新建后台 tab，保留用户原有活动页；收尾只关闭自有页，不停止 Broker 或 Edge。`managed` 仅显式隔离任务可用，不是默认或自动回退。模块不启动、探测修复或另接浏览器，不复制 Profile 或登录数据。HTTP `/json/version` 404 不等于 CDP 失败，控制判定和恢复交给 `web-access`。
+默认前检 `check-deps.mjs --browser edge --json`，由 `web-access` 准备 managed Edge Profile 并连接 HTTP Broker（通常 `127.0.0.1:3456`）。每个任务新建后台 tab，不操作用户日常 Edge；收尾只关闭自有页，不停止 Broker 或 Edge。只有明确要求复用当前 Edge 时才传 `--mode existing` 或设置 `PAPER_DOWNLOAD_BROWSER_MODE=existing`，该模式不会作为 managed 的故障回退。模块不启动、探测修复或另接浏览器，不复制 Profile 或登录数据。HTTP `/json/version` 404 不等于 CDP 失败，控制判定和恢复交给 `web-access`。
 
 同一 `--session` 一次只允许一个命令运行；并发调用返回会话占用，不并行操作同一页面。
 

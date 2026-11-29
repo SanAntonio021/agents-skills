@@ -119,7 +119,7 @@ curl -s -X POST "http://127.0.0.1:3456/v2/tabs/ID/action" \
 
 ## 旧 Proxy 处理
 
-所有生产副本统一读取 `%LOCALAPPDATA%\web-access\config.env`。Windows 默认 `existing`，复用当前 Edge；CDP 端口动态发现，不硬编码 `14151` 或 `9222`，Edge Broker 使用 `3456`。`managed` 仅显式隔离任务使用，不自动回退；不复制 Profile，不读取或导出 Cookie、密码库或认证令牌。不要让源码副本、CC Switch 副本或不同 Agent 目录各自创建生产 Broker。Broker 生产端口保持统一；临时端口仅供系统临时目录隔离根下显式 `WEB_ACCESS_TEST_MODE=1` 的测试。
+所有生产副本统一读取 `%LOCALAPPDATA%\web-access\config.env`。Windows 默认 `managed`，使用专用 Edge Profile 与 Broker `3456`；明确要求复用当前 Edge 时才选择 `existing`，并从 `DevToolsActivePort` 动态发现 CDP 端口。`existing` 不作为 managed 的故障回退；不复制 Profile，不读取或导出 Cookie、密码库或认证令牌。不要让源码副本、CC Switch 副本或不同 Agent 目录各自创建生产 Broker。Broker 生产端口保持统一；临时端口仅供系统临时目录隔离根下显式 `WEB_ACCESS_TEST_MODE=1` 的测试。
 
 启动过程先绑定 Proxy 端口，再连接浏览器 CDP。并发启动只有端口胜者能连接浏览器；收到 `EADDRINUSE` 的进程最多等待现有监听者就绪，并严格核验协议版本、浏览器、Proxy 端口、CDP 端口和 task 隔离能力。核验通过后退出，让调用方复用现有 Proxy；核验失败则失败关闭，不停止占用者、不改用备用端口。
 

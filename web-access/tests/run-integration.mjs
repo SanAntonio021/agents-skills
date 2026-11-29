@@ -1870,7 +1870,11 @@ try {
       const connections = mock.totalConnections;
       const check = async () => {
         const defaultMode = spawnNode([checkDepsScript, '--status-only', '--no-probe', '--json'], instance.env);
-        await waitForExit(defaultMode, 30000);
+        assert.equal(await waitForExit(defaultMode, 30000), 1, `${defaultMode.stdoutText}\n${defaultMode.stderrText}`);
+        const defaultReport = JSON.parse(defaultMode.stdoutText);
+        assert.equal(defaultReport.status, 'managed_browser_start_required');
+        assert.equal(defaultReport.browserMode, 'managed');
+        assert.equal(defaultReport.controlProbe.skipped, true);
         const child = spawnNode([checkDepsScript, '--mode', 'existing', '--status-only', '--no-probe', '--json'], instance.env);
         assert.equal(await waitForExit(child, 30000), 0, `${child.stdoutText}\n${child.stderrText}`);
         const report = JSON.parse(child.stdoutText);

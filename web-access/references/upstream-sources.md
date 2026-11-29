@@ -4,7 +4,7 @@
 - 状态：`confirmed`
 - 首次统一调查：`2026-08-06`
 - 最近来源登记审核：`2026-10-18`
-- 说明：以上游 v2.6.0 为来源基线的本地派生版；吸收联网策略、跨站 iframe/CDP、tab 管理与站点经验；当前本地 existing-edge.8 按已实施的有意变更复用正在运行的 Edge，动态发现 CDP 端口，后台独立 task/tab；managed 仅为显式隔离选项。登录分层处理、完整 PDF 下载和跨 iframe 交互是本地扩展，不改变上游接受基线。
+- 说明：以上游 v2.6.0 为来源基线的本地派生版；吸收联网策略、跨站 iframe/CDP、tab 管理与站点经验；当前默认使用 managed 专用 Edge Profile 和后台独立 task/tab；`existing-edge.8` 实现的日常 Edge 接入仍可通过显式模式使用，并动态发现 CDP 端口。登录分层处理、完整 PDF 下载和跨 iframe 交互是本地扩展，不改变上游接受基线。
 
 这里只记录外部上游 `skill`；论文、普通文档和模板不属于本机制。
 每周检查的最近观测与审核时间记录在 `reports/skill-upstream/state.json`。
@@ -33,7 +33,7 @@
 
 ### 已吸收
 
-- 吸收上游 v2.6.0 的联网策略、CDP 跨站 iframe 文本读取、tab 管理和站点经验机制；以已接受的 `d173a75978ceb2c63fa0b27f7408cd2bf7fe4310` 为行为参考，补充 iframe 隔离表达式执行和页面坐标点击，同时保留本地 Windows Edge、DevToolsActivePort 动态发现、Proxy 3456、后台 task/tab 隔离和回归测试架构。managed 仅显式隔离使用，不恢复旧固定 9222 默认。
+- 吸收上游 v2.6.0 的联网策略、CDP 跨站 iframe 文本读取、tab 管理和站点经验机制；以已接受的 `d173a75978ceb2c63fa0b27f7408cd2bf7fe4310` 为行为参考，补充 iframe 隔离表达式执行和页面坐标点击，同时保留显式 existing 模式连接本地 Windows Edge、DevToolsActivePort 动态发现、Proxy 3456、后台 task/tab 隔离和回归测试架构；Windows 默认使用 managed 独立 Profile 与端口 9222。
 
 ### 明确不吸收
 

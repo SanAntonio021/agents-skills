@@ -41,17 +41,17 @@ metadata:
 
 ## 当前 Edge 与并发
 
-Windows 默认连接当前运行的 Microsoft Edge（`existing`）：
+Windows 默认使用本技能专用的 `managed` Edge Profile；只有任务明确要求复用日常 Edge 时才选择 `existing`。
 
-- CDP 端口：启动时从 `DevToolsActivePort` 发现，不硬编码
+- CDP 端口 managed 模式使用 `9222`，existing 模式从 `DevToolsActivePort` 动态发现
 - Broker Proxy：`127.0.0.1:3456`
 
-每个任务在后台新建自己的 tab，不切换或修改用户其他页面；结束时关闭本任务创建的 tab/popup。若旧标签已被确定为本任务正在处理的目标页，且用户要求无法可靠读取时换页继续，则新页核实成功后关闭这一个旧目标标签，即使旧页网址读不出；必须用稳定 tab handle/targetId 或等效信息唯一定位，并且当前授权和所选入口都允许关闭。CDP Proxy 只能关闭当前 task 自有标签，不能用它探测或关闭其他 task/用户标签；若旧标签不属于当前 task，只能在宿主浏览器工具另外提供获准的、按该唯一句柄关闭的接口时处理，不得改用原始 CDP 或枚举标签绕过归属边界。无法精确定位、接口拒绝或没有该接口时保留旧页并说明。不得关闭其他用户页面、其他任务页面，不停止 Broker、不关闭 Edge、不影响其他 task。日常操作不主动抢焦点。`managed` 仅作为显式隔离选项，不作为 Windows 默认或自动回退。
+每个任务在后台新建自己的 tab，不切换或修改用户其他页面；结束时关闭本任务创建的 tab/popup。若旧标签已被确定为本任务正在处理的目标页，且用户要求无法可靠读取时换页继续，则新页核实成功后关闭这一个旧目标标签，即使旧页网址读不出；必须用稳定 tab handle/targetId 或等效信息唯一定位，并且当前授权和所选入口都允许关闭。CDP Proxy 只能关闭当前 task 自有标签，不能用它探测或关闭其他 task/用户标签；若旧标签不属于当前 task，只能在宿主浏览器工具另外提供获准的、按该唯一句柄关闭的接口时处理，不得改用原始 CDP 或枚举标签绕过归属边界。无法精确定位、接口拒绝或没有该接口时保留旧页并说明。不得关闭其他用户页面、其他任务页面，不停止 Broker、不关闭 Edge、不影响其他 task。日常操作不主动抢焦点。`existing` 仅在明确要求复用日常 Edge 时选择，不作为 managed 的故障回退。
 
 首选前检命令：
 
 ```bash
-node "<web-access技能目录>/scripts/check-deps.mjs" --browser edge --mode existing --json
+node "<web-access技能目录>/scripts/check-deps.mjs" --browser edge --json
 ```
 
 `--status-only` 只诊断，不创建或迁移 `config.env`，也不启动或修复 Broker；维护时将 `--status-only` 与 `--no-probe` 合用，只读查看在用连接，跳过会创建后台标签的控制探针。正常任务只有在返回 `ready:true`、`controlProbe.passed:true` 后才能继续。读取 `browser.cdpPort`、`proxy.url`、`cdp` 和 `controlProbe` 确认实际实例及控制能力。
@@ -67,7 +67,7 @@ HTTP `/json/version` 或 `/json` 返回 404 只表示 HTTP 发现接口不可用
 - **参数能力不支持**：`visibility` 等参数不受支持时，去掉非必要参数后在同一入口继续；该能力是完成任务的必要条件时明确停止并说明限制。
 - **宿主方法缺失**：遇到 `agent.documentation.search is not a function` 等宿主方法缺失，判定为工具版本或接口不兼容，报告具体方法后停止该入口；不重复调用，也不换参数伪装重试。
 - **浏览器控制故障**：按 `cdp_unreachable`、`tab_create_failed`、`action_timeout`、`browser_restart_required` 区分；先重读 `DevToolsActivePort` 并核验监听进程，再试 WebSocket `Browser.getVersion` 和后台 tab 创建。必要时正常重启 Edge 前记录原有页面，重启后恢复并复核页面和控制能力。仍失败时才切换已可用的 Browser Use 扩展，最后才使用 Computer Use；前台兜底后恢复原窗口。不得因单次 HTTP 404 重启浏览器。
-- **Broker 故障**：保留 `proxy_version_mismatch`、`control_probe_failed`、`task_capacity_reached` 等实际状态；不把它们改写成站点登录或学校权限问题。`managed` 仅显式隔离任务可用，不作为自动恢复路径。
+- **Broker 故障**：保留 `proxy_version_mismatch`、`control_probe_failed`、`task_capacity_reached` 等实际状态；不把它们改写成站点登录或学校权限问题。默认使用 `managed`，故障时不自动回退到 `existing`；只有任务明确要求复用日常 Edge 时才选择 `existing`。
 - **安全只读的临时故障**：对已确认可安全重复的读取、下载或复查，连接超时、连接重置、临时 TLS 握手中断和 502/503/504 等错误，同一入口最多尝试 3 次（含首次），后两次分别等待约 10 秒、30 秒，并沿用有界的单次超时。工具内部重试和必要的诊断探针计入同一总次数，后续调用按剩余次数限制内部重试；探针成功也不重置次数。优先直接重试原只读步骤。
 - **站点访问失败**：将 `auth_required`、`verification_required`、`access_denied`、`challenge` 与浏览器控制失败分开记录。对 401/403/429/418、访问检查页和反爬挑战不做无上限重试；最多先完成一次控制层恢复，再依据真实页面判断认证、验证、站点拒绝或机构权限不足，不能换端点/工具绕过站点限制。
 - **文件校验失败**：保留 `not_pdf`、`incomplete`、`identity_mismatch`、`too_large`、`download_timeout` 等具体原因；不得把 HTML 登录页、访问检查页或截断内容作为 PDF 返回。

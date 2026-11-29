@@ -4,8 +4,8 @@
 
 ## 连接与通用规则
 
-- 默认 `existing`：当前运行的 Edge，HTTP Broker 为 `http://127.0.0.1:3456`；CDP 从 `DevToolsActivePort` 动态发现，不硬编码 `14151` 或 `9222`。
-- `managed` 仅用于明确指定的隔离任务，不作为 Windows 默认或自动回退；Chrome 仅显式选择时使用对应 Broker。
+- 默认 `managed`：本技能专用的 Edge Profile，HTTP Broker 为 `http://127.0.0.1:3456`，CDP 端口为 `9222`。
+- 显式 `existing`：连接当前运行的 Edge，并从 `DevToolsActivePort` 动态发现 CDP 端口；不作为 managed 的故障回退。Chrome 仅在显式选择时使用对应 Broker。
 - `web-access` 是唯一浏览器执行层；`paper-download` 通过 HTTP Broker 创建后台任务、探测访问及下载，不自行启动或修复浏览器。
 - Proxy 只绑定 `127.0.0.1`，只接受匹配端口的 `127.0.0.1`/`localhost` Host。
 - 带 `Origin` 的请求被拒绝；Proxy 不返回 CORS 许可头。
@@ -19,7 +19,7 @@
 
 ### `GET /health`
 
-读取 Broker 进程及其已知连接状态，本身不证明目标站点可访问。下面是字段形状示例，不是本机验收记录；探针未执行时 `passed` 可为 `null`：
+读取 Broker 进程及其已知连接状态，本身不证明目标站点可访问。下面是显式 existing 模式的字段形状示例，不是本机验收记录；探针未执行时 `passed` 可为 `null`：
 
 ```json
 {
@@ -40,11 +40,11 @@
 }
 ```
 
-示例中 `cdp.port` 的 `0` 仅为占位，实际必须使用运行时发现的端口。主前检为 `check-deps.mjs --browser edge --mode existing --json`，要求 `ready:true`、实际 CDP/Proxy 地址、Edge 身份和控制探针通过。`status:"ok"` 只表示 Broker 存活。HTTP `/json/version` 返回 404 仅表示 HTTP 发现接口不可用；继续用发现的 WebSocket 执行 `Browser.getVersion` 和后台建 tab 探针，不能据此单独判定 CDP 失效或重启 Edge。
+示例中 `cdp.port` 的 `0` 仅为占位，显式 existing 模式实际使用运行时发现的端口。默认前检为 `check-deps.mjs --browser edge --json`，要求 `ready:true`、managed Edge 身份和控制探针通过；明确要求复用日常 Edge 时使用 `--mode existing`。`status:"ok"` 只表示 Broker 存活。HTTP `/json/version` 返回 404 仅表示 HTTP 发现接口不可用；继续用 WebSocket 执行 `Browser.getVersion` 和后台建 tab 探针，不能据此单独判定 CDP 失效或重启 Edge。
 
 ### `GET /capabilities`
 
-返回协议版本、snapshot/action/wait、`download`、`access`、iframe 能力、任务上限、Broker 版本、Profile 模式和明确不支持项。iframe 能力包含 `/frames`、只读 `/frame-text`、带可选 `frameId` 的 `/eval`、坐标 `/click-at` 及最大嵌套层数。调用方必须确认 `protocolVersion === 2`、浏览器身份为请求目标且 `profileMode` 与请求模式一致，默认是 `existing`。`brokerVersion` 表示运行中的 Broker 版本。版本与安装文件不同时，`existing` 模式按运行版本实际声明的能力工作。`managed` 模式仍要求使用该模式预期的 Broker 版本。新增接口须先核对能力声明。接口缺失时报告环境或版本缺口。
+返回协议版本、snapshot/action/wait、`download`、`access`、iframe 能力、任务上限、Broker 版本、Profile 模式和明确不支持项。iframe 能力包含 `/frames`、只读 `/frame-text`、带可选 `frameId` 的 `/eval`、坐标 `/click-at` 及最大嵌套层数。调用方必须确认 `protocolVersion === 2`、浏览器身份为请求目标且 `profileMode` 与请求模式一致，默认是 `managed`。`brokerVersion` 表示运行中的 Broker 版本。版本与安装文件不同时，`existing` 模式按运行版本实际声明的能力工作。`managed` 模式仍要求使用该模式预期的 Broker 版本。新增接口须先核对能力声明。接口缺失时报告环境或版本缺口。
 
 ## Task
 
@@ -219,6 +219,6 @@ Body 为 `{}`。只有 `handoff` task 可以恢复，且至少一个自建 tab/p
 
 ## 隔离边界
 
-task token 用于减少多个对话之间的误操作，不是本机安全边界。默认任务共享当前 Edge 内的既有登录态；task/tab 隔离不等于账号、Cookie 或站点权限隔离。不复制 Profile，不读取或导出 Cookie、密码库或认证令牌。显式 `managed` 使用独立上下文，也不把日常 Profile 拷入其中。
+task token 用于减少多个对话之间的误操作，不是本机安全边界。显式 `existing` 模式复用当前 Edge 的既有登录态；task/tab 隔离不等于账号、Cookie 或站点权限隔离。不复制 Profile，不读取或导出 Cookie、密码库或认证令牌。默认 `managed` 使用本技能的独立上下文，不读取或复制日常 Profile。
 
 Proxy 重启或 CDP 断线时，task、token、归属、session 和 ref 全部清空；浏览器 tab 不关闭，遗留 tab 降为用户 tab 且不能被重新接管。这里的 PDF 下载接口不等于完整浏览器下载管理；网络抓包、HAR、trace 或跨域 OOPIF ref 以实际能力声明为准。控制恢复归 `web-access`：重读端口文件、核对监听进程、WebSocket 探测后才判断是否需要在保全并可恢复页面现场的前提下正常重启；不能恢复归属的遗留页不重新接管，业务任务用已保存元数据重建后台自有页，不自动重放未知动作。

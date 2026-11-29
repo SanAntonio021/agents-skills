@@ -1,6 +1,6 @@
 # web-access
 
-统一的联网与本地浏览器技能。普通搜索和静态读取优先使用现有工具；登录态、动态页面和交互流程默认通过 Broker 控制当前运行的 Edge。Windows 默认使用 `existing` 模式，CDP 端口由 `DevToolsActivePort` 运行时发现，Broker Proxy 为 `3456`；每个任务使用独立 task、token 和后台标签页。
+统一的联网与本地浏览器技能。普通搜索和静态读取优先使用现有工具；登录态、动态页面和交互流程默认通过 Broker 控制当前运行的 Edge。Windows 默认使用 `managed` 模式，CDP 端口由 `DevToolsActivePort` 运行时发现，Broker Proxy 为 `3456`；每个任务使用独立 task、token 和后台标签页。
 
 技能入口是 [SKILL.md](SKILL.md)。完整 CDP 细节按任务拆分在 [浏览器参考](references/cdp-api.md)，不需要每次全部读取。
 
@@ -10,16 +10,16 @@
 
 通过 CC Switch 添加公开仓库 `SanAntonio021/agents-skills`，启用 `web-access` 即可。需要机构论文下载时，同时安装同仓库的 `paper-download`。
 
-检查当前 Edge 并确保 Broker 可用：
+检查默认 managed Edge 并确保 Broker 可用：
 
 ```powershell
-node scripts/check-deps.mjs --browser edge --mode existing --json
+node scripts/check-deps.mjs --browser edge --json
 ```
 
-正常结果需要 `ready:true`，并且本轮控制探针通过。只查看状态、不启动或修复：
+正常结果需要 `ready:true`，并且本轮控制探针通过。任务明确要求复用日常 Edge 时，可用 `--mode existing` 或配置项 `WEB_ACCESS_BROWSER_MODE=existing` 显式选择。只查看状态、不启动或修复：
 
 ```powershell
-node scripts/check-deps.mjs --browser edge --mode existing --status-only --no-probe --json
+node scripts/check-deps.mjs --browser edge --status-only --no-probe --json
 ```
 
 该命令跳过后台标签控制探针，适合发布后的只读核验。`brokerVersion` 是当前前检脚本对应的版本，`runningBrokerVersion` 是运行版本。日常前检复用符合协议的在用连接。维护测试和版本切换见[生命周期参考](references/cdp-lifecycle.md#维护和版本切换)。
@@ -33,24 +33,24 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/login-credential.ps1
 
 条件与返回状态见[本机凭据助手](references/cdp-lifecycle.md#本机凭据助手)。
 
-## 当前 Edge
+## 浏览器模式与并发
 
 | 项目 | 默认值 |
 |---|---|
-| 模式 | `existing` |
-| CDP 端口 | 从 `DevToolsActivePort` 发现 |
+| 默认模式 | `managed` |
+| CDP 端口 | managed 使用 `9222`；existing 从 `DevToolsActivePort` 发现 |
 | Broker Proxy | `127.0.0.1:3456` |
 
 - 任务在后台新建标签页，不切换或修改无关页面；可信目标页恢复并核实后，可按获准接口关闭唯一确定的旧目标页。CDP Proxy 只关闭当前 task 自有页面；其他 task/用户标签仅能由宿主提供的获准精确句柄接口关闭，不用原始 CDP 绕过。
-- 复用当前 Edge 内的已有登录态；不复制或导出浏览器 Profile、密码库、Cookie 或认证令牌。本机凭据只存在 Windows 凭据管理器，Broker 读出后只写入核实过的 HTTPS 同源登录表单，对外只返回脱敏状态。
-- `managed` 保留为显式隔离模式，不作为默认或自动回退。
+- 默认使用独立 managed Profile，不读取日常 Edge 的登录态；明确选择 existing 时才使用当前 Edge。任何模式均不复制或导出浏览器 Profile、密码库、Cookie 或认证令牌。本机凭据只存在 Windows 凭据管理器，Broker 读出后只写入核实过的 HTTPS 同源登录表单，对外只返回脱敏状态。
+- `existing` 可通过 `--mode existing` 或 `WEB_ACCESS_BROWSER_MODE=existing` 显式选择，不作为 managed 的故障回退。
 - 任务结束调用 `complete keep:false`，只关闭本 task 的 tab/popup；不停止 Broker、不关闭 Edge 或其他任务页面。
 - CDP 恢复先重读 `DevToolsActivePort`、核验监听进程并尝试 WebSocket。`/json/version` 的 HTTP 404 不等于 CDP 失败。
 
 ## 主要能力
 
 - 搜索、网页读取、正文受阻后的浏览器切换。
-- 多对话 task/token/tab 隔离，共享当前 Edge 与长期 Proxy。
+- 多对话 task/token/tab 隔离，默认共享 managed Edge 与长期 Proxy；显式 existing 模式共享当前 Edge。
 - AX snapshot/ref、结构化 click/fill/type/press/check/select/hover、wait 和 dialog。
 - 用户登录/接管、表单写入保护、敏感操作授权和完整结果回读。
 - 后台登录：Edge 已自动填充时直接提交；同站点存了多个账号、Edge 只弹原生下拉框时，改用 Windows 凭据管理器里用户录入的本机凭据，在任务后台标签写入并提交，不用 Computer Use。“验证码登录”等切换入口不当作验证要求。

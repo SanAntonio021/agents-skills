@@ -174,9 +174,9 @@ test('canonical config migration preserves existing keys and adds managed mode',
     process.env.LOCALAPPDATA = localAppData;
     const result = ensureCanonicalConfig();
     assert.equal(result.migrated, true);
-    assert.equal(result.config.WEB_ACCESS_BROWSER_MODE, 'existing');
+    assert.equal(result.config.WEB_ACCESS_BROWSER_MODE, 'managed');
     const updated = fs.readFileSync(configPath, 'utf8');
-    assert.match(updated, /^WEB_ACCESS_BROWSER_MODE=existing$/m);
+    assert.match(updated, /^WEB_ACCESS_BROWSER_MODE=managed$/m);
     assert.match(updated, /^CUSTOM_SETTING=keep-me$/m);
   } finally {
     for (const [name, value] of Object.entries(previous)) {
@@ -192,7 +192,7 @@ test('canonical config migration preserves existing keys and adds managed mode',
   }
 });
 
-test('read-only config inspection does not create or migrate files', () => {
+test('read-only config inspection honors default and explicit existing modes', () => {
   const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'web-access-read-config-'));
   const localAppData = path.join(testRoot, 'LocalAppData');
   fs.mkdirSync(localAppData, { recursive: true });
@@ -207,7 +207,7 @@ test('read-only config inspection does not create or migrate files', () => {
     process.env.LOCALAPPDATA = localAppData;
     const missing = inspectCanonicalConfig();
     assert.equal(missing.exists, false);
-    assert.equal(missing.config.WEB_ACCESS_BROWSER_MODE, 'existing');
+    assert.equal(missing.config.WEB_ACCESS_BROWSER_MODE, 'managed');
     assert.equal(fs.existsSync(canonicalConfigPath()), false);
 
     const configRoot = path.join(localAppData, 'web-access');
@@ -224,8 +224,17 @@ test('read-only config inspection does not create or migrate files', () => {
     const legacy = inspectCanonicalConfig();
     assert.equal(legacy.exists, true);
     assert.equal(legacy.migrated, false);
-    assert.equal(legacy.config.WEB_ACCESS_BROWSER_MODE, 'existing');
+    assert.equal(legacy.config.WEB_ACCESS_BROWSER_MODE, 'managed');
     assert.equal(fs.readFileSync(configPath, 'utf8'), original);
+
+    const explicitExisting = original.replace(
+      /^WEB_ACCESS_BROWSER=edge$/m,
+      'WEB_ACCESS_BROWSER=edge\nWEB_ACCESS_BROWSER_MODE=existing',
+    );
+    fs.writeFileSync(configPath, explicitExisting, 'utf8');
+    const configured = inspectCanonicalConfig();
+    assert.equal(configured.config.WEB_ACCESS_BROWSER_MODE, 'existing');
+    assert.equal(fs.readFileSync(configPath, 'utf8'), explicitExisting);
   } finally {
     for (const [name, value] of Object.entries(previous)) {
       const envName = {

@@ -344,7 +344,7 @@
         "不把 tech-doc 修改和 legacy-review 目录删除混入同一个提交，避免触发 changed_skill_set_mismatch。",
         "先单独提交推送 tech-doc，并用相同参数完成 Invoke-LabSkillSync.ps1 发布和 -VerifyOnly 复查。",
         "通过 Invoke-CcSwitchDesktop.ps1 的 skills remove 官方入口卸载 legacy-review，不手工删除运行目录或破坏宿主目录联接。",
-        "检查 operations/ 下的私有 journal 时只输出字段名、状态或哈希等白名单摘要，不在终端或工具日志中打印原始 JSON 明文。"
+        "检查 operations/ 下的私有 journal 时不调用 Read/read_file/cat/Get-Content 读取全文，改用脚本在进程内只提取并输出字段名、状态或哈希等白名单摘要，工具日志中不出现原始凭据值。"
       ]
     }
   ]

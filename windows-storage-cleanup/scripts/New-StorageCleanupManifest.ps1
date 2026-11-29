@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 5.1
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)]
@@ -9,7 +9,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 try {
-    if (-not $IsWindows) { throw 'This tool requires Windows and PowerShell 7.' }
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -and ((Get-Variable IsWindows -ValueOnly -ErrorAction SilentlyContinue) -ne $true)) { throw 'This tool requires Windows and PowerShell 5.1 or later.' }
     Import-Module (Join-Path $PSScriptRoot 'StorageCleanup.psm1') -Force
     $result = New-StorageCleanupManifest -SelectionPath $SelectionPath -OutputPath $OutputPath
     $result | ConvertTo-Json -Depth 16

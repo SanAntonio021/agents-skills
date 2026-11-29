@@ -67,13 +67,12 @@ Official references:
 <a id="recycle-bin-staging"></a>
 ## 回收站暂存
 
-对已批准的个人文件，使用 Windows Shell 支持的回收站，不要使用 `Remove-Item`。一种 PowerShell 方式是使用
-`Microsoft.VisualBasic.FileIO.FileSystem` 和 `RecycleOption.SendToRecycleBin`。
+对已批准的个人文件，优先使用 [通用执行工具](execution-tool.md)（兼容 Windows PowerShell 5.1 与 PowerShell 7，内部通过 STA 线程调用 Shell `IFileOperation` 与分段 PIDL `ITransferSource.RecycleItem` 并核验 `$Recycle.Bin\<SID>` 落点），不要使用 `Remove-Item`。避免直接拿 `Microsoft.VisualBasic.FileIO.FileSystem` 处理含 ≥248 字符深层成员、非 STA 线程或含测试重解析点的目录（易触发路径过长或接口异常）。
 
 移动前：
 
 - 解析并验证绝对目标路径；
-- 除非已明确理解，否则拒绝重解析点；
+- 默认拒绝重解析点；若已批准回收的测试或构建目录内部含指向外部目录的联接／符号链接，须在 selection 中显式设置 `unlinkChildReparsePoints: true`（仅解除子级链接本身，绝不进入外部目标，根目录或祖先本身为联接仍一律拒绝）；
 - 重新核对预期大小和哈希；
 - 记录保留副本和恢复方式；
 - 每个批准项目独立处理，避免一个失败扩大操作范围。

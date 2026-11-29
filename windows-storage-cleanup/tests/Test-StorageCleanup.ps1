@@ -1,10 +1,50 @@
-#requires -Version 7.0
+﻿#requires -Version 5.1
 [CmdletBinding()]
-param([string]$ModulePath = (Join-Path $PSScriptRoot '../scripts/StorageCleanup.psm1'), [string]$CrossVolumeRoot, [switch]$LargeBenchmark, [switch]$InjectFailure)
+param([string]$ModulePath = '', [string]$CrossVolumeRoot, [switch]$LargeBenchmark, [switch]$InjectFailure)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
-if (-not $IsWindows) { throw 'These integration tests require Windows.' }
+if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -and ((Get-Variable IsWindows -ValueOnly -ErrorAction SilentlyContinue) -ne $true)) { throw 'These integration tests require Windows.' }
+if (-not $ModulePath) { $ModulePath = Join-Path $PSScriptRoot '..\scripts\StorageCleanup.psm1' }
 Import-Module $ModulePath -Force
+function ExtPath([string]$Path) {
+    $n = $Path -replace '/', '\'
+    if ($n.StartsWith('\\?\', [StringComparison]::Ordinal)) { return $n }
+    if ($n -match '^[A-Za-z]:$') { return ('\\?\' + $n + '\') }
+    if ($n -match '^[A-Za-z]:\\') { return ('\\?\' + $n) }
+    $n
+}
+function NormPath([string]$Path) {
+    $n = $Path -replace '/', '\'
+    if ($n.StartsWith('\\?\', [StringComparison]::Ordinal)) { $n = $n.Substring(4) }
+    if ($n.Length -gt 3) { return $n.TrimEnd('\') }
+    $n
+}
+function ParentPath([string]$Path) {
+    $n = NormPath $Path
+    if ($n.Length -le 3) { return $n }
+    $idx = $n.LastIndexOf('\')
+    if ($idx -le 2) { return ($n.Substring(0, 3)) }
+    $n.Substring(0, $idx)
+}
+function RelPath([string]$BasePath, [string]$FullPath) {
+    $b = (NormPath $BasePath).TrimEnd('\') + '\'
+    $f = NormPath $FullPath
+    if (-not $f.StartsWith($b, [StringComparison]::OrdinalIgnoreCase)) { throw "Not relative: $f" }
+    $f.Substring($b.Length)
+}
+function HashPath([string]$Path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $fs = [IO.FileStream]::new((ExtPath $Path), [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
+    try { [BitConverter]::ToString($sha.ComputeHash($fs)).Replace('-', '') }
+    finally { $fs.Dispose(); $sha.Dispose() }
+}
+function PathExists([string]$Path, [switch]$Container) {
+    try {
+        $a = [IO.File]::GetAttributes((ExtPath $Path))
+        if ($Container) { return (($a -band [IO.FileAttributes]::Directory) -ne 0) }
+        return $true
+    } catch { return $false }
+}
 $testId = [guid]::NewGuid().ToString('N')
 $tempBase = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
 $sandbox = Join-Path $tempBase ('storage-cleanup-tests-' + $testId)
@@ -19,21 +59,23 @@ if ($CrossVolumeRoot) {
 }
 function Assert([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function WriteSample([string]$Path, [string]$Content = 'independent test data') {
-    $null = [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Path))
-    [IO.File]::WriteAllText($Path, $Content, [Text.UTF8Encoding]::new($false))
+    $null = [IO.Directory]::CreateDirectory((ExtPath (ParentPath $Path)))
+    [IO.File]::WriteAllText((ExtPath $Path), $Content, [Text.UTF8Encoding]::new($false))
 }
-function Member([IO.FileSystemInfo]$File, [string]$RelativePath) {
+function Member($File, [string]$RelativePath) {
+    $full = NormPath $File.FullName
     $m = [ordered]@{ relativePath=$RelativePath; kind=$(if ($File.PSIsContainer) {'directory'} else {'file'}); bytes=0L; lastWriteTimeUtc=$File.LastWriteTimeUtc.ToString('o') }
-    if (-not $File.PSIsContainer) { $m.bytes=$File.Length; $m.sha256=(Get-FileHash -LiteralPath $File.FullName -Algorithm SHA256).Hash }
+    if (-not $File.PSIsContainer) { $m.bytes=$File.Length; $m.sha256=(HashPath $full) }
     return $m
 }
 function Item([string]$Source, [string]$Action='recycle_then_purge', [string]$Retained='', [string]$Archive='') {
-    $f=Get-Item -LiteralPath $Source
-    $i=[ordered]@{id=[guid]::NewGuid().ToString('N'); source=$f.FullName; kind=$(if($f.PSIsContainer){'directory'}else{'file'});action=$Action;bytes=0L;lastWriteTimeUtc=$f.LastWriteTimeUtc.ToString('o')}
+    $f=Get-Item -LiteralPath (ExtPath $Source) -Force
+    $normSource = NormPath $f.FullName
+    $i=[ordered]@{id=[guid]::NewGuid().ToString('N'); source=$normSource; kind=$(if($f.PSIsContainer){'directory'}else{'file'});action=$Action;bytes=0L;lastWriteTimeUtc=$f.LastWriteTimeUtc.ToString('o')}
     if ($f.PSIsContainer) {
-        $i.members=@(Get-ChildItem -LiteralPath $f.FullName -Recurse -Force | ForEach-Object { Member $_ ([IO.Path]::GetRelativePath($f.FullName,$_.FullName)) })
+        $i.members=@(Get-ChildItem -LiteralPath (ExtPath $normSource) -Recurse -Force | ForEach-Object { Member $_ (RelPath $normSource (NormPath $_.FullName)) })
         foreach($member in $i.members){$i.bytes += [long]$member.bytes}
-    } else { $i.bytes=$f.Length; $i.sha256=(Get-FileHash -LiteralPath $Source -Algorithm SHA256).Hash }
+    } else { $i.bytes=$f.Length; $i.sha256=(HashPath $normSource) }
     if($Retained){$i.retainedCopy=$Retained}; if($Archive){$i.archiveDestination=$Archive}
     return $i
 }
@@ -75,7 +117,7 @@ function LockJournalAfterStage($F) {
         function script:Invoke-SCCheckpoint([string]$Name,$Data){if($Name -eq 'staged'){$script:testJournalLock=[IO.File]::Open($script:testJournalPath,'Open','Read','Read')}}
     } (Join-Path $F.state 'journal.jsonl')
 }
-function Records($F){@(Get-Content -LiteralPath (Join-Path $F.state 'journal.jsonl')|ForEach-Object{$_|ConvertFrom-Json})}
+function Records($F){@(Get-Content -LiteralPath (Join-Path $F.state 'journal.jsonl') -Encoding UTF8|ForEach-Object{$_|ConvertFrom-Json})}
 $selfTestFailureName=if($InjectFailure){'Test cleanup removes sandboxes and owned recycle pairs'}else{''}
 function Test([string]$Name,[scriptblock]$Body){
     if($InjectFailure -and $Name -eq $selfTestFailureName){$results.Add([pscustomobject]@{name=$Name;status='FAIL';detail='INJECTED_SELF_TEST_FAILURE'});Write-Host "FAIL $Name : INJECTED_SELF_TEST_FAILURE";return}
@@ -100,13 +142,13 @@ if($externalSandbox){$testArtifacts.Add($externalSandbox)}
 function Get-SCDuplicateScanTestSandbox { $sandbox }
 function Test-SCSelfTestMode { [bool]($env:STORAGE_CLEANUP_SELF_TEST -eq '1') }
 function Read-SCTestRecycleInfo([string]$InfoPath) {
-    $b=[IO.File]::ReadAllBytes($InfoPath)
+    $b=[IO.File]::ReadAllBytes((ExtPath $InfoPath))
     if($b.Length -lt 28){throw "Invalid recycle metadata: $InfoPath"}
     $v=[BitConverter]::ToInt64($b,0)
     if($v -eq 2){$n=[BitConverter]::ToInt32($b,24);if($n -lt 1 -or (28+2L*$n) -gt $b.Length){throw "Invalid recycle name: $InfoPath"};$name=[Text.Encoding]::Unicode.GetString($b,28,$n*2).TrimEnd([char]0)}
     elseif($v -eq 1){$name=[Text.Encoding]::Unicode.GetString($b,24,$b.Length-24).TrimEnd([char]0)}else{throw "Unknown recycle format: $v"}
     if($name.StartsWith('\\?\')){$name=$name.Substring(4)}
-    [pscustomobject]@{original=[IO.Path]::GetFullPath($name);bytes=[BitConverter]::ToInt64($b,8);deletedUtc=[datetime]::FromFileTimeUtc([BitConverter]::ToInt64($b,16));hash=(Get-FileHash -LiteralPath $InfoPath -Algorithm SHA256).Hash}
+    [pscustomobject]@{original=(NormPath ([IO.Path]::GetFullPath((ExtPath $name))));bytes=[BitConverter]::ToInt64($b,8);deletedUtc=[datetime]::FromFileTimeUtc([BitConverter]::ToInt64($b,16));hash=(HashPath $InfoPath)}
 }
 function Get-SCTestRecyclePairs([string[]]$Sandboxes){
     $pairs=[Collections.Generic.List[object]]::new();$unknown=[Collections.Generic.List[string]]::new()
@@ -128,32 +170,37 @@ function Get-SCTestRecyclePairs([string[]]$Sandboxes){
     [pscustomobject]@{pairs=$pairs.ToArray();unknown=$unknown.ToArray()}
 }
 function Clear-SCTestReadOnly([string]$Path){
-    if(-not(Test-Path -LiteralPath $Path)){return}
-    if(([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::Directory) -ne 0){return}
-    [IO.File]::SetAttributes($Path,([IO.File]::GetAttributes($Path) -band (-bnot [IO.FileAttributes]::ReadOnly)))
+    $ep=ExtPath $Path
+    if(-not(PathExists $Path)){return}
+    if(([IO.File]::GetAttributes($ep) -band [IO.FileAttributes]::Directory) -ne 0){return}
+    [IO.File]::SetAttributes($ep,([IO.File]::GetAttributes($ep) -band (-bnot [IO.FileAttributes]::ReadOnly)))
 }
 function Remove-SCTestPath([string]$Path){
-    if(-not(Test-Path -LiteralPath $Path)){return}
-    $attributes=[IO.File]::GetAttributes($Path)
-    if(($attributes -band [IO.FileAttributes]::Directory) -eq 0){Clear-SCTestReadOnly $Path;[IO.File]::Delete($Path);return}
-    $children=@(Get-ChildItem -LiteralPath $Path -Force -ErrorAction Stop)
+    $ep=ExtPath $Path
+    if(-not(PathExists $Path)){return}
+    $attributes=[IO.File]::GetAttributes($ep)
+    if(($attributes -band [IO.FileAttributes]::Directory) -eq 0){Clear-SCTestReadOnly $Path;[IO.File]::Delete($ep);return}
+    $children=@(Get-ChildItem -LiteralPath $ep -Force -ErrorAction Stop)
     foreach($child in $children){
-        $childAttributes=[IO.File]::GetAttributes($child.FullName)
+        $childFull=NormPath $child.FullName
+        $childExt=ExtPath $childFull
+        $childAttributes=[IO.File]::GetAttributes($childExt)
         if(($childAttributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){
-            if(($childAttributes -band [IO.FileAttributes]::Directory) -ne 0){[IO.Directory]::Delete($child.FullName,$false)}
-            else{[IO.File]::Delete($child.FullName)}
+            if(($childAttributes -band [IO.FileAttributes]::Directory) -ne 0){[IO.Directory]::Delete($childExt,$false)}
+            else{[IO.File]::Delete($childExt)}
             continue
         }
-        Remove-SCTestPath $child.FullName
+        Remove-SCTestPath $childFull
     }
-    [IO.Directory]::Delete($Path,$false)
+    [IO.Directory]::Delete($ep,$false)
 }
 function Remove-SCTestRecyclePairs([object[]]$Pairs){
     foreach($pair in @($Pairs|Sort-Object {$_.bytes} -Descending)){
-        if(Test-Path -LiteralPath $pair.info){[IO.File]::SetAttributes($pair.info,([IO.File]::GetAttributes($pair.info) -band (-bnot [IO.FileAttributes]::ReadOnly)));[IO.File]::Delete($pair.info)}
-        if(Test-Path -LiteralPath $pair.payload){
-            if(([IO.File]::GetAttributes($pair.payload) -band [IO.FileAttributes]::Directory) -ne 0){Remove-SCTestPath $pair.payload}
-            else{[IO.File]::SetAttributes($pair.payload,([IO.File]::GetAttributes($pair.payload) -band (-bnot [IO.FileAttributes]::ReadOnly)));[IO.File]::Delete($pair.payload)}
+        if(PathExists $pair.info){$ei=ExtPath $pair.info;[IO.File]::SetAttributes($ei,([IO.File]::GetAttributes($ei) -band (-bnot [IO.FileAttributes]::ReadOnly)));[IO.File]::Delete($ei)}
+        if(PathExists $pair.payload){
+            $ep=ExtPath $pair.payload
+            if(([IO.File]::GetAttributes($ep) -band [IO.FileAttributes]::Directory) -ne 0){Remove-SCTestPath $pair.payload}
+            else{[IO.File]::SetAttributes($ep,([IO.File]::GetAttributes($ep) -band (-bnot [IO.FileAttributes]::ReadOnly)));[IO.File]::Delete($ep)}
         }
     }
 }
@@ -198,7 +245,7 @@ Test 'Manifest generator captures files, directories, empty members and actions'
     $output=Join-Path $f.control 'manifest.json'
     $result=New-StorageCleanupManifest -SelectionPath $selection -OutputPath $output
     Assert ($result.exitCode -eq 0 -and (Test-Path -LiteralPath $output)) 'Manifest generator did not create output.'
-    $manifest=Get-Content -LiteralPath $output -Raw|ConvertFrom-Json
+    $manifest=Get-Content -LiteralPath $output -Raw -Encoding UTF8|ConvertFrom-Json
     Assert (@($manifest.items).Count -eq 3) 'Manifest item count changed.'
     Assert (@($manifest.items.id) -join ',' -eq 'item-001,item-002,item-003') 'Manifest item IDs are not stable.'
     $generatedFile=@($manifest.items|Where-Object id -eq 'item-001')[0]
@@ -254,7 +301,7 @@ Test 'Manifest generator rejects unsafe or ambiguous selections' {
     $completeSelection=SaveSelection $complete @((Selected $a 'recycle_then_purge'),(Selected $b 'recycle_then_purge'))
     $completeOutput=Join-Path $complete.control 'complete.json'
     $completeResult=New-StorageCleanupManifest -SelectionPath $completeSelection -OutputPath $completeOutput
-    $completeManifest=Get-Content -LiteralPath $completeOutput -Raw|ConvertFrom-Json
+    $completeManifest=Get-Content -LiteralPath $completeOutput -Raw -Encoding UTF8|ConvertFrom-Json
     Assert ($completeResult.exitCode -eq 0 -and @($completeManifest.items).Count -eq 2) 'Generator rejected a fully listed hardlink set.'
     $partialSelection=SaveSelection $complete @((Selected $a 'recycle_then_purge'))
     $rejected=$false;try{$null=New-StorageCleanupManifest -SelectionPath $partialSelection -OutputPath (Join-Path $complete.control 'partial.json')}catch{$rejected=$true}
@@ -307,7 +354,7 @@ Test 'Duplicate scan honors minimum size and writes a frozen report' {
     WriteSample (Join-Path $a 'large1.bin') ('Q'*2000);WriteSample (Join-Path $a 'large2.bin') ('Q'*2000)
     $output=Join-Path $root 'scan.json'
     $r=New-StorageCleanupDuplicateScan -Roots @($a) -MinBytes 1024 -OutputPath $output
-    $saved=Get-Content -LiteralPath $output -Raw|ConvertFrom-Json
+    $saved=Get-Content -LiteralPath $output -Raw -Encoding UTF8|ConvertFrom-Json
     Assert ($saved.duplicates.Count -eq 1) 'Minimum size was not applied to the frozen report.'
     Assert ($saved.totalReclaimBytes -eq 2000) 'Frozen report total differs from scan result.'
     Assert ([IO.File]::ReadAllText($output) -match '"outputPath"') 'Frozen report was computed before its output metadata was added.'
@@ -324,7 +371,7 @@ Test 'Duplicate scan can produce a selection with retained copies' {
     $scan=Join-Path $root 'scan.json';$null=New-StorageCleanupDuplicateScan -Roots @($a,$b) -PreferredRoots @($a) -OutputPath $scan
     $selection=Join-Path $root 'selection.json'
     $r=New-StorageCleanupDuplicateSelection -ScanPath $scan -OutputPath $selection
-    $json=Get-Content -LiteralPath $selection -Raw|ConvertFrom-Json
+    $json=Get-Content -LiteralPath $selection -Raw -Encoding UTF8|ConvertFrom-Json
     Assert ($r.exitCode -eq 0 -and @($json.items).Count -eq 1) 'Duplicate selection did not contain exactly one delete item.'
     Assert ($json.items[0].retainedCopy -eq (Join-Path $a 'report.bin')) 'Duplicate selection omitted the validated retained copy.'
     Assert ($json.items[0].action -eq 'recycle_then_purge') 'Duplicate selection used an unexpected action.'
@@ -353,12 +400,12 @@ Test 'Hardlink aliases require every path in the manifest batch' {
 Test 'Alias completion is recorded only after the second path disappears' {
     $f=Fixture 'alias-covered';$p=Join-Path $f.source 'a.bin';$q=Join-Path $f.kept 'b.bin';WriteSample $p 'alias covered payload';$null=New-Item -ItemType HardLink -Path $q -Target $p
     SaveManifest $f @((Item $p),(Item $q))
-    $manifest=Get-Content -LiteralPath $f.manifest -Raw|ConvertFrom-Json
+    $manifest=Get-Content -LiteralPath $f.manifest -Raw -Encoding UTF8|ConvertFrom-Json
     $firstId=[string]$manifest.items[0].id;$secondId=[string]$manifest.items[1].id
     $module=Get-Module StorageCleanup
     $synthetic=& $module {
         param($ManifestPath,$StateDirectory,$CoverId,$AliasId,[bool]$SourceExists)
-        $manifest=[Text.UTF8Encoding]::new($false,$true).GetString([IO.File]::ReadAllBytes($ManifestPath))|ConvertFrom-Json -AsHashtable
+        $manifest=ConvertFrom-SCJsonHashtable ([Text.UTF8Encoding]::new($false,$true).GetString([IO.File]::ReadAllBytes($ManifestPath)))
         $alias=@($manifest.items|Where-Object id -eq $AliasId)[0]
         $alias.source=Join-Path ([string]$StateDirectory) 'alias-that-was-removed.bin'
         $context=@{records=[Collections.Generic.List[object]]::new();recordIndex=@{};journal=$null}
@@ -495,14 +542,14 @@ Test 'Missing source does not become successful completion' {
 Test 'Ancestor overlap and source outside approval are rejected' {
     $f=Fixture 'overlap';$dir=Join-Path $f.source 'parent';$p=Join-Path $dir 'a';WriteSample $p;SaveManifest $f @((Item $dir),(Item $p));Attempt $f
     Assert (Test-Path -LiteralPath $p) 'Nested targets were accepted.'
-    SaveManifest $f @((Item $p));$m=Get-Content -LiteralPath $f.manifest -Raw|ConvertFrom-Json;$m.approvedRoots=@($f.kept);$m|ConvertTo-Json -Depth 20|Set-Content -LiteralPath $f.manifest -Encoding UTF8;Attempt $f
+    SaveManifest $f @((Item $p));$m=Get-Content -LiteralPath $f.manifest -Raw -Encoding UTF8|ConvertFrom-Json;$m.approvedRoots=@($f.kept);$m|ConvertTo-Json -Depth 20|Set-Content -LiteralPath $f.manifest -Encoding UTF8;Attempt $f
     Assert (Test-Path -LiteralPath $p) 'Out-of-root source was accepted.'
 }
 Test 'Drive root and system directory rejected in read-only Check' {
     foreach($target in @([IO.Path]::GetPathRoot($env:windir),$env:windir)){
         $f=Fixture ('protected-'+[guid]::NewGuid().ToString('N'))
         $fake=[ordered]@{id='protected';source=$target;kind='directory';action='recycle_then_purge';bytes=0L;lastWriteTimeUtc=[DateTime]::UtcNow.ToString('o');members=@()}
-        SaveManifest $f @($fake);$m=Get-Content -LiteralPath $f.manifest -Raw|ConvertFrom-Json;$m.approvedRoots=@($target);$m|ConvertTo-Json -Depth 20|Set-Content -LiteralPath $f.manifest -Encoding UTF8
+        SaveManifest $f @($fake);$m=Get-Content -LiteralPath $f.manifest -Raw -Encoding UTF8|ConvertFrom-Json;$m.approvedRoots=@($target);$m|ConvertTo-Json -Depth 20|Set-Content -LiteralPath $f.manifest -Encoding UTF8
         $rejected=$false;try{$r=Run $f Check;$rejected=($r.exitCode -ne 0)}catch{$rejected=$true};Assert $rejected 'Protected target accepted.'
     }
 }
@@ -512,62 +559,110 @@ Test 'Junction ancestor is rejected without touching target content' {
     $alias=Join-Path $junction 'a';SaveManifest $f @((Item $alias));Attempt $f
     Assert ((Test-Path -LiteralPath $alias) -and [IO.File]::ReadAllText($p) -eq 'protected synthetic target') 'Junction target was changed.'
 }
+Test 'Approved directory with child junction unlinks child link without touching external target and recycles or purges cleanly' {
+    foreach($act in @('recycle','recycle_then_purge')){
+        $f=Fixture ('child-junction-'+$act)
+        $extTarget=Join-Path $f.kept 'external-node-modules';$extFile=Join-Path $extTarget 'pkg\index.js'
+        WriteSample $extFile 'external runtime module must stay intact'
+        $sandboxDir=Join-Path $f.source 'trial-sandbox';$normalFile=Join-Path $sandboxDir 'build\result.txt'
+        WriteSample $normalFile 'sandbox normal output'
+        $childJunction=Join-Path $sandboxDir 'build\node_modules'
+        $null=New-Item -ItemType Junction -Path $childJunction -Target $extTarget
+
+        $defaultSel=SaveSelection $f @((Selected $sandboxDir $act))
+        $rejected=$false;try{$null=New-StorageCleanupManifest -SelectionPath $defaultSel -OutputPath (Join-Path $f.control 'rejected.json')}catch{$rejected=$true}
+        Assert $rejected 'Directory containing child junction was accepted without unlinkChildReparsePoints.'
+
+        $optItem=Selected $sandboxDir $act;$optItem.unlinkChildReparsePoints=$true
+        $sel=SaveSelection $f @($optItem)
+        $gen=New-StorageCleanupManifest -SelectionPath $sel -OutputPath $f.manifest
+        Assert ($gen.exitCode -eq 0 -and $gen.files -eq 1) 'Manifest generation with unlinkChildReparsePoints traversed into external junction.'
+        $chk=Run $f Check
+        Assert ($chk.exitCode -eq 0 -and (PathExists $childJunction) -and (PathExists $extFile)) 'Check mutated child junction or external target.'
+
+        try{Fault 'reparse_unlinked';Attempt $f Execute}finally{ResetFault}
+        Assert (-not (PathExists $childJunction) -and (PathExists $extFile)) 'Fault after reparse_unlinked did not preserve external target.'
+        $res=Run $f Resume
+        Assert ($res.exitCode -eq 0) "Resume after reparse_unlinked failed for $act."
+        $ver=Run $f Verify
+        Assert ($ver.exitCode -eq 0) "Verify after child junction unlink failed for $act."
+        Assert (-not (PathExists $sandboxDir)) 'Sandbox directory remains after cleanup.'
+        Assert ((PathExists $extFile) -and [IO.File]::ReadAllText($extFile) -eq 'external runtime module must stay intact') 'External junction target was modified or deleted!'
+    }
+}
+Test 'unlinkChildReparsePoints rejects root junction, file source and archive action' {
+    $f=Fixture 'child-junction-invalid'
+    $extTarget=Join-Path $f.kept 'ext';WriteSample (Join-Path $extTarget 'a.txt') 'keep'
+    $rootJunction=Join-Path $f.source 'root-junc';$null=New-Item -ItemType Junction -Path $rootJunction -Target $extTarget
+    $plainFile=Join-Path $f.source 'plain.txt';WriteSample $plainFile 'plain'
+    $plainDir=Join-Path $f.source 'plain-dir';WriteSample (Join-Path $plainDir 'b.txt') 'dir'
+
+    $c1=Selected $rootJunction 'recycle';$c1.unlinkChildReparsePoints=$true
+    $c2=Selected $plainFile 'recycle';$c2.unlinkChildReparsePoints=$true
+    $c3=Selected $plainDir 'archive_then_purge' '' (Join-Path $f.kept 'arch');$c3.unlinkChildReparsePoints=$true
+    foreach($item in @($c1,$c2,$c3)){
+        $sel=SaveSelection $f @($item)
+        $rejected=$false;try{$null=New-StorageCleanupManifest -SelectionPath $sel -OutputPath (Join-Path $f.control ('bad-'+[guid]::NewGuid().ToString('N')+'.json'))}catch{$rejected=$true}
+        Assert $rejected 'Invalid unlinkChildReparsePoints target/action was accepted.'
+    }
+    Assert ([IO.File]::ReadAllText((Join-Path $extTarget 'a.txt')) -eq 'keep') 'Root junction rejection touched target.'
+}
 Test 'Long Unicode file path recycles with its exact restore path and content' {
-    $f=Fixture 'long';$p=$f.source;foreach($n in 1..5){$p=Join-Path $p (('中文资料'+('x'*35))+$n)};$p=Join-Path $p '视频.mp4';WriteSample $p
+    $f=Fixture 'long';$p=$f.source;foreach($n in 1..5){$p=[IO.Path]::Combine($p,(('中文资料'+('x'*35))+$n))};$p=[IO.Path]::Combine($p,'视频.mp4');WriteSample $p
     $item=Item $p 'recycle';$expectedHash=$item.sha256;SaveManifest $f @($item)
     $check=Run $f Check;Assert ($check.items[0].status -eq 'ready') 'Check rejected a supported long path.'
     $null=Run $f Execute;$null=Run $f Verify
-    Assert (-not(Test-Path -LiteralPath $p)) 'Long-path source remains after recycle.'
+    Assert (-not(PathExists $p)) 'Long-path source remains after recycle.'
     $owned=Get-SCTestRecyclePairs @($f.root);$pair=@($owned.pairs|Where-Object {$_.original -eq $p})
     Assert ($pair.Count -eq 1) 'Exact long-path restore entry was not found.'
-    Assert ((Get-FileHash -LiteralPath $pair[0].payload -Algorithm SHA256).Hash -eq $expectedHash) 'Recycled long-path content hash changed.'
+    Assert ((HashPath $pair[0].payload) -eq $expectedHash) 'Recycled long-path content hash changed.'
 }
 Test 'Short directory with a long member path recycles with exact contents' {
-    $f=Fixture 'long-member';$dir=Join-Path $f.source 'tree';$p=$dir
-    foreach($n in 1..5){$p=Join-Path $p (('member'+('x'*35))+$n)};$p=Join-Path $p 'original.txt';WriteSample $p 'long member content'
-    $item=Item $dir 'recycle';$relative=[IO.Path]::GetRelativePath($dir,$p);$hash=(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash
+    $f=Fixture 'long-member';$dir=[IO.Path]::Combine($f.source,'tree');$p=$dir
+    foreach($n in 1..5){$p=[IO.Path]::Combine($p,(('member'+('x'*35))+$n))};$p=[IO.Path]::Combine($p,'original.txt');WriteSample $p 'long member content'
+    $item=Item $dir 'recycle';$relative=RelPath $dir $p;$hash=HashPath $p
     SaveManifest $f @($item);$check=Run $f Check;Assert ($check.items[0].status -eq 'ready') 'Check rejected a directory with a long member.'
     $null=Run $f Execute;$null=Run $f Verify
-    Assert (-not(Test-Path -LiteralPath $dir)) 'Long-member directory remains after recycle.'
+    Assert (-not(PathExists $dir)) 'Long-member directory remains after recycle.'
     $owned=Get-SCTestRecyclePairs @($f.root);$pair=@($owned.pairs|Where-Object {$_.original -eq $dir})
     Assert ($pair.Count -eq 1) 'Exact directory restore entry was not found.'
-    $payloadFile=Join-Path $pair[0].payload $relative
-    Assert ((Get-FileHash -LiteralPath $payloadFile -Algorithm SHA256).Hash -eq $hash) 'Recycled long member content hash changed.'
+    $payloadFile=[IO.Path]::Combine($pair[0].payload,$relative)
+    Assert ((HashPath $payloadFile) -eq $hash) 'Recycled long member content hash changed.'
 }
 Test 'Long directory path and long member path recycle with exact restore path and content' {
     $f=Fixture 'long-directory';$dir=$f.source
-    foreach($n in 1..5){$dir=Join-Path $dir (('恢复目录'+('x'*35))+$n)}
-    $p=Join-Path $dir (Join-Path (('成员目录'+('y'*30))+'1') 'original.txt');WriteSample $p 'long directory and member content'
+    foreach($n in 1..5){$dir=[IO.Path]::Combine($dir,(('恢复目录'+('x'*35))+$n))}
+    $p=[IO.Path]::Combine($dir,[IO.Path]::Combine((('成员目录'+('y'*30))+'1'),'original.txt'));WriteSample $p 'long directory and member content'
     Assert ($dir.Length -ge 248 -and $p.Length -ge 248) 'Fixture did not exceed the path threshold.'
-    $item=Item $dir 'recycle';$relative=[IO.Path]::GetRelativePath($dir,$p);$hash=(Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash
+    $item=Item $dir 'recycle';$relative=RelPath $dir $p;$hash=HashPath $p
     SaveManifest $f @($item);$check=Run $f Check;Assert ($check.items[0].status -eq 'ready') 'Check rejected a long directory and member.'
     $null=Run $f Execute;$null=Run $f Verify
-    Assert (-not(Test-Path -LiteralPath $dir)) 'Long directory source remains after recycle.'
+    Assert (-not(PathExists $dir)) 'Long directory source remains after recycle.'
     $owned=Get-SCTestRecyclePairs @($f.root);$pair=@($owned.pairs|Where-Object {$_.original -eq $dir})
     Assert ($pair.Count -eq 1) 'Exact long-directory restore entry was not found.'
-    $payloadFile=Join-Path $pair[0].payload $relative
-    Assert ((Get-FileHash -LiteralPath $payloadFile -Algorithm SHA256).Hash -eq $hash) 'Recycled long-directory content hash changed.'
+    $payloadFile=[IO.Path]::Combine($pair[0].payload,$relative)
+    Assert ((HashPath $payloadFile) -eq $hash) 'Recycled long-directory content hash changed.'
 }
 Test 'D-drive directory with a deep long member recycles with its original path and contents' {
     if (-not $externalSandbox) { throw 'SKIP: pass -CrossVolumeRoot on another drive to exercise the D-drive stress case.' }
-    $caseRoot=Join-Path $externalSandbox 'large-long-directory'
-    $source=Join-Path $caseRoot 'source';$kept=Join-Path $caseRoot 'kept'
-    $control=Join-Path $sandbox 'large-long-directory-control'
-    foreach($path in @($source,$kept,$control)){ $null=[IO.Directory]::CreateDirectory($path) }
-    $f=@{root=$caseRoot;source=$source;kept=$kept;control=$control;manifest=(Join-Path $control 'manifest.json');state=(Join-Path $sandbox 'large-long-directory-state')}
+    $caseRoot=[IO.Path]::Combine($externalSandbox,'large-long-directory')
+    $source=[IO.Path]::Combine($caseRoot,'source');$kept=[IO.Path]::Combine($caseRoot,'kept')
+    $control=[IO.Path]::Combine($sandbox,'large-long-directory-control')
+    foreach($path in @($source,$kept,$control)){ $null=[IO.Directory]::CreateDirectory((ExtPath $path)) }
+    $f=@{root=$caseRoot;source=$source;kept=$kept;control=$control;manifest=([IO.Path]::Combine($control,'manifest.json'));state=([IO.Path]::Combine($sandbox,'large-long-directory-state'))}
     $deep=$source
-    foreach($n in 1..5){$deep=Join-Path $deep (('deep'+('x'*40))+$n)}
-    $null=[IO.Directory]::CreateDirectory($deep)
-    $longFile=Join-Path $deep 'member-0001.dat';WriteSample $longFile 'D-drive deep path content'
+    foreach($n in 1..5){$deep=[IO.Path]::Combine($deep,(('deep'+('x'*40))+$n))}
+    $null=[IO.Directory]::CreateDirectory((ExtPath $deep))
+    $longFile=[IO.Path]::Combine($deep,'member-0001.dat');WriteSample $longFile 'D-drive deep path content'
     Assert ($longFile.Length -ge 248) 'Stress fixture did not exceed the long-path threshold.'
-    $hash=(Get-FileHash -LiteralPath $longFile -Algorithm SHA256).Hash;$item=Item $source 'recycle'
+    $hash=HashPath $longFile;$item=Item $source 'recycle'
     SaveManifest $f @($item);$check=Run $f Check;Assert ($check.items[0].status -eq 'ready') 'Check rejected the large long-path directory.'
     $null=Run $f Execute;$null=Run $f Verify
-    Assert (-not(Test-Path -LiteralPath $source)) 'Long-member source remains after recycle.'
+    Assert (-not(PathExists $source)) 'Long-member source remains after recycle.'
     $owned=Get-SCTestRecyclePairs @($source,$kept);$pair=@($owned.pairs|Where-Object {$_.original -eq $source})
     Assert ($pair.Count -eq 1) 'Exact D-drive restore entry was not found.'
-    $payloadFile=Join-Path $pair[0].payload ([IO.Path]::GetRelativePath($source,$longFile))
-    Assert ((Get-FileHash -LiteralPath $payloadFile -Algorithm SHA256).Hash -eq $hash) 'Recycled D-drive deep member content hash changed.'
+    $payloadFile=[IO.Path]::Combine($pair[0].payload,(RelPath $source $longFile))
+    Assert ((HashPath $payloadFile) -eq $hash) 'Recycled D-drive deep member content hash changed.'
 }
 Test 'Recycle callback rejects a permanent-delete choice and incomplete callbacks' {
     $guard=[StorageCleanupNative+RecycleGuard]::new()
@@ -714,7 +809,7 @@ Test 'Progress accounts file completion and respects the interval' {
             [pscustomobject]@{itemMembersDone=$progress.itemMembersDone;membersDone=$progress.membersDone;itemBytesDone=$progress.itemBytesDone;bytesDone=$progress.bytesDone}
         }
     }finally{[Console]::SetError($oldError)}
-    $events=@($writer.ToString().Trim().Split("`n",[StringSplitOptions]::RemoveEmptyEntries))
+    $events=@($writer.ToString().Trim().Split([char[]]@("`r","`n"),[StringSplitOptions]::RemoveEmptyEntries))
     Assert ($result.itemMembersDone -eq 1 -and $result.membersDone -eq 1 -and $result.itemBytesDone -eq 7 -and $result.bytesDone -eq 7) 'Progress did not account a completed file item.'
     $completedEvent=$events[-1]|ConvertFrom-Json
     Assert ($events.Count -eq 2 -and $completedEvent.phase -eq 'completed' -and $completedEvent.itemMembersDone -eq 1 -and $completedEvent.bytesDone -eq 7) 'Progress ignored the interval or omitted visible completion counts.'
@@ -728,7 +823,7 @@ Test 'Automatic large-batch progress preserves the final result object' {
         [Console]::SetError($writer)
         $result=Invoke-StorageCleanup -Mode Execute -ManifestPath $f.manifest -StateDirectory $f.state
     }finally{[Console]::SetError($oldError)}
-    $events=@($writer.ToString().Trim().Split("`n",[StringSplitOptions]::RemoveEmptyEntries)|ForEach-Object{$_|ConvertFrom-Json})
+    $events=@($writer.ToString().Trim().Split([char[]]@("`r","`n"),[StringSplitOptions]::RemoveEmptyEntries)|ForEach-Object{$_|ConvertFrom-Json})
     Assert ($events.Count -gt 0 -and @($events|Where-Object event -ne 'progress').Count -eq 0) 'Automatic progress emitted a malformed event.'
     Assert ($events.Count -lt 1001) 'Automatic progress emitted one event per item instead of rate limiting.'
     Assert ($result.exitCode -eq 0 -and $result.items[0].status -eq 'completed') 'Progress capture changed the final cleanup result.'

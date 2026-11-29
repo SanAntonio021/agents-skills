@@ -1,11 +1,15 @@
-#requires -Version 7.0
+﻿#requires -Version 5.1
 Set-StrictMode -Version Latest
 $script:SCProgressMemberThreshold = 1000
 $script:SCProgressIntervalSeconds = 5
 
+function Test-SCWindowsPlatform {
+    ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) -or ((Get-Variable IsWindows -ValueOnly -ErrorAction SilentlyContinue) -eq $true)
+}
+
 function Initialize-SCNative {
-    if ('StorageCleanupNative' -as [type]) { return }
-    Add-Type -TypeDefinition @'
+    if (-not ('StorageCleanupNative' -as [type])) {
+        Add-Type -TypeDefinition @'
 using System;
 using System.Text;
 using System.Runtime.InteropServices;
@@ -66,14 +70,16 @@ public static class StorageCleanupNative {
  [DllImport("shell32.dll")] static extern int SHGetKnownFolderItem(ref Guid folderId,uint flags,IntPtr token,ref Guid iid,[MarshalAs(UnmanagedType.Interface)]out IShellItem item);
  static void CheckShellResult(int result,string stage){if(result<0)Marshal.ThrowExceptionForHR(result);}
  static string NormalizeShellPath(string path){if(path==null)return null;if(path.StartsWith("\\\\?\\",StringComparison.Ordinal))path=path.Substring(4);return path.TrimEnd('\\');}
+ static string ToExtended(string p){if(p==null)return null;string n=p.StartsWith(@"\\?\",StringComparison.Ordinal)?p.Substring(4):p;n=n.Replace('/','\\');if(n.Length==2&&n[1]==':')n+="\\";return @"\\?\"+n;}
  static IShellItem CreateItemFromPathSegments(string path){
   IShellFolder desktop=null,folder=null,childFolder=null;IShellItem item=null;
   IntPtr rootPidl=IntPtr.Zero,fullPidl=IntPtr.Zero,childPidl=IntPtr.Zero,combinedPidl=IntPtr.Zero,displayName=IntPtr.Zero;
+  uint eaten=0;
   try{
    CheckShellResult(SHGetDesktopFolder(out desktop),"get desktop folder");
    string drive=System.IO.Path.GetPathRoot(path);
    if(string.IsNullOrEmpty(drive)||drive.Length!=3)throw new InvalidOperationException("Segment parsing requires a local drive path");
-   CheckShellResult(desktop.ParseDisplayName(IntPtr.Zero,IntPtr.Zero,drive,out uint eaten,out rootPidl,IntPtr.Zero),"parse drive root");
+   CheckShellResult(desktop.ParseDisplayName(IntPtr.Zero,IntPtr.Zero,drive,out eaten,out rootPidl,IntPtr.Zero),"parse drive root");
    fullPidl=rootPidl;
    Guid folderIid=new Guid("000214E6-0000-0000-C000-000000000046");
    CheckShellResult(desktop.BindToObject(rootPidl,IntPtr.Zero,ref folderIid,out folder),"bind drive root");
@@ -95,7 +101,7 @@ public static class StorageCleanupNative {
    CheckShellResult(item.GetDisplayName(0x80058000,out displayName),"read parsed item path");
    string parsed=NormalizeShellPath(Marshal.PtrToStringUni(displayName));
    string expected=NormalizeShellPath(path);
-    if(!string.Equals(parsed,expected,StringComparison.OrdinalIgnoreCase)){Marshal.ReleaseComObject(item);item=null;return null;}
+   if(!string.Equals(parsed,expected,StringComparison.OrdinalIgnoreCase)){Marshal.ReleaseComObject(item);item=null;return null;}
    return item;
   }catch{if(item!=null)Marshal.ReleaseComObject(item);throw;}
   finally{
@@ -133,32 +139,141 @@ public static class StorageCleanupNative {
   thread.SetApartmentState(System.Threading.ApartmentState.STA);thread.Start();thread.Join();if(error!=null)throw new InvalidOperationException("Recycle failed: "+error.Message,error);
  }
  [StructLayout(LayoutKind.Sequential)] public struct Info { public uint Attr; public System.Runtime.InteropServices.ComTypes.FILETIME Creation,Access,Write; public uint Volume,High,Low,Links,IndexHigh,IndexLow; }
+ [StructLayout(LayoutKind.Sequential)] struct FILE_BASIC_INFO { public long CreationTime,LastAccessTime,LastWriteTime,ChangeTime; public uint FileAttributes; }
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern SafeFileHandle CreateFileW(string p,uint a,uint s,IntPtr sec,uint c,uint f,IntPtr t);
  [DllImport("kernel32.dll",SetLastError=true)] static extern bool GetFileInformationByHandle(SafeFileHandle h,out Info i);
+ [DllImport("kernel32.dll",SetLastError=true)] static extern bool SetFileInformationByHandle(SafeFileHandle h,int cls,ref FILE_BASIC_INFO bi,uint size);
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern IntPtr FindFirstFileNameW(string p,uint flags,ref uint len,StringBuilder b);
  [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool FindNextFileNameW(IntPtr h,ref uint len,StringBuilder b);
  [DllImport("kernel32.dll")] static extern bool FindClose(IntPtr h);
- public static string Identity(string p) { using(var h=CreateFileW(@"\\?\"+p,0,7,IntPtr.Zero,3,0x02000000,IntPtr.Zero)) { Info i;if(h.IsInvalid||!GetFileInformationByHandle(h,out i))throw new System.ComponentModel.Win32Exception();return i.Volume+":"+i.IndexHigh+":"+i.IndexLow; } }
- public static string[] Links(string p) { var list=new System.Collections.Generic.List<string>();uint n=32768;var b=new StringBuilder((int)n);var h=FindFirstFileNameW(@"\\?\"+p,0,ref n,b);if(h==new IntPtr(-1))throw new System.ComponentModel.Win32Exception();try { list.Add(System.IO.Path.GetPathRoot(p).TrimEnd('\\')+b.ToString());while(true){n=32768;b.Clear();if(!FindNextFileNameW(h,ref n,b)){int e=Marshal.GetLastWin32Error();if(e!=38)throw new System.ComponentModel.Win32Exception(e);break;}list.Add(System.IO.Path.GetPathRoot(p).TrimEnd('\\')+b.ToString());} }finally{FindClose(h);}return list.ToArray(); }
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern uint GetFileAttributesW(string lpFileName);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool RemoveDirectoryW(string lpPathName);
+ [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool DeleteFileW(string lpFileName);
+ public static uint RawAttributes(string p){return GetFileAttributesW(ToExtended(p));}
+ public static void UnlinkReparsePoint(string p,bool isDirectory){
+  string ext=ToExtended(p);uint attr=GetFileAttributesW(ext);
+  if(attr==0xFFFFFFFF)throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"Missing reparse point: "+p);
+  if((attr&0x400)==0)throw new InvalidOperationException("Refusing to unlink non-reparse path: "+p);
+  if(((attr&0x10)!=0)!=isDirectory)throw new InvalidOperationException("Reparse kind changed: "+p);
+  if((attr&0x1)!=0){
+   using(var h=CreateFileW(ext,0x100,7,IntPtr.Zero,3,0x02200000,IntPtr.Zero)){
+    if(!h.IsInvalid){FILE_BASIC_INFO bi=new FILE_BASIC_INFO();bi.FileAttributes=attr&~0x1u;SetFileInformationByHandle(h,0,ref bi,(uint)Marshal.SizeOf(typeof(FILE_BASIC_INFO)));}
+   }
+  }
+  if(isDirectory){if(!RemoveDirectoryW(ext))throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"Failed to unlink directory reparse point: "+p);}
+  else{if(!DeleteFileW(ext))throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error(),"Failed to unlink file reparse point: "+p);}
+ }
+ public static string Identity(string p) { string ext=ToExtended(p); using(var h=CreateFileW(ext,0,7,IntPtr.Zero,3,0x02000000,IntPtr.Zero)) { Info i;if(h.IsInvalid||!GetFileInformationByHandle(h,out i))throw new System.ComponentModel.Win32Exception();return i.Volume+":"+i.IndexHigh+":"+i.IndexLow; } }
+ public static string[] Links(string p) { string norm=p.StartsWith(@"\\?\",StringComparison.Ordinal)?p.Substring(4):p;norm=norm.Replace('/','\\');string root=norm.Substring(0,2);string ext=ToExtended(norm);var list=new System.Collections.Generic.List<string>();uint n=32768;var b=new StringBuilder((int)n);var h=FindFirstFileNameW(ext,0,ref n,b);if(h==new IntPtr(-1))throw new System.ComponentModel.Win32Exception();try { list.Add(root+b.ToString());while(true){n=32768;b.Clear();if(!FindNextFileNameW(h,ref n,b)){int e=Marshal.GetLastWin32Error();if(e!=38)throw new System.ComponentModel.Win32Exception(e);break;}list.Add(root+b.ToString());} }finally{FindClose(h);}return list.ToArray(); }
 }
 '@
-    Add-Type -AssemblyName Microsoft.VisualBasic
+        Add-Type -AssemblyName Microsoft.VisualBasic
+    }
+    if ($PSVersionTable.PSVersion.Major -lt 7 -and -not ('System.Web.Script.Serialization.JavaScriptSerializer' -as [type])) {
+        Add-Type -AssemblyName System.Web.Extensions
+    }
 }
 
-function Get-SCPath([string]$Path) {
-    if ([string]::IsNullOrWhiteSpace($Path) -or $Path -notmatch '^[A-Za-z]:\\' -or $Path.IndexOf(':',2) -ge 0) { throw "Only absolute local drive paths are supported: $Path" }
-    if ($Path -match '(?i)(^|\\)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|\\|$)' -or $Path -match '[*?]' -or $Path -match '~[0-9]' -or $Path -match '(^|\\)\.\.?(\\|$)' -or $Path -match '[ .](\\|$)') { throw "Ambiguous path: $Path" }
-    [IO.Path]::GetFullPath($Path).TrimEnd('\')
+function Format-SCNormalPath([string]$Path) {
+    if ($null -eq $Path) { return $null }
+    $n = $Path
+    if ($n.StartsWith('\\?\', [StringComparison]::Ordinal)) { $n = $n.Substring(4) }
+    $n -replace '/', '\'
 }
+function Format-SCExtendedPath([string]$Path) {
+    $n = Format-SCNormalPath $Path
+    if ([string]::IsNullOrEmpty($n)) { return $n }
+    if ($n -match '^[A-Za-z]:$') { return ('\\?\' + $n + '\') }
+    if ($n -match '^[A-Za-z]:\\') { return ('\\?\' + $n) }
+    $n
+}
+function Get-SCDirectoryName([string]$Path) {
+    $n = Format-SCNormalPath $Path
+    if ([string]::IsNullOrWhiteSpace($n) -or $n.Length -le 3) { return $null }
+    $trimmed = $n.TrimEnd('\')
+    if ($trimmed.Length -le 2) { return $null }
+    $idx = $trimmed.LastIndexOf('\')
+    if ($idx -lt 2) { return $null }
+    if ($idx -eq 2) { return ($trimmed.Substring(0, 3)) }
+    $trimmed.Substring(0, $idx)
+}
+function Get-SCPath([string]$Path) {
+    if ([string]::IsNullOrWhiteSpace($Path) -or $Path -notmatch '^[A-Za-z]:[\\/]' -or $Path.IndexOf(':',2) -ge 0) { throw "Only absolute local drive paths are supported: $Path" }
+    if ($Path -match '(?i)(^|[\\/])(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|[\\/]|$)' -or $Path -match '[*?]' -or $Path -match '~[0-9]' -or $Path -match '(^|[\\/])\.\.?([\\/]|$)' -or $Path -match '[ .]([\\/]|$)') { throw "Ambiguous path: $Path" }
+    $clean = Format-SCNormalPath $Path
+    [IO.Path]::GetFullPath(('\\?\' + $clean)).Substring(4).TrimEnd('\')
+}
+function Get-SCRelativePath([string]$BasePath,[string]$FullPath) {
+    $b = (Get-SCPath $BasePath).TrimEnd('\') + '\'
+    $f = Get-SCPath $FullPath
+    if (-not $f.StartsWith($b, [StringComparison]::OrdinalIgnoreCase)) { throw "Path is not relative to base: $f" }
+    $f.Substring($b.Length)
+}
+function Test-SCPathExists([string]$Path,[switch]$Container) {
+    if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+    Initialize-SCNative
+    $attr = [StorageCleanupNative]::RawAttributes($Path)
+    if ($attr -eq [uint32]::MaxValue) { return $false }
+    if ($Container) { return (($attr -band [uint32]0x10) -ne 0) }
+    $true
+}
+function Get-SCBytesHash([byte[]]$Bytes) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try { [BitConverter]::ToString($sha.ComputeHash($Bytes)).Replace('-', '') } finally { $sha.Dispose() }
+}
+function ConvertTo-SCHashtableDeep($Value) {
+    if ($null -eq $Value) { return $null }
+    if ($Value -is [System.Collections.IDictionary]) {
+        $ht = [hashtable]::new([StringComparer]::OrdinalIgnoreCase)
+        foreach ($k in $Value.Keys) { $ht[[string]$k] = ConvertTo-SCHashtableDeep $Value[$k] }
+        return $ht
+    }
+    if ($Value -isnot [string] -and $Value -is [System.Collections.IEnumerable]) {
+        $list = [Collections.Generic.List[object]]::new()
+        foreach ($el in $Value) { $list.Add((ConvertTo-SCHashtableDeep $el)) }
+        return ,$list.ToArray()
+    }
+    $Value
+}
+function ConvertFrom-SCJsonHashtable([string]$Json) {
+    if ([string]::IsNullOrWhiteSpace($Json)) { throw 'Invalid empty JSON' }
+    if ($PSVersionTable.PSVersion.Major -ge 7) { return ($Json | ConvertFrom-Json -AsHashtable) }
+    Initialize-SCNative
+    $ser = New-Object System.Web.Script.Serialization.JavaScriptSerializer
+    $ser.MaxJsonLength = [int]::MaxValue
+    $ser.RecursionLimit = 1024
+    $parsed = $ser.DeserializeObject($Json)
+    if ($null -eq $parsed) { throw 'Invalid JSON payload' }
+    ConvertTo-SCHashtableDeep $parsed
+}
+function ConvertTo-SCEntryInfo($Entry) {
+    $full = (Format-SCNormalPath $Entry.FullName).TrimEnd('\')
+    if ($full.Length -eq 2 -and $full[1] -eq ':') { $full += '\' }
+    $isDir = [bool]$Entry.PSIsContainer
+    [pscustomobject]@{
+        FullName = $full
+        Name = $Entry.Name
+        PSIsContainer = $isDir
+        Length = $(if ($isDir) { 0L } else { [long]$Entry.Length })
+        LastWriteTimeUtc = $Entry.LastWriteTimeUtc
+        Attributes = $Entry.Attributes
+    }
+}
+function Get-SCItemInfo([string]$Path) {
+    ConvertTo-SCEntryInfo (Get-Item -LiteralPath (Format-SCExtendedPath $Path) -Force -ErrorAction Stop)
+}
+function Get-SCChildInfos([string]$Path) {
+    @(Get-ChildItem -LiteralPath (Format-SCExtendedPath $Path) -Force -ErrorAction Stop | ForEach-Object { ConvertTo-SCEntryInfo $_ })
+}
+
 function Test-SCWithin([string]$Path,[string]$Root) { $Path.Equals($Root,[StringComparison]::OrdinalIgnoreCase) -or $Path.StartsWith($Root+'\',[StringComparison]::OrdinalIgnoreCase) }
 function Assert-SCPlain([string]$Path) {
-    $cursor=$Path
+    Initialize-SCNative
+    $cursor = Format-SCNormalPath $Path
     while ($cursor -and $cursor.Length -gt 3) {
-        if (Test-Path -LiteralPath $cursor) {
-            $a=[IO.File]::GetAttributes($cursor)
-            if (([int]$a -band (0x400 -bor 0x1000 -bor 0x40000 -bor 0x400000)) -ne 0) { throw "Reparse/offline/on-demand path is not supported: $cursor" }
-        }
-        $cursor=[IO.Path]::GetDirectoryName($cursor)
+        $a = [StorageCleanupNative]::RawAttributes($cursor)
+        if ($a -ne [uint32]::MaxValue -and (($a -band [uint32](0x400 -bor 0x1000 -bor 0x40000 -bor 0x400000)) -ne 0)) { throw "Reparse/offline/on-demand path is not supported: $cursor" }
+        $cursor = Get-SCDirectoryName $cursor
     }
 }
 function Assert-SCTarget([string]$Path,[string[]]$Roots) {
@@ -170,16 +285,36 @@ function Assert-SCTarget([string]$Path,[string[]]$Roots) {
     Assert-SCPlain $p
     $p
 }
-function Get-SCValue($Object,[string]$Name,$Default=$null){if($Object.Contains($Name)){$Object[$Name]}else{$Default}}
-function Get-SCHash([string]$Path){(Get-FileHash -LiteralPath $Path -Algorithm SHA256 -ErrorAction Stop).Hash}
-function Get-SCEntries([string]$Path,[string]$Kind) {
+function Get-SCValue($Object,[string]$Name,$Default=$null){if($null -ne $Object -and $Object.Contains($Name)){$Object[$Name]}else{$Default}}
+function Get-SCHash([string]$Path){
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $fs = [IO.FileStream]::new((Format-SCExtendedPath $Path), [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::Read -bor [IO.FileShare]::Delete))
+    try { [BitConverter]::ToString($sha.ComputeHash($fs)).Replace('-', '') }
+    finally { $fs.Dispose(); $sha.Dispose() }
+}
+function Get-SCEntries([string]$Path,[string]$Kind,[switch]$AllowChildReparse) {
     Assert-SCPlain $Path
-    $item=Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+    $item=Get-SCItemInfo $Path
     if (($Kind -eq 'directory') -ne $item.PSIsContainer) { throw "Type changed: $Path" }
     if($Kind -eq 'file'){return ,$item}
-    $stack=[Collections.Generic.Stack[string]]::new();$stack.Push($Path)
+    $stack=[Collections.Generic.Stack[string]]::new();$stack.Push((Get-SCPath $Path))
     $out=[Collections.Generic.List[object]]::new()
-    while($stack.Count){foreach($e in Get-ChildItem -LiteralPath $stack.Pop() -Force -ErrorAction Stop){Assert-SCPlain $e.FullName;$out.Add($e);if($e.PSIsContainer){$stack.Push($e.FullName)}}}
+    while($stack.Count){
+        foreach($e in @(Get-SCChildInfos $stack.Pop())){
+            $rawAttr = [int]$e.Attributes
+            if (($rawAttr -band (0x1000 -bor 0x40000 -bor 0x400000)) -ne 0) { throw "Reparse/offline/on-demand path is not supported: $($e.FullName)" }
+            $isReparse = ($rawAttr -band 0x400) -ne 0
+            if ($isReparse) {
+                if (-not $AllowChildReparse) { throw "Reparse/offline/on-demand path is not supported: $($e.FullName)" }
+                $e | Add-Member -NotePropertyName IsReparse -NotePropertyValue $true -Force
+                $out.Add($e)
+                continue
+            }
+            $e | Add-Member -NotePropertyName IsReparse -NotePropertyValue $false -Force
+            $out.Add($e)
+            if($e.PSIsContainer){$stack.Push($e.FullName)}
+        }
+    }
     $out.ToArray()
 }
 function Get-SCExpected($Item,[string]$Base) {
@@ -189,6 +324,15 @@ function Get-SCExpected($Item,[string]$Base) {
         $p=Get-SCPath ([IO.Path]::Combine($Base,$m.relativePath))
         if($p -eq $Base -or -not(Test-SCWithin $p $Base)){throw 'Member escapes directory'}
         @{path=$p;kind=$m.kind;bytes=[long](Get-SCValue $m bytes 0);lastWriteTimeUtc=$m.lastWriteTimeUtc;sha256=(Get-SCValue $m sha256)}
+    }
+}
+function Get-SCReparseExpected($Item,[string]$Base) {
+    if($Item.kind -ne 'directory' -or -not [bool](Get-SCValue $Item 'unlinkChildReparsePoints')){return @()}
+    foreach($rm in @(Get-SCValue $Item 'reparseMembers' @())){
+        if([IO.Path]::IsPathRooted($rm.relativePath) -or $rm.relativePath -match '(^|[\\/])\.\.?([\\/]|$)'){throw 'Invalid relative reparse member'}
+        $p=Get-SCPath ([IO.Path]::Combine($Base,$rm.relativePath))
+        if($p -eq $Base -or -not(Test-SCWithin $p $Base)){throw 'Reparse member escapes directory'}
+        @{path=$p;kind=[string]$rm.kind;relativePath=[string]$rm.relativePath}
     }
 }
 function Add-SCRecordIndex($Context,$Record) {
@@ -207,7 +351,7 @@ function Get-SCHardLinkPaths([string]$Path) {
 function Get-SCHardLinkedPathSet($AllFiles) {
     $hard=@{}
     foreach($path in @($AllFiles.Keys)){
-        if(-not (Test-Path -LiteralPath $path)){continue}
+        if(-not (Test-SCPathExists $path)){continue}
         $links=@(Get-SCHardLinkPaths $path)
         if($links.Count -gt 1){foreach($alias in $links){$hard[$alias]=$true}}
     }
@@ -370,7 +514,7 @@ function Complete-SCProgressItem($Progress,$Item) {
     Write-SCProgress $Progress 'completed'
 }
 function Test-SCStatusPath([string]$Path) {
-    try{[void][IO.File]::GetAttributes($Path);return $true}
+    try{[void][IO.File]::GetAttributes((Format-SCExtendedPath $Path));return $true}
     catch{
         $exception=$_.Exception
         while($exception.InnerException){$exception=$exception.InnerException}
@@ -424,7 +568,6 @@ function Get-SCStatusResult($Manifest,$Context,$Digest) {
         if($complete){
             $completionMode=if(Get-SCValue $complete.data 'completionMode'){[string]$complete.data.completionMode}else{'direct'}
             $coveredBy=@(Get-SCValue $complete.data 'coveredBy' @())
-        }else{
         }
         $status=if($complete -and $completionMode -eq 'alias'){
             if($sourceExists -ne $false){'attention'}
@@ -467,37 +610,50 @@ function Get-SCStatusResult($Manifest,$Context,$Digest) {
         items=$items.ToArray()
     }
 }
-function Assert-SCContent($Item,[string]$Path,[switch]$IgnoreRootTime,[switch]$IgnoreTimes) {
-    $actual=@(Get-SCEntries $Path $Item.kind);$expected=@(Get-SCExpected $Item $Path)
+function Assert-SCContent($Item,[string]$Path,[switch]$IgnoreRootTime,[switch]$IgnoreTimes,[switch]$IgnoreDirectoryTimes,[switch]$ExpectChildReparse) {
+    $allActual=@(Get-SCEntries $Path $Item.kind -AllowChildReparse:$ExpectChildReparse)
+    $actualReparse=@($allActual|Where-Object {$Item.kind -eq 'directory' -and $_.PSObject.Properties['IsReparse'] -and $_.IsReparse})
+    $actual=@($allActual|Where-Object {-not ($Item.kind -eq 'directory' -and $_.PSObject.Properties['IsReparse'] -and $_.IsReparse)})
+    $expected=@(Get-SCExpected $Item $Path)
     if($actual.Count -ne $expected.Count){throw "Member count changed: $Path"}
     $map=@{};foreach($e in $actual){$map[$e.FullName]=$e}
-    if(!$IgnoreRootTime -and !$IgnoreTimes){$r=Get-Item -LiteralPath $Path -Force;if($r.LastWriteTimeUtc.Ticks -ne ([datetime]$Item.lastWriteTimeUtc).ToUniversalTime().Ticks){throw "Root timestamp changed: $Path"}}
+    if(!$IgnoreRootTime -and !$IgnoreTimes -and !($IgnoreDirectoryTimes -and $Item.kind -eq 'directory')){$r=Get-SCItemInfo $Path;if($r.LastWriteTimeUtc.Ticks -ne ([datetime]$Item.lastWriteTimeUtc).ToUniversalTime().Ticks){throw "Root timestamp changed: $Path"}}
     [long]$total=0
     foreach($e in $expected){
         if(!$map.ContainsKey($e.path)){throw "Missing member: $($e.path)"};$a=$map[$e.path]
         if(($e.kind -eq 'directory') -ne $a.PSIsContainer){throw 'Member type changed'}
-        if(!$IgnoreTimes -and $a.LastWriteTimeUtc.Ticks -ne ([datetime]$e.lastWriteTimeUtc).ToUniversalTime().Ticks){throw "Timestamp changed: $($e.path)"}
+        $skipMemberTime=$IgnoreTimes -or ($IgnoreDirectoryTimes -and $e.kind -eq 'directory')
+        if(!$skipMemberTime -and $a.LastWriteTimeUtc.Ticks -ne ([datetime]$e.lastWriteTimeUtc).ToUniversalTime().Ticks){throw "Timestamp changed: $($e.path)"}
         if($e.kind -eq 'file'){if($a.Length -ne $e.bytes -or (Get-SCHash $e.path) -ne $e.sha256){throw "Content changed: $($e.path)"};$total+=$a.Length}
     }
     if($total -ne [long]$Item.bytes){throw 'Manifest byte sum mismatch'}
+    if($ExpectChildReparse){
+        $expectedReparse=@(Get-SCReparseExpected $Item $Path)
+        if($actualReparse.Count -ne $expectedReparse.Count){throw "Reparse member count changed: $Path"}
+        $rmap=@{};foreach($ar in $actualReparse){$rmap[$ar.FullName]=$ar}
+        foreach($er in $expectedReparse){
+            if(!$rmap.ContainsKey($er.path)){throw "Missing reparse member: $($er.path)"}
+            if(($er.kind -eq 'directory') -ne $rmap[$er.path].PSIsContainer){throw 'Reparse member type changed'}
+        }
+    }
 }
-function Get-SCBin([string]$Path){[IO.Path]::Combine([IO.Path]::GetPathRoot($Path),'$Recycle.Bin',[Security.Principal.WindowsIdentity]::GetCurrent().User.Value)}
-function Get-SCBaseline([string]$Bin){$r=@{};if(Test-Path -LiteralPath $Bin){Assert-SCPlain $Bin;foreach($f in Get-ChildItem -LiteralPath $Bin -Force -ErrorAction Stop){$r[$f.Name]=@{ticks=$f.LastWriteTimeUtc.Ticks;length=$(if($f.PSIsContainer){0}else{$f.Length})}}};$r}
+function Get-SCBin([string]$Path){[IO.Path]::Combine([IO.Path]::GetPathRoot((Format-SCNormalPath $Path)),'$Recycle.Bin',[Security.Principal.WindowsIdentity]::GetCurrent().User.Value)}
+function Get-SCBaseline([string]$Bin){$r=@{};if(Test-SCPathExists $Bin -Container){Assert-SCPlain $Bin;foreach($f in @(Get-SCChildInfos $Bin)){$r[$f.Name]=@{ticks=$f.LastWriteTimeUtc.Ticks;length=$(if($f.PSIsContainer){0}else{$f.Length})}}};$r}
 function Read-SCRecycleInfo([string]$Path) {
-    Assert-SCPlain $Path;$b=[IO.File]::ReadAllBytes($Path)
+    Assert-SCPlain $Path;$b=[IO.File]::ReadAllBytes((Format-SCExtendedPath $Path))
     if($b.Length -lt 28){throw 'Invalid recycle metadata'};$v=[BitConverter]::ToInt64($b,0)
     if($v -eq 2){$n=[BitConverter]::ToInt32($b,24);if($n -lt 1 -or (28+2L*$n) -gt $b.Length){throw 'Invalid recycle name length'};$name=[Text.Encoding]::Unicode.GetString($b,28,$n*2).TrimEnd([char]0)}
     elseif($v -eq 1){$name=[Text.Encoding]::Unicode.GetString($b,24,$b.Length-24).TrimEnd([char]0)}else{throw "Unknown recycle format: $v"}
     if($name.StartsWith('\\?\')){$name=$name.Substring(4)}
     @{original=(Get-SCPath $name);bytes=[BitConverter]::ToInt64($b,8);deletedUtc=[datetime]::FromFileTimeUtc([BitConverter]::ToInt64($b,16));metadataHash=(Get-SCHash $Path)}
 }
-function Invoke-SCCheckpoint([string]$Name) { } # Private, mockable crash boundary; never exposed as a CLI option.
+function Invoke-SCCheckpoint([string]$Name,$Data=$null) { } # Private, mockable crash boundary; never exposed as a CLI option.
 function Write-SCJournal($Context,[string]$Type,[string]$Id,$Data) {
     $record=@{type=$Type;id=$Id;data=$Data;utc=[datetime]::UtcNow.ToString('o')}
     $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($record|ConvertTo-Json -Depth 30 -Compress)+"`n")
     for($attempt=0;$attempt -lt 4;$attempt++){
         $writeStarted=$false
-        try{$s=[IO.FileStream]::new($Context.journal,[IO.FileMode]::Append,[IO.FileAccess]::Write,[IO.FileShare]::Read);try{$writeStarted=$true;$s.Write($bytes);$s.Flush($true)}finally{$s.Dispose()};$Context.records.Add($record);Add-SCRecordIndex $Context $record;break}
+        try{$s=[IO.FileStream]::new((Format-SCExtendedPath $Context.journal),[IO.FileMode]::Append,[IO.FileAccess]::Write,[IO.FileShare]::Read);try{$writeStarted=$true;$s.Write($bytes,0,$bytes.Length);$s.Flush($true)}finally{$s.Dispose()};$Context.records.Add($record);Add-SCRecordIndex $Context $record;break}
         catch{if($writeStarted -or $attempt -eq 3){throw [InvalidOperationException]::new('JOURNAL_FAILURE: '+$_.Exception.Message,$_.Exception)};Start-Sleep -Milliseconds (100*($attempt+1))}
     }
     Invoke-SCCheckpoint $Type $record
@@ -513,14 +669,14 @@ function Get-SCRecord($Context,[string]$Type,[string]$Id){
 }
 function Find-SCPair($Item,$Intent) {
     $candidates=@();$bin=$Intent.bin
-    if(Test-Path -LiteralPath $bin){foreach($f in Get-ChildItem -LiteralPath $bin -Force -ErrorAction Stop){if($f.Name.StartsWith('$I') -and !$Intent.baseline.Contains($f.Name)){
-        try{$meta=Read-SCRecycleInfo $f.FullName;if($meta.original -eq $Item.source){if($meta.bytes -ne [long]$Item.bytes){throw 'Recycle size mismatch'};if($Intent.Contains('utc') -and $meta.deletedUtc -lt ([datetime]$Intent.utc).ToUniversalTime().AddSeconds(-2)){throw 'Recycle timestamp predates intent'};$r=Join-Path $bin ('$R'+$f.Name.Substring(2));$candidates+=@{i=$f.FullName;r=$r;metadataHash=$meta.metadataHash;bin=$bin}}}catch{throw "Unrecognized new recycle metadata; preserving batch: $($f.FullName): $($_.Exception.Message)"}
+    if(Test-SCPathExists $bin -Container){foreach($f in @(Get-SCChildInfos $bin)){if($f.Name.StartsWith('$I') -and !$Intent.baseline.Contains($f.Name)){
+        try{$meta=Read-SCRecycleInfo $f.FullName;if($meta.original -eq $Item.source){if($meta.bytes -ne [long]$Item.bytes){throw 'Recycle size mismatch'};if($Intent.Contains('utc') -and $meta.deletedUtc -lt ([datetime]$Intent.utc).ToUniversalTime().AddSeconds(-2)){throw 'Recycle timestamp predates intent'};$r=[IO.Path]::Combine($bin,('$R'+$f.Name.Substring(2)));$candidates+=@{i=$f.FullName;r=$r;metadataHash=$meta.metadataHash;bin=$bin}}}catch{throw "Unrecognized new recycle metadata; preserving batch: $($f.FullName): $($_.Exception.Message)"}
     }}}
     if($candidates.Count -ne 1){throw "Recycle match is not unique ($($candidates.Count)); preserve and inspect"}
     $candidates[0]
 }
 function Assert-SCPair($Item,$Pair){
-    foreach($p in @($Pair.i,$Pair.r)){if([IO.Path]::GetDirectoryName((Get-SCPath $p)) -ne (Get-SCPath $Pair.bin)){throw 'Recycle pair escaped bin'};Assert-SCPlain $p}
+    foreach($p in @($Pair.i,$Pair.r)){if((Get-SCDirectoryName (Get-SCPath $p)) -ne (Get-SCPath $Pair.bin)){throw 'Recycle pair escaped bin'};Assert-SCPlain $p}
     if([IO.Path]::GetFileName($Pair.i) -cnotmatch '^\$I' -or [IO.Path]::GetFileName($Pair.r) -cne ('$R'+[IO.Path]::GetFileName($Pair.i).Substring(2))){throw 'Invalid recycle pair names'}
     $m=Read-SCRecycleInfo $Pair.i
     if($m.original -ne $Item.source -or $m.metadataHash -ne $Pair.metadataHash){throw 'Recycle metadata changed'}
@@ -538,7 +694,7 @@ function Assert-SCRecyclePaths($Item){
         if($entry.path.Length -ge 32767){throw 'Member path exceeds the Windows extended-length limit'}
     }
 }
-function Get-SCSpace($Roots){$r=@{};foreach($root in $Roots){$drive=[IO.Path]::GetPathRoot($root);if(!$r.ContainsKey($drive)){$r[$drive]=[IO.DriveInfo]::new($drive).AvailableFreeSpace}};$r}
+function Get-SCSpace($Roots){$r=@{};foreach($root in $Roots){$drive=[IO.Path]::GetPathRoot((Format-SCNormalPath $root));if(!$r.ContainsKey($drive)){$r[$drive]=[IO.DriveInfo]::new($drive).AvailableFreeSpace}};$r}
 
 function Assert-SCManifest($Manifest,[string]$StateDirectory,[string]$ManifestPath) {
     if($Manifest.schemaVersion -ne 1 -or $Manifest.batchId -notmatch '^[A-Za-z0-9_-]{1,80}$' -or !$Manifest.approvedRoots.Count -or !$Manifest.items.Count){throw 'Invalid manifest header'}
@@ -549,6 +705,18 @@ function Assert-SCManifest($Manifest,[string]$StateDirectory,[string]$ManifestPa
         $i.source=Assert-SCTarget $i.source $roots;[void][datetime]::Parse($i.lastWriteTimeUtc)
         if($i.kind -eq 'file' -and $i.sha256 -notmatch '^[A-Fa-f0-9]{64}$'){throw 'Invalid hash'}
         $seen=@{};foreach($e in @(Get-SCExpected $i $i.source)){if($seen.ContainsKey($e.path)){throw 'Duplicate member'};$seen[$e.path]=$true;if($e.kind -notin @('file','directory')){throw 'Invalid member kind'};[void][datetime]::Parse($e.lastWriteTimeUtc);if($e.kind -eq 'file' -and $e.sha256 -notmatch '^[a-fA-F0-9]{64}$'){throw 'Invalid member hash'}}
+        $unlinkFlag=Get-SCValue $i 'unlinkChildReparsePoints'
+        $reparseList=Get-SCValue $i 'reparseMembers'
+        if($null -ne $unlinkFlag){
+            if($unlinkFlag -isnot [bool]){throw 'Invalid unlinkChildReparsePoints value'}
+            if($unlinkFlag -and ($i.kind -ne 'directory' -or $i.action -notin @('recycle','recycle_then_purge'))){throw 'unlinkChildReparsePoints requires a directory item with recycle or recycle_then_purge'}
+        }elseif($null -ne $reparseList){throw 'reparseMembers requires unlinkChildReparsePoints'}
+        if([bool]$unlinkFlag){
+            foreach($er in @(Get-SCReparseExpected $i $i.source)){
+                if($seen.ContainsKey($er.path)){throw 'Duplicate or overlapping reparse member'};$seen[$er.path]=$true
+                if($er.kind -notin @('file','directory')){throw 'Invalid reparse member kind'}
+            }
+        }
         $paths.Add($i.source)
         if($i.action -eq 'archive_then_purge'){$i.archiveDestination=Get-SCPath $i.archiveDestination;[void](Assert-SCTarget $i.archiveDestination @($i.archiveDestination));$paths.Add($i.archiveDestination)}
     }
@@ -570,7 +738,7 @@ function Test-SCFormalPath([string]$Path,[string[]]$PreferredRoots,$Depth) {
     $parts=@($Path.Substring(3).Split([char[]]@('\','/'),[StringSplitOptions]::RemoveEmptyEntries))
     if($Depth -le 2 -and $parts.Count -le 4){return $true}
     if($Path -match '(?i)\\(Documents|Desktop|Papers?|Projects?|Research|Archive|正式|论文|项目|归档)(\\|$)'){return $true}
-    if($Path -match '(?i)(\|/)(backups?|copy|copies|temp|tmp|cache|downloads?|备份|副本|缓存|临时|下载)(\|/)'){return $false}
+    if($Path -match '(?i)(\\|/)(backups?|copy|copies|temp|tmp|cache|downloads?|备份|副本|缓存|临时|下载)(\\|/)'){return $false}
     return $Depth -le 3
 }
 function Get-SCFormalNameScore([string]$Path) {
@@ -584,7 +752,7 @@ function Sort-SCDuplicateObjectPaths([string[]]$Paths,[string[]]$PreferredRoots)
     $ranked=@()
     foreach($p in $Paths){
         $depth=@($p.Substring(3).Split([char[]]@('\','/'),[StringSplitOptions]::RemoveEmptyEntries)).Count
-        $info=[IO.FileInfo]::new($p)
+        $info=[IO.FileInfo]::new((Format-SCExtendedPath $p))
         try{$modified=$info.LastWriteTimeUtc.Ticks}catch{$modified=0}
         $ranked+=[pscustomobject]@{path=$p;formal=(Test-SCFormalPath $p $PreferredRoots $depth);modified=$modified;depth=$depth;nameScore=(Get-SCFormalNameScore $p)}
     }
@@ -603,23 +771,23 @@ function New-StorageCleanupDuplicateScan {
     $normalized=[Collections.Generic.List[string]]::new();$seenRoots=@{}
     foreach($root in $Roots){
         $p=Get-SCPath $root
-        if(-not (Test-Path -LiteralPath $p -PathType Container)){throw "Scan root is not an existing directory: $p"}
+        if(-not (Test-SCPathExists $p -Container)){throw "Scan root is not an existing directory: $p"}
         Assert-SCPlain $p
         if($p.Length -le 3){throw "Drive root cannot be scanned: $p"}
         if($seenRoots.ContainsKey($p)){continue};$seenRoots[$p]=$true;$normalized.Add($p)
     }
     for($a=0;$a -lt $normalized.Count;$a++){for($b=$a+1;$b -lt $normalized.Count;$b++){if((Test-SCWithin $normalized[$a] $normalized[$b]) -or (Test-SCWithin $normalized[$b] $normalized[$a])){throw "Scan roots must not overlap: $($normalized[$a]), $($normalized[$b])"}}}
     $preferred=[Collections.Generic.List[string]]::new();foreach($p in @($PreferredRoots)){if([string]::IsNullOrWhiteSpace($p)){continue};$preferred.Add((Get-SCPath $p))}
-    if($OutputPath){$OutputPath=Get-SCPath $OutputPath;Assert-SCPlain $OutputPath;foreach($root in $normalized){if((Test-SCWithin $OutputPath $root) -or (Test-SCWithin $root $OutputPath)){throw 'Duplicate scan report must be outside scanned roots'}};if(Test-Path -LiteralPath $OutputPath){throw "Duplicate scan output already exists: $OutputPath"}}
+    if($OutputPath){$OutputPath=Get-SCPath $OutputPath;Assert-SCPlain $OutputPath;foreach($root in $normalized){if((Test-SCWithin $OutputPath $root) -or (Test-SCWithin $root $OutputPath)){throw 'Duplicate scan report must be outside scanned roots'}};if(Test-SCPathExists $OutputPath){throw "Duplicate scan output already exists: $OutputPath"}}
     $files=[Collections.Generic.List[object]]::new();$skipped=[Collections.Generic.List[object]]::new();$directories=0
     foreach($root in $normalized){
         $stack=[Collections.Generic.Stack[string]]::new();$stack.Push($root)
         while($stack.Count){
             $current=$stack.Pop()
-            try{$children=@(Get-ChildItem -LiteralPath $current -Force -ErrorAction Stop)}catch{$skipped.Add([ordered]@{path=$current;outcome='unreadable';reason=$_.Exception.Message});continue}
+            try{$children=@(Get-SCChildInfos $current)}catch{$skipped.Add([ordered]@{path=$current;outcome='unreadable';reason=$_.Exception.Message});continue}
             foreach($entry in $children){
                 try{
-                    $attributes=[IO.File]::GetAttributes($entry.FullName)
+                    $attributes=$entry.Attributes
                     if(($attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0){$skipped.Add([ordered]@{path=$entry.FullName;outcome='skipped';reason='reparse-point'});continue}
                     if($entry.PSIsContainer){$directories++;$stack.Push($entry.FullName);continue}
                     if([long]$entry.Length -lt $MinBytes){$skipped.Add([ordered]@{path=$entry.FullName;outcome='skipped';reason='below-minimum-size';bytes=[long]$entry.Length});continue}
@@ -647,12 +815,11 @@ function New-StorageCleanupDuplicateScan {
         $object.readable=$false
     }
     $sizeGroups=@($objects|Group-Object bytes|Where-Object Count -gt 1)
-    $hashCache=@{}
     foreach($group in $sizeGroups){
         foreach($object in $group.Group){
             try{
                 $hash=$null
-                foreach($path in $object.paths){if((Test-Path -LiteralPath $path) -and [StorageCleanupNative]::Identity($path) -eq $object.identity){$hash=Get-SCHash $path;break}}
+                foreach($path in $object.paths){if((Test-SCPathExists $path) -and [StorageCleanupNative]::Identity($path) -eq $object.identity){$hash=Get-SCHash $path;break}}
                 if(-not $hash){throw 'No readable path for physical object'}
                 $object.hash=$hash
             }catch{$object.readable=$false;$skipped.Add([ordered]@{path=($object.paths -join '; ');outcome='unreadable';reason=$_.Exception.Message;bytes=$object.bytes})}
@@ -697,11 +864,11 @@ function New-StorageCleanupDuplicateScan {
         note='Read-only scan. Review the groups; only an explicitly approved selection may proceed to manifest Check, Execute, Resume, and Verify.'
     }
     if($OutputPath){
-        $parent=[IO.Path]::GetDirectoryName($OutputPath);if(-not(Test-Path -LiteralPath $parent)){[void][IO.Directory]::CreateDirectory($parent)}
+        $parent=Get-SCDirectoryName $OutputPath;if(-not(Test-SCPathExists $parent -Container)){[void][IO.Directory]::CreateDirectory((Format-SCExtendedPath $parent))}
         $result | Add-Member -NotePropertyName outputPath -NotePropertyValue $OutputPath -Force
         $bytes=([Text.UTF8Encoding]::new($false)).GetBytes(($result|ConvertTo-Json -Depth 20))
-        $result | Add-Member -NotePropertyName outputSha256 -NotePropertyValue ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))) -Force
-        [IO.File]::WriteAllBytes($OutputPath,([Text.UTF8Encoding]::new($false)).GetBytes(($result|ConvertTo-Json -Depth 20)))
+        $result | Add-Member -NotePropertyName outputSha256 -NotePropertyValue (Get-SCBytesHash $bytes) -Force
+        [IO.File]::WriteAllBytes((Format-SCExtendedPath $OutputPath),([Text.UTF8Encoding]::new($false)).GetBytes(($result|ConvertTo-Json -Depth 20)))
     }
     $result
 }
@@ -715,28 +882,29 @@ function New-StorageCleanupDuplicateSelection {
     )
     $ScanPath=Get-SCPath $ScanPath;Assert-SCPlain $ScanPath
     $OutputPath=Get-SCPath $OutputPath
-    if(Test-Path -LiteralPath $OutputPath){throw "Duplicate selection output already exists: $OutputPath"}
-    $scan=Get-Content -LiteralPath $ScanPath -Raw -Encoding utf8|ConvertFrom-Json -AsHashtable
+    if(Test-SCPathExists $OutputPath){throw "Duplicate selection output already exists: $OutputPath"}
+    $scanText=[Text.UTF8Encoding]::new($false,$true).GetString([IO.File]::ReadAllBytes((Format-SCExtendedPath $ScanPath))).TrimStart([char]0xFEFF)
+    $scan=ConvertFrom-SCJsonHashtable $scanText
     if($scan.schemaVersion -ne 1 -or $scan.mode -ne 'DuplicateScan' -or -not @($scan.duplicates).Count){throw 'Invalid or empty duplicate scan'}
     $groups=@($scan.duplicates)
     if($GroupIds.Count){$groups=@($groups|Where-Object {$GroupIds -contains [string]$_.id});if($groups.Count -ne $GroupIds.Count){throw 'Requested duplicate group is missing'}}
     $items=[Collections.Generic.List[object]]::new();[long]$deleteBytes=0
     foreach($group in $groups){
-        if([string]::IsNullOrWhiteSpace([string]$group.keepPath) -or -not (Test-Path -LiteralPath $group.keepPath)){throw "Retained duplicate is unavailable: $($group.keepPath)"}
+        if([string]::IsNullOrWhiteSpace([string]$group.keepPath) -or -not (Test-SCPathExists $group.keepPath)){throw "Retained duplicate is unavailable: $($group.keepPath)"}
         foreach($path in @($group.deleteItems|ForEach-Object {[string]$_.path})){
             if([string]::IsNullOrWhiteSpace($path) -or $path -eq [string]$group.keepPath){throw 'Invalid duplicate delete path'}
-            if(-not (Test-Path -LiteralPath $path)){throw "Duplicate delete path is unavailable: $path"}
+            if(-not (Test-SCPathExists $path)){throw "Duplicate delete path is unavailable: $path"}
             $items.Add([ordered]@{source=$path;action='recycle_then_purge';retainedCopy=$group.keepPath})
         }
         $deleteBytes+=[long]$group.reclaimBytes
     }
     if(-not $items.Count){throw 'No duplicate delete candidates selected'}
-    $roots=@($items|ForEach-Object {[string]$_.source}|ForEach-Object {[IO.Path]::GetDirectoryName($_)}|Sort-Object -Unique)
+    $roots=@($items|ForEach-Object {[string]$_.source}|ForEach-Object {Get-SCDirectoryName $_}|Sort-Object -Unique)
     $approved=[Collections.Generic.List[string]]::new();foreach($root in $roots){$covered=$false;foreach($existing in $approved){if(Test-SCWithin $root $existing){$covered=$true;break}};if(-not $covered){$approved.Add($root)}}
     $selection=[ordered]@{schemaVersion=1;batchId=('duplicates-'+[datetime]::UtcNow.ToString('yyyyMMddHHmmss')+'-'+[guid]::NewGuid().ToString('N').Substring(0,8));approvedRoots=$approved.ToArray();items=$items.ToArray()}
-    $parent=[IO.Path]::GetDirectoryName($OutputPath);if(-not(Test-Path -LiteralPath $parent)){[void][IO.Directory]::CreateDirectory($parent)}
+    $parent=Get-SCDirectoryName $OutputPath;if(-not(Test-SCPathExists $parent -Container)){[void][IO.Directory]::CreateDirectory((Format-SCExtendedPath $parent))}
     $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($selection|ConvertTo-Json -Depth 20))
-    [IO.File]::WriteAllBytes($OutputPath,$bytes)
+    [IO.File]::WriteAllBytes((Format-SCExtendedPath $OutputPath),$bytes)
     [ordered]@{schemaVersion=1;mode='DuplicateSelection';outcome='created';exitCode=0;selectionPath=$OutputPath;groups=$groups.Count;items=$items.Count;deleteBytes=$deleteBytes}
 }
 function New-StorageCleanupManifest {
@@ -748,10 +916,10 @@ function New-StorageCleanupManifest {
     Initialize-SCNative
     $SelectionPath=Get-SCPath $SelectionPath;Assert-SCPlain $SelectionPath
     $OutputPath=Get-SCPath $OutputPath
-    $OutputPath=Assert-SCTarget $OutputPath @([IO.Path]::GetPathRoot($OutputPath).TrimEnd('\'))
-    if(Test-Path -LiteralPath $OutputPath){throw "Output manifest already exists: $OutputPath"}
-    $raw=[IO.File]::ReadAllBytes($SelectionPath)
-    $selection=[Text.UTF8Encoding]::new($false,$true).GetString($raw).TrimStart([char]0xFEFF)|ConvertFrom-Json -AsHashtable
+    $OutputPath=Assert-SCTarget $OutputPath @([IO.Path]::GetPathRoot((Format-SCNormalPath $OutputPath)).TrimEnd('\'))
+    if(Test-SCPathExists $OutputPath){throw "Output manifest already exists: $OutputPath"}
+    $raw=[IO.File]::ReadAllBytes((Format-SCExtendedPath $SelectionPath))
+    $selection=ConvertFrom-SCJsonHashtable ([Text.UTF8Encoding]::new($false,$true).GetString($raw).TrimStart([char]0xFEFF))
     Assert-SCObjectFields $selection @('schemaVersion','batchId','approvedRoots','items') 'selection'
     if($selection.schemaVersion -ne 1 -or [string]$selection.batchId -notmatch '^[A-Za-z0-9_-]{1,80}$'){throw 'Invalid selection header'}
     $approvedRoots=@($selection.approvedRoots)
@@ -763,23 +931,27 @@ function New-StorageCleanupManifest {
     $fileCount=0;$directoryCount=0;$logicalBytes=[long]0
     for($index=0;$index -lt $selectionItems.Count;$index++){
         $selected=$selectionItems[$index]
-        Assert-SCObjectFields $selected @('source','action','retainedCopy','archiveDestination') 'selection item'
+        Assert-SCObjectFields $selected @('source','action','retainedCopy','archiveDestination','unlinkChildReparsePoints') 'selection item'
         if(-not (Get-SCValue $selected 'source')){throw 'Selection item source is required'}
         $source=Assert-SCTarget (Get-SCValue $selected 'source') $approvedRoots
         $action=[string](Get-SCValue $selected 'action')
         if($action -notin @('recycle','recycle_then_purge','archive_then_purge')){throw "Invalid selection action: $action"}
         $archiveDestination=Get-SCValue $selected 'archiveDestination'
         $retainedCopy=Get-SCValue $selected 'retainedCopy'
+        $unlinkFlag=Get-SCValue $selected 'unlinkChildReparsePoints'
+        if($null -ne $unlinkFlag -and $unlinkFlag -isnot [bool]){throw 'unlinkChildReparsePoints must be a boolean'}
         if($action -eq 'archive_then_purge'){
             if(-not $archiveDestination){throw 'archive_then_purge requires archiveDestination'}
             if($retainedCopy){throw 'archive_then_purge cannot also specify retainedCopy'}
+            if([bool]$unlinkFlag){throw 'unlinkChildReparsePoints is only valid for recycle or recycle_then_purge'}
         }elseif($archiveDestination){throw 'archiveDestination is only valid for archive_then_purge'}
         if($retainedCopy){
             $retainedCopy=Get-SCPath $retainedCopy
             Assert-SCPlain $retainedCopy
-            if(-not (Test-Path -LiteralPath $retainedCopy)){throw "Retained copy does not exist: $retainedCopy"}
+            if(-not (Test-SCPathExists $retainedCopy)){throw "Retained copy does not exist: $retainedCopy"}
         }
-        $sourceItem=Get-Item -LiteralPath $source -Force -ErrorAction Stop
+        $sourceItem=Get-SCItemInfo $source
+        if([bool]$unlinkFlag -and -not $sourceItem.PSIsContainer){throw 'unlinkChildReparsePoints requires a directory source'}
         $item=[ordered]@{
             id=('item-{0:D3}' -f ($index+1));source=$source
             kind=$(if($sourceItem.PSIsContainer){'directory'}else{'file'})
@@ -788,8 +960,13 @@ function New-StorageCleanupManifest {
         if($sourceItem.PSIsContainer){
             $directoryCount++
             $members=[Collections.Generic.List[object]]::new()
-            foreach($entry in @(Get-SCEntries $source 'directory')){
-                $relative=[IO.Path]::GetRelativePath($source,$entry.FullName)
+            $reparseMembers=[Collections.Generic.List[object]]::new()
+            foreach($entry in @(Get-SCEntries $source 'directory' -AllowChildReparse:([bool]$unlinkFlag))){
+                $relative=Get-SCRelativePath $source $entry.FullName
+                if($entry.PSObject.Properties['IsReparse'] -and $entry.IsReparse){
+                    $reparseMembers.Add([ordered]@{relativePath=$relative;kind=$(if($entry.PSIsContainer){'directory'}else{'file'})})
+                    continue
+                }
                 $member=[ordered]@{
                     relativePath=$relative;kind=$(if($entry.PSIsContainer){'directory'}else{'file'})
                     bytes=[long]$(if($entry.PSIsContainer){0}else{$entry.Length})
@@ -801,6 +978,10 @@ function New-StorageCleanupManifest {
                 $members.Add($member)
             }
             $item.members=$members.ToArray()
+            if([bool]$unlinkFlag){
+                $item.unlinkChildReparsePoints=$true
+                $item.reparseMembers=$reparseMembers.ToArray()
+            }
         }else{
             $fileCount++;$item.bytes=[long]$sourceItem.Length;$item.sha256=Get-SCHash $source
         }
@@ -816,17 +997,17 @@ function New-StorageCleanupManifest {
     $explicitFiles=@{}
     foreach($i in $manifest.items){foreach($e in @(Get-SCExpected $i $i.source)|Where-Object kind -eq file){$explicitFiles[$e.path]=$i.action}}
     Assert-SCHardLinkScope $explicitFiles
-    $parent=[IO.Path]::GetDirectoryName($OutputPath)
-    if(-not (Test-Path -LiteralPath $parent -PathType Container)){[void][IO.Directory]::CreateDirectory($parent)}
+    $parent=Get-SCDirectoryName $OutputPath
+    if(-not (Test-SCPathExists $parent -Container)){[void][IO.Directory]::CreateDirectory((Format-SCExtendedPath $parent))}
     $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($manifest|ConvertTo-Json -Depth 20 -Compress))
-    $digest=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
-    $temporary=Join-Path $parent ('.'+[IO.Path]::GetFileName($OutputPath)+'.tmp-'+[guid]::NewGuid().ToString('N'))
+    $digest=Get-SCBytesHash $bytes
+    $temporary=[IO.Path]::Combine($parent, ('.'+[IO.Path]::GetFileName($OutputPath)+'.tmp-'+[guid]::NewGuid().ToString('N')))
     try{
-        $stream=[IO.FileStream]::new($temporary,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
-        try{$stream.Write($bytes);$stream.Flush($true)}finally{$stream.Dispose()}
-        if(Test-Path -LiteralPath $OutputPath){throw "Output manifest appeared during generation: $OutputPath"}
-        [IO.File]::Move($temporary,$OutputPath)
-    }finally{if(Test-Path -LiteralPath $temporary){[IO.File]::Delete($temporary)}}
+        $stream=[IO.FileStream]::new((Format-SCExtendedPath $temporary),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+        try{$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
+        if(Test-SCPathExists $OutputPath){throw "Output manifest appeared during generation: $OutputPath"}
+        [IO.File]::Move((Format-SCExtendedPath $temporary),(Format-SCExtendedPath $OutputPath))
+    }finally{if(Test-SCPathExists $temporary){[IO.File]::Delete((Format-SCExtendedPath $temporary))}}
     @{
         schemaVersion=1;batchId=$manifest.batchId;mode='Manifest';outcome='created';exitCode=0
         manifestPath=$OutputPath;manifestSha256=$digest;approvedRoots=$approvedRoots
@@ -839,8 +1020,8 @@ function Open-SCRetained($Item) {
     try{
         if(Get-SCValue $Item retainedCopy){Assert-SCContent $Item $Item.retainedCopy -IgnoreTimes
             $sources=@(Get-SCExpected $Item $Item.source|Where-Object kind -eq file);$dest=@(Get-SCExpected $Item $Item.retainedCopy|Where-Object kind -eq file)
-            for($n=0;$n -lt $dest.Count;$n++){$f=$dest[$n];$s=[IO.FileStream]::new($f.path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read);$held.Add($s)
-                if((Test-Path -LiteralPath $sources[$n].path) -and [StorageCleanupNative]::Identity($sources[$n].path) -eq [StorageCleanupNative]::Identity($f.path)){throw 'Retained copy is the same physical file'}
+            for($n=0;$n -lt $dest.Count;$n++){$f=$dest[$n];$s=[IO.FileStream]::new((Format-SCExtendedPath $f.path),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read);$held.Add($s)
+                if((Test-SCPathExists $sources[$n].path) -and [StorageCleanupNative]::Identity($sources[$n].path) -eq [StorageCleanupNative]::Identity($f.path)){throw 'Retained copy is the same physical file'}
                 if((Get-SCHash $f.path) -ne $f.sha256){throw 'Retained copy changed'}
             }
         }
@@ -850,22 +1031,22 @@ function Open-SCRetained($Item) {
 
 function Invoke-SCArchive($Context,$Item) {
     $dest=$Item.archiveDestination;$intent=Get-SCRecord $Context archive_intent $Item.id
-    if(!$intent){if(Test-Path -LiteralPath $dest){throw 'Archive destination already exists'};Write-SCJournal $Context archive_intent $Item.id @{destination=$dest}}
+    if(!$intent){if(Test-SCPathExists $dest){throw 'Archive destination already exists'};Write-SCJournal $Context archive_intent $Item.id @{destination=$dest}}
     if($Item.kind -eq 'directory'){
-        if(!(Test-Path -LiteralPath $dest)){[void][IO.Directory]::CreateDirectory($dest)}
-        foreach($e in @(Get-SCExpected $Item $dest)|Where-Object kind -eq directory|Sort-Object {$_.path.Length}){Assert-SCPlain $e.path;if(!(Test-Path -LiteralPath $e.path)){[void][IO.Directory]::CreateDirectory($e.path)}}
-    }else{[void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($dest))}
+        if(!(Test-SCPathExists $dest -Container)){[void][IO.Directory]::CreateDirectory((Format-SCExtendedPath $dest))}
+        foreach($e in @(Get-SCExpected $Item $dest)|Where-Object kind -eq directory|Sort-Object {$_.path.Length}){Assert-SCPlain $e.path;if(!(Test-SCPathExists $e.path -Container)){[void][IO.Directory]::CreateDirectory((Format-SCExtendedPath $e.path))}}
+    }else{[void][IO.Directory]::CreateDirectory((Format-SCExtendedPath (Get-SCDirectoryName $dest)))}
     $source=@(Get-SCExpected $Item $Item.source|Where-Object kind -eq file);$target=@(Get-SCExpected $Item $dest|Where-Object kind -eq file)
     for($n=0;$n -lt $source.Count;$n++){
         $s=$source[$n];$t=$target[$n];Assert-SCPlain $t.path
-        if(Test-Path -LiteralPath $t.path){
+        if(Test-SCPathExists $t.path){
             $owned=@($Context.records|Where-Object {$_.type -eq 'copy_intent' -and $_.id -eq $Item.id -and $_.data.path -eq $t.path -and $_.data.source -eq $s.path})
             if(!$owned.Count -or (Get-SCHash $t.path) -ne $s.sha256){throw "Incomplete, unowned or conflicting archive preserved: $($t.path)"};continue
         }
         Write-SCJournal $Context copy_intent $Item.id @{path=$t.path;source=$s.path}
-        $input=[IO.FileStream]::new($s.path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
-        try{$output=[IO.FileStream]::new($t.path,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None);try{$input.CopyTo($output);$output.Flush($true)}finally{$output.Dispose()}}finally{$input.Dispose()}
-        [IO.File]::SetLastWriteTimeUtc($t.path,([datetime]$s.lastWriteTimeUtc).ToUniversalTime())
+        $input=[IO.FileStream]::new((Format-SCExtendedPath $s.path),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+        try{$output=[IO.FileStream]::new((Format-SCExtendedPath $t.path),[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None);try{$input.CopyTo($output);$output.Flush($true)}finally{$output.Dispose()}}finally{$input.Dispose()}
+        [IO.File]::SetLastWriteTimeUtc((Format-SCExtendedPath $t.path),([datetime]$s.lastWriteTimeUtc).ToUniversalTime())
         if((Get-SCHash $t.path) -ne $s.sha256){throw 'Archive verification failed'}
         Write-SCJournal $Context copy_done $Item.id @{path=$t.path}
     }
@@ -875,49 +1056,51 @@ function Invoke-SCArchive($Context,$Item) {
 
 function Invoke-SCPurge($Context,$Item,$Pair) {
     $purge=Get-SCRecord $Context purge_started $Item.id
-    if(!$purge){Assert-SCPair $Item $Pair;Assert-SCContent $Item $Pair.r -IgnoreRootTime;Write-SCJournal $Context purge_started $Item.id $Pair}
-    if(Test-Path -LiteralPath $Pair.i){Assert-SCPair $Item $Pair}
+    $hadUnlinkPurge=[bool](Get-SCRecord $Context 'reparse_unlinked' $Item.id)
+    if(!$purge){Assert-SCPair $Item $Pair;Assert-SCContent $Item $Pair.r -IgnoreRootTime -IgnoreDirectoryTimes:$hadUnlinkPurge;Write-SCJournal $Context purge_started $Item.id $Pair}
+    if(Test-SCPathExists $Pair.i){Assert-SCPair $Item $Pair}
     elseif(!(Get-SCRecord $Context metadata_delete_intent $Item.id)){throw 'Recycle metadata disappeared unexpectedly'}
     $expected=@(Get-SCExpected $Item $Pair.r)
     if($Item.kind -eq 'directory'){$expected+=@{path=$Pair.r;kind='directory';bytes=0}}
     $allowed=@{};foreach($e in $expected){$allowed[$e.path]=$e}
-    if(Test-Path -LiteralPath $Pair.r){foreach($a in @(Get-SCEntries $Pair.r $Item.kind)){if(!$allowed.ContainsKey($a.FullName)){throw 'Unexpected recycled member; preserve'};if(!$a.PSIsContainer){$e=$allowed[$a.FullName];if($a.Length -ne $e.bytes -or (Get-SCHash $a.FullName) -ne $e.sha256){throw 'Recycled contents changed during purge'}}}}
+    if(Test-SCPathExists $Pair.r){foreach($a in @(Get-SCEntries $Pair.r $Item.kind)){if(!$allowed.ContainsKey($a.FullName)){throw 'Unexpected recycled member; preserve'};if(!$a.PSIsContainer){$e=$allowed[$a.FullName];if($a.Length -ne $e.bytes -or (Get-SCHash $a.FullName) -ne $e.sha256){throw 'Recycled contents changed during purge'}}}}
     foreach($e in $expected|Sort-Object @{Expression={if($_.kind -eq 'file'){0}else{1}}},@{Expression={$_.path.Length};Descending=$true}){
         $key=$Item.id+'|'+$e.path;$prior=Get-SCRecord $Context delete_intent $key
-        if(!(Test-Path -LiteralPath $e.path)){if(!$prior){throw 'Recycled member disappeared without an intent'};continue}
+        if(!(Test-SCPathExists $e.path)){if(!$prior){throw 'Recycled member disappeared without an intent'};continue}
         Assert-SCPlain $e.path
         if(!(Test-SCWithin (Get-SCPath $e.path) (Get-SCPath $Pair.r))){throw 'Purge path escaped payload'}
         $payloadLock=$null
+        $extPath=Format-SCExtendedPath $e.path
         try{
-            if($e.kind -eq 'file'){$payloadLock=[IO.FileStream]::new($e.path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::Read -bor [IO.FileShare]::Delete));if((Get-SCHash $e.path) -ne $e.sha256){throw 'Payload changed immediately before delete'}}
+            if($e.kind -eq 'file'){$payloadLock=[IO.FileStream]::new($extPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::Read -bor [IO.FileShare]::Delete));if((Get-SCHash $e.path) -ne $e.sha256){throw 'Payload changed immediately before delete'}}
             Write-SCJournal $Context delete_intent $key @{path=$e.path}
             if($e.kind -eq 'file'){
-                $attributes=[IO.File]::GetAttributes($e.path)
+                $attributes=[IO.File]::GetAttributes($extPath)
                 if(($attributes -band [IO.FileAttributes]::ReadOnly) -ne 0){
-                    [IO.File]::SetAttributes($e.path,($attributes -band (-bnot [IO.FileAttributes]::ReadOnly)))
+                    [IO.File]::SetAttributes($extPath,($attributes -band (-bnot [IO.FileAttributes]::ReadOnly)))
                 }
             }
-            if($e.kind -eq 'directory'){[IO.Directory]::Delete($e.path,$false)}else{[IO.File]::Delete($e.path)}
+            if($e.kind -eq 'directory'){[IO.Directory]::Delete($extPath,$false)}else{[IO.File]::Delete($extPath)}
         }finally{if($payloadLock){$payloadLock.Dispose()}}
         Invoke-SCCheckpoint 'after_delete' $e
-        if(Test-Path -LiteralPath $e.path){throw 'Delete failed'};Write-SCJournal $Context delete_done $key @{path=$e.path}
+        if(Test-SCPathExists $e.path){throw 'Delete failed'};Write-SCJournal $Context delete_done $key @{path=$e.path}
         if($e.path -ne $Pair.r -and $Context.ContainsKey('progress')){Record-SCProgressDelete $Context.progress $Item $e}
     }
-    if(Test-Path -LiteralPath $Pair.i){Assert-SCPair $Item $Pair;Write-SCJournal $Context metadata_delete_intent $Item.id $Pair;[IO.File]::Delete($Pair.i);Invoke-SCCheckpoint 'after_metadata_delete'}
-    if((Test-Path -LiteralPath $Pair.r) -or (Test-Path -LiteralPath $Pair.i)){throw 'Purge incomplete'}
+    if(Test-SCPathExists $Pair.i){Assert-SCPair $Item $Pair;Write-SCJournal $Context metadata_delete_intent $Item.id $Pair;[IO.File]::Delete((Format-SCExtendedPath $Pair.i));Invoke-SCCheckpoint 'after_metadata_delete'}
+    if((Test-SCPathExists $Pair.r) -or (Test-SCPathExists $Pair.i)){throw 'Purge incomplete'}
     Write-SCJournal $Context completed $Item.id @{action=$Item.action;pair=$Pair}
 }
 
 function Invoke-StorageCleanup {
     [CmdletBinding()]param([ValidateSet('Check','Execute','Resume','Status','Verify')][string]$Mode='Check',[Parameter(Mandatory)][string]$ManifestPath,[string]$StateDirectory,[string[]]$ItemIds)
     $ErrorActionPreference='Stop'
-    if(!$IsWindows){throw 'Windows is required'};Initialize-SCNative
+    if(!(Test-SCWindowsPlatform)){throw 'Windows is required'};Initialize-SCNative
     $ManifestPath=Get-SCPath $ManifestPath;Assert-SCPlain $ManifestPath
-    $manifestHandle=[IO.FileStream]::new($ManifestPath,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+    $manifestHandle=[IO.FileStream]::new((Format-SCExtendedPath $ManifestPath),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
     $lock=$null
     try{
         $mem=[IO.MemoryStream]::new();$manifestHandle.CopyTo($mem);$raw=$mem.ToArray();$mem.Dispose()
-        $digest=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($raw));$manifest=[Text.UTF8Encoding]::new($false,$true).GetString($raw).TrimStart([char]0xFEFF)|ConvertFrom-Json -AsHashtable
+        $digest=Get-SCBytesHash $raw;$manifest=ConvertFrom-SCJsonHashtable ([Text.UTF8Encoding]::new($false,$true).GetString($raw).TrimStart([char]0xFEFF))
         if($Mode -ne 'Check' -and !$StateDirectory){throw 'Explicit, confirmed non-synchronized StateDirectory is required'}
         if($StateDirectory){$StateDirectory=Get-SCPath $StateDirectory}
         $roots=@(Assert-SCManifest $manifest $StateDirectory $ManifestPath)
@@ -930,18 +1113,18 @@ function Invoke-StorageCleanup {
             foreach($id in $ItemIds){if([string]::IsNullOrWhiteSpace($id) -or -not $availableIds.ContainsKey($id) -or $selectedIds.ContainsKey($id)){throw 'Unknown, empty or duplicate ItemIds'};$selectedIds[$id]=$true}
             $activeManifest=@{items=@($manifest.items|Where-Object {$selectedIds.ContainsKey($_.id)})}
         }
-        $ctx=@{records=[Collections.Generic.List[object]]::new();journal=$(if($StateDirectory){Join-Path $StateDirectory 'journal.jsonl'}else{$null})}
+        $ctx=@{records=[Collections.Generic.List[object]]::new();journal=$(if($StateDirectory){[IO.Path]::Combine($StateDirectory,'journal.jsonl')}else{$null})}
         $mutating=$Mode -in @('Execute','Resume')
         if($Mode -eq 'Execute'){
-            if(Test-Path -LiteralPath $StateDirectory){if(@(Get-ChildItem -LiteralPath $StateDirectory -Force).Count){throw 'Execute requires a new or empty state directory; use Resume'}}else{[void][IO.Directory]::CreateDirectory($StateDirectory)}
+            if(Test-SCPathExists $StateDirectory -Container){if(@(Get-SCChildInfos $StateDirectory).Count){throw 'Execute requires a new or empty state directory; use Resume'}}else{[void][IO.Directory]::CreateDirectory((Format-SCExtendedPath $StateDirectory))}
         }
-        if($mutating){$lock=[IO.FileStream]::new((Join-Path $StateDirectory 'batch.lock'),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}
+        if($mutating){$lock=[IO.FileStream]::new((Format-SCExtendedPath ([IO.Path]::Combine($StateDirectory,'batch.lock'))),[IO.FileMode]::OpenOrCreate,[IO.FileAccess]::ReadWrite,[IO.FileShare]::None)}
         $journalBytes=$null;$journalHash=$null
         if($Mode -in @('Resume','Status','Verify')){
-            if(Test-Path -LiteralPath $ctx.journal){
-                $b=[IO.File]::ReadAllBytes($ctx.journal);$journalBytes=[byte[]]$b.Clone();$journalHash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b));if(!$b.Length -or $b[-1] -ne 10){throw 'Incomplete journal tail preserved; manual reconciliation required'}
-                foreach($line in [Text.UTF8Encoding]::new($false,$true).GetString($b).Split("`n",[StringSplitOptions]::RemoveEmptyEntries)){
-                    $record=$line|ConvertFrom-Json -AsHashtable
+            if(Test-SCPathExists $ctx.journal){
+                $b=[IO.File]::ReadAllBytes((Format-SCExtendedPath $ctx.journal));$journalBytes=[byte[]]$b.Clone();$journalHash=Get-SCBytesHash $b;if(!$b.Length -or $b[-1] -ne 10){throw 'Incomplete journal tail preserved; manual reconciliation required'}
+                foreach($line in [Text.UTF8Encoding]::new($false,$true).GetString($b).Split([char[]]@("`r","`n"),[StringSplitOptions]::RemoveEmptyEntries)){
+                    $record=ConvertFrom-SCJsonHashtable $line
                     $ctx.records.Add($record);Add-SCRecordIndex $ctx $record
                 }
                 $start=Get-SCRecord $ctx batch ''
@@ -950,7 +1133,7 @@ function Invoke-StorageCleanup {
         }
         if($Mode -eq 'Status'){
             $result=Get-SCStatusResult $manifest $ctx $digest
-            if($null -ne $journalBytes){[byte[]]$current=[IO.File]::ReadAllBytes($ctx.journal);if([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($current)) -ne $journalHash){throw 'Status modified the journal'}}
+            if($null -ne $journalBytes){[byte[]]$current=[IO.File]::ReadAllBytes((Format-SCExtendedPath $ctx.journal));if((Get-SCBytesHash $current) -ne $journalHash){throw 'Status modified the journal'}}
             return $result
         }
         $spaceRoots=@($roots)+@($manifest.items|Where-Object action -eq archive_then_purge|ForEach-Object {$_.archiveDestination})
@@ -987,7 +1170,7 @@ function Invoke-StorageCleanup {
                     $results.Add(@{id=$i.id;status='completed';completionMode='alias';coveredBy=@($aliasPlan.coveredBy);bytes=0;action=$i.action});continue
                 }
                 if($done){
-                    if(Test-Path -LiteralPath $i.source){throw 'Previously completed source reappeared; preserved'}
+                    if(Test-SCPathExists $i.source){throw 'Previously completed source reappeared; preserved'}
                     if([string](Get-SCValue $done.data 'completionMode') -eq 'alias'){
                         $coveredBy=@(Get-SCValue $done.data 'coveredBy' @())
                         if(-not $coveredBy.Count){throw 'Alias completion has no covering item'}
@@ -995,48 +1178,64 @@ function Invoke-StorageCleanup {
                         if(-not (Test-SCAliasCoverage $ctx $i $aliasCheck)){throw 'Alias completion is no longer covered'}
                         $results.Add(@{id=$i.id;status='completed';completionMode='alias';coveredBy=$coveredBy;bytes=0;action=$i.action});continue
                     }
-                    if($i.action -eq 'recycle'){Assert-SCPair $i $done.data.pair;Assert-SCContent $i $done.data.pair.r -IgnoreRootTime}
-                    elseif((Test-Path -LiteralPath $done.data.pair.i) -or (Test-Path -LiteralPath $done.data.pair.r)){throw 'Completed purge payload reappeared'}
+                    if($i.action -eq 'recycle'){$hadUnlinkDone=[bool](Get-SCRecord $ctx 'reparse_unlinked' $i.id);Assert-SCPair $i $done.data.pair;Assert-SCContent $i $done.data.pair.r -IgnoreDirectoryTimes:$hadUnlinkDone -IgnoreRootTime}
+                    elseif((Test-SCPathExists $done.data.pair.i) -or (Test-SCPathExists $done.data.pair.r)){throw 'Completed purge payload reappeared'}
                     if($i.action -eq 'archive_then_purge'){Assert-SCContent $i $i.archiveDestination -IgnoreTimes}
                     $held=Open-SCRetained $i;$results.Add(@{id=$i.id;status='completed';bytes=$i.bytes;action=$i.action});continue
                 }
                 Set-SCCurrentProgress $ctx.progress $i $itemIndex
                 Write-SCProgress $ctx.progress 'starting'
                 if($Mode -eq 'Verify'){throw 'Item has not completed; use Resume after inspection'}
-                if(!$staged -and !(Test-Path -LiteralPath $i.source)){
-                    if(!$intent){throw 'Source absent without a recycle intent'};$recycleInFlight=$true;$pair=Find-SCPair $i $intent.data;Assert-SCPair $i $pair;Assert-SCContent $i $pair.r -IgnoreRootTime
+                if(!$staged -and !(Test-SCPathExists $i.source)){
+                    if(!$intent){throw 'Source absent without a recycle intent'};$recycleInFlight=$true;$hadUnlinkRec=[bool](Get-SCRecord $ctx 'reparse_unlinked' $i.id);$pair=Find-SCPair $i $intent.data;Assert-SCPair $i $pair;Assert-SCContent $i $pair.r -IgnoreDirectoryTimes:$hadUnlinkRec -IgnoreRootTime
                     Write-SCJournal $ctx staged $i.id $pair;$staged=Get-SCRecord $ctx staged $i.id
                 }
-                if(!$staged -and $replayMode -and !(Test-Path -LiteralPath $i.source) -and !$intent){throw 'Source absent without completed evidence'}
+                if(!$staged -and $replayMode -and !(Test-SCPathExists $i.source) -and !$intent){throw 'Source absent without completed evidence'}
                 if(!$staged){
                     Assert-SCRecyclePaths $i
-                    Assert-SCContent $i $i.source;$held=Open-SCRetained $i
-                    if($Mode -eq 'Check' -and $i.action -eq 'archive_then_purge' -and (Test-Path -LiteralPath $i.archiveDestination)){throw 'Archive destination already exists'}
+                    $unlinkedRecord=Get-SCRecord $ctx 'reparse_unlinked' $i.id
+                    $hasChildReparse=[bool](Get-SCValue $i 'unlinkChildReparsePoints') -and @((Get-SCValue $i 'reparseMembers' @())).Count -gt 0
+                    $expectReparse=($hasChildReparse -and -not $unlinkedRecord)
+                    Assert-SCContent $i $i.source -ExpectChildReparse:$expectReparse -IgnoreDirectoryTimes:([bool]$unlinkedRecord)
+                    $held=Open-SCRetained $i
+                    if($Mode -eq 'Check' -and $i.action -eq 'archive_then_purge' -and (Test-SCPathExists $i.archiveDestination)){throw 'Archive destination already exists'}
                     foreach($e in @(Get-SCExpected $i $i.source)|Where-Object kind -eq file){
                         $identity=[StorageCleanupNative]::Identity($e.path);$links=@([StorageCleanupNative]::Links($e.path)|ForEach-Object {Get-SCPath $_});$covered=$true;$allPurge=$true;foreach($l in $links){if(!$allFiles.ContainsKey($l)){$covered=$false}elseif($allFiles[$l] -eq 'recycle'){$allPurge=$false}}
                         if(!$covered){throw 'Hard-link alias is outside the explicit batch members'}
                         if(!$physical.ContainsKey($identity)){$physical[$identity]=$true;if($covered -and $allPurge){$estimate+=$e.bytes}}
-                        $probe=[IO.FileStream]::new($e.path,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None);$probe.Dispose()
+                        $probe=[IO.FileStream]::new((Format-SCExtendedPath $e.path),[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::None);$probe.Dispose()
                     }
                     $logical+=[long]$i.bytes
                     if($Mode -eq 'Check'){$results.Add(@{id=$i.id;status='ready';bytes=$i.bytes;action=$i.action});continue}
                     if($i.action -eq 'archive_then_purge'){Invoke-SCArchive $ctx $i;if($held){foreach($h in $held){$h.Dispose()}};$copy=$i.Clone();$copy.retainedCopy=$i.archiveDestination;$held=Open-SCRetained $copy}
-                    foreach($e in @(Get-SCExpected $i $i.source)|Where-Object kind -eq file){$sourceLocks.Add([IO.FileStream]::new($e.path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::Read -bor [IO.FileShare]::Delete)))}
-                    Assert-SCContent $i $i.source
+                    foreach($e in @(Get-SCExpected $i $i.source)|Where-Object kind -eq file){$sourceLocks.Add([IO.FileStream]::new((Format-SCExtendedPath $e.path),[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::Read -bor [IO.FileShare]::Delete)))}
+                    Assert-SCContent $i $i.source -ExpectChildReparse:$expectReparse -IgnoreDirectoryTimes:([bool]$unlinkedRecord)
+                    if($expectReparse){
+                        $expectedReparse=@(Get-SCReparseExpected $i $i.source | Sort-Object @{Expression={$_.path.Length};Descending=$true})
+                        foreach($rm in $expectedReparse){
+                            if(Test-SCPathExists $rm.path){
+                                [StorageCleanupNative]::UnlinkReparsePoint($rm.path, ($rm.kind -eq 'directory'))
+                            }
+                        }
+                        Write-SCJournal $ctx 'reparse_unlinked' $i.id @{count=$expectedReparse.Count}
+                        $unlinkedRecord=Get-SCRecord $ctx 'reparse_unlinked' $i.id
+                        Assert-SCContent $i $i.source -IgnoreDirectoryTimes
+                    }
                     $bin=Get-SCBin $i.source;$baseline=Get-SCBaseline $bin
                     $recycleData=@{bin=$bin;baseline=$baseline;utc=[datetime]::UtcNow.ToString('o')}
                     Write-SCJournal $ctx recycle_intent $i.id $recycleData
                     foreach($h in $sourceLocks){$h.Dispose()};$sourceLocks.Clear()
                     $recycleInFlight=$true
                     Invoke-SCRecycle $i;Invoke-SCCheckpoint 'after_recycle' $i
-                    if(Test-Path -LiteralPath $i.source){throw 'Source remains after recycle'}
-                    $pair=Find-SCPair $i $recycleData;Assert-SCPair $i $pair;Assert-SCContent $i $pair.r -IgnoreRootTime
+                    if(Test-SCPathExists $i.source){throw 'Source remains after recycle'}
+                    $pair=Find-SCPair $i $recycleData;Assert-SCPair $i $pair;Assert-SCContent $i $pair.r -IgnoreDirectoryTimes:([bool]$unlinkedRecord) -IgnoreRootTime
                     Write-SCJournal $ctx staged $i.id $pair;$staged=Get-SCRecord $ctx staged $i.id
                 }
-                if(Test-Path -LiteralPath $i.source){throw 'Source reappeared; stop item'}
+                if(Test-SCPathExists $i.source){throw 'Source reappeared; stop item'}
                 foreach($e in @(Get-SCExpected $i $staged.data.r)|Where-Object kind -eq file){$allFiles[$e.path]=$i.action}
                 if(!$held){$copy=$i.Clone();if($i.action -eq 'archive_then_purge'){$copy.retainedCopy=$i.archiveDestination};$held=Open-SCRetained $copy}
-                if($i.action -eq 'recycle'){Assert-SCPair $i $staged.data;Assert-SCContent $i $staged.data.r -IgnoreRootTime;Write-SCJournal $ctx completed $i.id @{action=$i.action;pair=$staged.data}}
+                $hadUnlink=[bool](Get-SCRecord $ctx 'reparse_unlinked' $i.id)
+                if($i.action -eq 'recycle'){Assert-SCPair $i $staged.data;Assert-SCContent $i $staged.data.r -IgnoreDirectoryTimes:$hadUnlink -IgnoreRootTime;Write-SCJournal $ctx completed $i.id @{action=$i.action;pair=$staged.data}}
                 else{Invoke-SCPurge $ctx $i $staged.data}
                 Complete-SCProgressItem $ctx.progress $i
                 $results.Add(@{id=$i.id;status='completed';bytes=$i.bytes;action=$i.action})

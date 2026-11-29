@@ -1,21 +1,22 @@
 # 通用文件执行工具
 
-供智能体调用；Windows + PowerShell 7，不提供界面、提权、进程终止或通用强删开关。
+供智能体调用；支持 Windows PowerShell 5.1（`powershell.exe`）与 PowerShell 7（`pwsh`），不提供界面、提权、进程终止或通用强删开关。
 沿用用户对具体范围和动作的授权，不要求用户抄写哈希或再次批准已明确的步骤。
 工具只能检查清单一致性，不能自行证明用户授权，也不能判断材料的业务价值。
 
 ## 调用
 
 ```powershell
-pwsh -NoProfile -File <skill>/scripts/Invoke-StorageCleanup.ps1 `
+# PowerShell 7 用 pwsh -NoProfile -File；本机仅有 Windows PowerShell 5.1 时用 powershell -NoProfile -ExecutionPolicy Bypass -File
+powershell -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/Invoke-StorageCleanup.ps1 `
   -Mode Check -ManifestPath <absolute-manifest.json>
 
 # 用户已批准清单后执行；状态位置由智能体按本机环境明确选择。
-pwsh -NoProfile -File <skill>/scripts/Invoke-StorageCleanup.ps1 `
+powershell -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/Invoke-StorageCleanup.ps1 `
   -Mode Execute -ManifestPath <absolute-manifest.json> -StateDirectory <absolute-local-state>
 
 # 中断后只读查看阶段；不重新计算内容哈希。
-pwsh -NoProfile -File <skill>/scripts/Invoke-StorageCleanup.ps1 `
+powershell -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/Invoke-StorageCleanup.ps1 `
   -Mode Status -ManifestPath <absolute-manifest.json> -StateDirectory <absolute-local-state>
 ```
 
@@ -38,7 +39,8 @@ pwsh -NoProfile -File <skill>/scripts/Invoke-StorageCleanup.ps1 `
 用户当次明确给出一个或多个绝对目录后，可跨目录查找内容完全一致的独立副本：
 
 ```powershell
-pwsh -NoProfile -File <skill>/scripts/Find-StorageCleanupDuplicates.ps1 `
+# PowerShell 7 用 pwsh -NoProfile -File；Windows PowerShell 5.1 用 powershell -NoProfile -ExecutionPolicy Bypass -File
+powershell -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/Find-StorageCleanupDuplicates.ps1 `
   -Roots <absolute-dir-1>,<absolute-dir-2> `
   [-PreferredRoots <formal-dir>] -OutputPath <absolute-scan.json>
 ```
@@ -53,7 +55,8 @@ pwsh -NoProfile -File <skill>/scripts/Find-StorageCleanupDuplicates.ps1 `
 用户看过报告并批准全部推荐组或指定组后，从冻结报告生成 selection：
 
 ```powershell
-pwsh -NoProfile -File <skill>/scripts/New-StorageCleanupDuplicateSelection.ps1 `
+# PowerShell 7 用 pwsh -NoProfile -File；Windows PowerShell 5.1 用 powershell -NoProfile -ExecutionPolicy Bypass -File
+powershell -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/New-StorageCleanupDuplicateSelection.ps1 `
   -ScanPath <absolute-scan.json> -OutputPath <absolute-selection.json> `
   [-GroupIds duplicate-001,duplicate-002]
 ```
@@ -66,7 +69,8 @@ pwsh -NoProfile -File <skill>/scripts/New-StorageCleanupDuplicateSelection.ps1 `
 用户批准准确候选后，先写一个小型 selection JSON，再生成含哈希的 manifest：
 
 ```powershell
-pwsh -NoProfile -File <skill>/scripts/New-StorageCleanupManifest.ps1 `
+# PowerShell 7 用 pwsh -NoProfile -File；Windows PowerShell 5.1 用 powershell -NoProfile -ExecutionPolicy Bypass -File
+powershell -NoProfile -ExecutionPolicy Bypass -File <skill>/scripts/New-StorageCleanupManifest.ps1 `
   -SelectionPath <absolute-selection.json> -OutputPath <absolute-manifest.json>
 ```
 
@@ -77,6 +81,8 @@ pwsh -NoProfile -File <skill>/scripts/New-StorageCleanupManifest.ps1 `
   "approvedRoots": ["C:\\ExampleSource"],
   "items": [
     {"source": "C:\\ExampleSource\\old-export.bin", "action": "recycle_then_purge"},
+    {"source": "C:\\ExampleSource\\sandbox-with-junction", "action": "recycle",
+     "unlinkChildReparsePoints": true},
     {"source": "C:\\ExampleSource\\cache", "action": "archive_then_purge",
      "archiveDestination": "D:\\ExampleArchive\\cache"},
     {"source": "C:\\ExampleSource\\covered.bin", "action": "recycle",
@@ -85,7 +91,7 @@ pwsh -NoProfile -File <skill>/scripts/New-StorageCleanupManifest.ps1 `
 }
 ```
 
-生成器只生成清单，不执行 Check、回收、归档或删除。它生成稳定 ID、完整成员、空目录、大小、UTC 时间和 SHA-256；拒绝未知字段、通配符、范围外或系统路径、重解析点、父子重叠目标和已存在的输出文件。硬链接只有在同一物理对象的全部别名都明确列在同批时才允许生成；发现批外别名就拒绝整批，不静默扩大删除范围。`archive_then_purge` 必须且只能提供 `archiveDestination`；它不能同时声明 `retainedCopy`。
+生成器只生成清单，不执行 Check、回收、归档或删除。它生成稳定 ID、完整成员、空目录、大小、UTC 时间和 SHA-256；默认拒绝未知字段、通配符、范围外或系统路径、重解析点、父子重叠目标和已存在的输出文件。当目录候选仅用于 `recycle` 或 `recycle_then_purge`，且已确认内部含有需要安全解绑的子级目录联接／符号链接（如旧构建沙箱内的 `node_modules` 联接或测试符号链接）时，可在该条目显式设置 `"unlinkChildReparsePoints": true`：生成器不进入子级重解析点，只将其相对路径与类型冻结到 `reparseMembers`；`Execute`/`Resume` 先逐个解除这些子级链接本身（保护外部真实目标不被进入或修改）并写入日志，再回收外层目录；源目录本身或其祖先为重解析点时仍一律拒绝。硬链接只有在同一物理对象的全部别名都明确列在同批时才允许生成；发现批外别名就拒绝整批，不静默扩大删除范围。`archive_then_purge` 必须且只能提供 `archiveDestination`；它不能同时声明 `retainedCopy`。
 
 ## 清单 v1
 
@@ -153,10 +159,10 @@ SHA-256 绑定的是清单原始字节，重排 JSON 或改空白也会改变批
 
 清场沿用任务授权，只处理本轮产生且确认可丢弃的临时样本，不把父目录下的已有内容算入。创建样本时记录准确绝对路径和归属，使用独立随机子目录；验收摘要、必要输出、清单和状态放在待清场子树之外。保留证据不等于保留全部样本，也不扩大到用户资料、源码、运行副本或其他测试。
 
-已有测试程序优先使用自身的清场入口并读取实际清场结果；不要在程序结束后再递归删除它的父目录。额外创建的样本使用上面的 selection → manifest → `Check` → `Execute` → `Verify`，不为每次测试生成另一套删除实现。本机没有 PowerShell 7、本工具用不了时，按 SKILL.md“范围与授权”里的办法处理：只对本任务创建且可重建的样本逐个核对后直接删除，下面关于保存摘要、分开调用、读回结果和被拒即停的要求照常适用。
+已有测试程序优先使用自身的清场入口并读取实际清场结果；不要在程序结束后再递归删除它的父目录。额外创建的样本使用上面的 selection → manifest → `Check` → `Execute` → `Verify`（Windows PowerShell 5.1 与 PowerShell 7 均可直接运行），不为每次测试生成另一套删除实现。下面关于保存摘要、分开调用、读回结果和被拒即停的要求始终适用。
 
 1. **固定范围和动作。** 对照本轮创建记录，核对完整路径、成员及需要保留的证据。仅回收使用 `recycle`；明确可丢弃且授权涵盖永久清场的本轮样本使用 `recycle_then_purge`。普通用户清理的确认边界不变，也不为已有准确授权重复询问。
-2. **分开检查和执行。** 先保存成功或失败摘要，再生成不可变清单并只读 `Check`。检查、清场和 Git／发布使用独立调用，便于定位哪一步执行过；不把临时目录遍历、递归强删和提交混在一条长命令中。根路径与成员防护继续适用，不能用关闭检查或扩大批准根来处理重解析点、批外硬链接或内容变化。
+2. **分开检查和执行。** 先保存成功或失败摘要，再生成不可变清单并只读 `Check`。检查、清场和 Git／发布使用独立调用，便于定位哪一步执行过；不把临时目录遍历、递归强删和提交混在一条长命令中。根路径与成员防护继续适用，不能用关闭检查或扩大批准根来处理未获批重解析点、批外硬链接或内容变化。
 3. **按实际结果收口。** 执行后使用原清单和状态 `Verify`，核对源和本批回收条，保护旁边的保留文件与其他回收条。新增或修改的成员保留，不能为了清场重建清单把它们自动纳入；源消失、测试通过或退出码为零均不能单独证明永久清场完成。仅回收说明仍可恢复，不报对应空间已释放。
 4. **拒绝时停止原动作。** 平台返回策略拒绝时，保存原始错误、准确剩余路径及已执行阶段；没有具体原因就写原因未知，不归因为某个关键词。不得把同一拒绝动作包装成调用本工具、另一个 Shell／API 或提权后重试，也不修改审批策略。继续独立的只读检查和交付，给出只针对残留样本的最短手动处理步骤，操作后读回结果。
 
@@ -165,7 +171,7 @@ SHA-256 绑定的是清单原始字节，重排 JSON 或改空白也会改变批
 ## 验收
 
 使用 `tests/Test-StorageCleanup.ps1` 创建的隔离样本运行测试；不调用真实业务清单做验收。
-运行 `pwsh -NoProfile -File <skill>/tests/Test-StorageCleanup.ps1`；跨卷测试另传 `-CrossVolumeRoot <existing-local-directory-on-another-drive>`。
+运行 `powershell -NoProfile -ExecutionPolicy Bypass -File <skill>/tests/Test-StorageCleanup.ps1`（或 `pwsh -NoProfile -File ...`）；跨卷测试另传 `-CrossVolumeRoot <existing-local-directory-on-another-drive>`。
 大日志性能基准另传 `-LargeBenchmark`；它使用 100,000 条模拟记录和 20,000 次查找，不写入状态或回收站。
 测试自行在给定根下创建随机命名的样本子目录，不将根目录作为清理目标。测试结束时，无论通过还是失败，都会先输出必要摘要，再删除本轮 sandbox 和可精确配对的回收站条目；无法证明归属或已无配对载荷的条目保持不动，不清空系统回收站。清理失败或仍有残留时以非零退出码报告。
 保持已有 WizTree 汇总和应用官方清理能力；本工具首版不替代系统维护、卸载、数据库整理或云端备份核验。

@@ -31,7 +31,7 @@ node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser edge --mode managed 
 
 ## 状态恢复与实例身份
 
-CDP 恢复按固定顺序执行：重新读取 `DevToolsActivePort`；校验其端口监听进程与 Edge 身份；尝试 WebSocket 握手和 `Browser.getVersion`；必要时先记录用户原有页面，再正常关闭并重启 Edge，恢复原有页面与任务页并重新验证。HTTP `/json/version` 或 `/json` 返回 404 仅表示 HTTP 发现接口不可用，不能单独判定 CDP 失败。
+CDP 恢复按固定顺序执行：重新读取 `DevToolsActivePort`；校验其端口监听进程与 Edge 身份；尝试 WebSocket 握手和 `Browser.getVersion`；必要时先记录用户原有页面，再正常关闭并重启 Edge，恢复原有页面与任务页并重新验证。常驻 `existing` Broker 因单次断连重试未果停在 `connected:false` 且无活动任务时，常规 `check-deps` 主动唤醒一次握手并保留原 Broker PID，`--status-only` 仍保持只读不触发连接。HTTP `/json/version` 或 `/json` 返回 404 仅表示 HTTP 发现接口不可用，不能单独判定 CDP 失败。
 
 Proxy 或 Edge 重启会清空 task、token、归属、session 和 ref；浏览器 tab 不会因 Proxy 重启而自动关闭，遗留页面降为用户 tab，不能由新 task 重新接管。CDP 恢复仍失败时，只有在可用且获准的情况下才切 Browser Use 扩展；最后才使用 Computer Use，并在完成后恢复原窗口。
 

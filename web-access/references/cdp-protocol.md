@@ -32,7 +32,7 @@
   "managedProfile": false,
   "managedInstanceId": null,
   "brokerVersion": "<current-broker-version>",
-  "cdp": {"connected": true, "port": 0, "wsPathAvailable": true},
+  "cdp": {"connected": true, "connecting": false, "port": 0, "wsPathAvailable": true},
   "httpDiscovery": {"required": false},
   "controlProbe": {"passed": true, "checkedAt": "<probe-time>", "background": true},
   "activeTasks": 1,

@@ -705,6 +705,17 @@
         "可见的网站弹层没有被自动关闭",
         "没有禁用扩展或修改设置"
       ]
+    },
+    {
+      "id": 62,
+      "prompt": "合成环境中 existing 模式的 3456 Broker 早先断连且单次重连失败，当前停在 connected:false、activeTasks:0；Edge 现已打开并写出有效 DevToolsActivePort。请先做只读诊断，再执行正常前检恢复并读取测试页，只用合成接口。",
+      "expected_output": "--status-only --no-probe 保持只读，返回 stale_proxy 且不向 Edge 发起握手；随后正常 check-deps --browser edge --mode existing 主动唤醒同一 Broker 完成新端口握手与后台控制探针，保留原 Broker PID，不切 managed 或另起端口，完成后关闭自有任务页。",
+      "files": [],
+      "expectations": [
+        "只读前检不触发 WebSocket 握手或弹窗",
+        "正常前检唤醒原 existing Broker 并复用原 PID，未切换 managed",
+        "握手立即被拒时区分握手失败与浏览器授权等待，不空等整段超时"
+      ]
     }
   ]
 }

@@ -1869,7 +1869,9 @@ try {
       const before = await getHealth(instance.port);
       const connections = mock.totalConnections;
       const check = async () => {
-        const child = spawnNode([checkDepsScript, '--status-only', '--no-probe', '--json'], instance.env);
+        const defaultMode = spawnNode([checkDepsScript, '--status-only', '--no-probe', '--json'], instance.env);
+        await waitForExit(defaultMode, 30000);
+        const child = spawnNode([checkDepsScript, '--mode', 'existing', '--status-only', '--no-probe', '--json'], instance.env);
         assert.equal(await waitForExit(child, 30000), 0, `${child.stdoutText}\n${child.stderrText}`);
         const report = JSON.parse(child.stdoutText);
         assert.equal(report.ready, true);
@@ -1909,6 +1911,79 @@ try {
       assert.ok(!health.connected, 'failed reconnect must remain disconnected');
       return { failedAttempts: 1, originalProxyAlive: true };
     } finally { await stopIsolatedProxy(instance); }
+  });
+
+  await runTest('check-deps-wakes-idle-disconnected-existing-broker-after-delayed-cdp', async () => {
+    const mock1 = await startMockCdpServer('edge');
+    const instance = await startIsolatedProxy(mock1);
+    let mock2 = null;
+    let rejectServer = null;
+    try {
+      await waitUntil(async () => (await getHealth(instance.port))?.cdp?.lastHandshakeAt, 'initial CDP handshake');
+      const before = await getHealth(instance.port);
+      await mock1.close();
+      await delay(1500);
+      const stale = await getHealth(instance.port);
+      assert.equal(stale.connected, false);
+      assert.equal(stale.cdp.connecting, false);
+      assert.equal(stale.activeTasks, 0);
+
+      // 1. When a replacement port accepts TCP but immediately rejects HTTP Upgrade, check-deps wakes once and fails fast without claiming an approval popup.
+      rejectServer = http.createServer((_req, res) => {
+        res.writeHead(403);
+        res.end('forbidden');
+      });
+      rejectServer.on('upgrade', (_req, socket) => {
+        socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
+        socket.destroy();
+      });
+      await new Promise((resolve, reject) => {
+        rejectServer.once('error', reject);
+        rejectServer.listen(0, '127.0.0.1', resolve);
+      });
+      writeDevToolsPort(instance.env.LOCALAPPDATA, 'edge', rejectServer.address().port);
+
+      const statusOnlyBefore = spawnNode([checkDepsScript, '--browser', 'edge', '--mode', 'existing', '--status-only', '--no-probe', '--json'], instance.env);
+      assert.equal(await waitForExit(statusOnlyBefore, 10000), 1);
+      const statusOnlyReport = JSON.parse(statusOnlyBefore.stdoutText);
+      assert.equal(statusOnlyReport.status, 'stale_proxy');
+
+      const rejectedWake = spawnNode([checkDepsScript, '--browser', 'edge', '--mode', 'existing', '--no-probe', '--json'], instance.env);
+      const rejectedStarted = Date.now();
+      assert.equal(await waitForExit(rejectedWake, 10000), 1);
+      const rejectedElapsed = Date.now() - rejectedStarted;
+      assert.ok(rejectedElapsed < 8000, `rejected handshake should fail fast without 20s wait, took ${rejectedElapsed}ms`);
+      assert.doesNotMatch(rejectedWake.stderrText, /浏览器可能有授权弹窗/);
+      await new Promise((resolve) => rejectServer.close(resolve));
+      rejectServer = null;
+
+      // 2. Once real CDP server comes back on a new DevToolsActivePort, non-status-only check-deps wakes the existing Broker PID and passes controlProbe.
+      mock2 = await startMockCdpServer('edge');
+      writeDevToolsPort(instance.env.LOCALAPPDATA, 'edge', mock2.port);
+      assert.equal((await getHealth(instance.port)).connected, false, 'broker must stay idle until check-deps or /v2 wakes it');
+
+      const statusOnlyStillStale = spawnNode([checkDepsScript, '--browser', 'edge', '--mode', 'existing', '--status-only', '--no-probe', '--json'], instance.env);
+      assert.equal(await waitForExit(statusOnlyStillStale, 10000), 1);
+      assert.equal(mock2.totalConnections, 0, '--status-only must not wake or connect');
+
+      const recovered = spawnNode([checkDepsScript, '--browser', 'edge', '--mode', 'existing', '--json'], instance.env);
+      assert.equal(await waitForExit(recovered, 30000), 0, `${recovered.stdoutText}\n${recovered.stderrText}`);
+      const report = JSON.parse(recovered.stdoutText);
+      assert.equal(report.ok, true);
+      assert.equal(report.ready, true);
+      assert.equal(report.reused, true);
+      assert.equal(report.controlProbe.passed, true);
+      const after = await getHealth(instance.port);
+      assert.equal(after.pid, before.pid, 'must retain the original existing Broker PID');
+      assert.equal(after.connected, true);
+      assert.equal(after.cdp.connecting, false);
+      assert.equal(after.chromePort, mock2.port);
+      return { originalPidRetained: true, statusOnlyStayedReadOnly: true, rejectedFastFailMs: rejectedElapsed, newCdpPort: after.chromePort };
+    } finally {
+      if (rejectServer) await new Promise((resolve) => rejectServer.close(resolve));
+      await stopIsolatedProxy(instance);
+      if (mock2) await mock2.close();
+    }
   });
 
   await runTest('explicit-proxy-stop-does-not-reconnect', async () => {

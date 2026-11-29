@@ -191,7 +191,7 @@ function randomId(prefix, bytes = 16) {
 }
 
 function websocketOpen() {
-  return ws && (ws.readyState === WS.OPEN || ws.readyState === 1);
+  return Boolean(ws && (ws.readyState === WS.OPEN || ws.readyState === 1));
 }
 
 function websocketUrl(port, wsPath) {
@@ -2090,6 +2090,7 @@ async function handleRoute(req, parsed, rawBody) {
       controlProbe,
       cdp: {
         connected: websocketOpen(),
+        connecting: Boolean(connectingPromise),
         port: chromePort,
         wsPathAvailable: Boolean(chromeWsPath),
         lastHandshakeAt: cdpHandshakeAt,

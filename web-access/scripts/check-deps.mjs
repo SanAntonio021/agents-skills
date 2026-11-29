@@ -525,8 +525,10 @@ function cdpDetails(health) {
   const cdp = health.cdp && typeof health.cdp === 'object' ? health.cdp : null;
   const port = cdp && Number.isInteger(cdp.port) ? cdp.port : (Number.isInteger(health.chromePort) ? health.chromePort : null);
   const connected = cdp && typeof cdp.connected === 'boolean' ? cdp.connected : (typeof health.connected === 'boolean' ? health.connected : null);
+  const connecting = cdp && typeof cdp.connecting === 'boolean' ? cdp.connecting : null;
   return {
     connected,
+    connecting,
     port,
     wsPathAvailable: cdp && typeof cdp.wsPathAvailable === 'boolean' ? cdp.wsPathAvailable : null,
     lastHandshakeAt: cdp && typeof cdp.lastHandshakeAt === 'string' ? cdp.lastHandshakeAt : null,
@@ -1003,6 +1005,9 @@ async function ensureProxy(browserId, proxyPort, { statusOnly = false } = {}) {
   const initialHealth = await httpGetJson(healthUrl);
   let reused = false;
   let lastHealth = initialHealth;
+  let wakePending = false;
+  let wakeOutcome = null;
+  let sawConnecting = initialHealth?.cdp?.connecting === true;
 
   if (initialHealth && looksLikeWebAccessProxy(initialHealth)) {
     const actualProtocolVersion = protocolVersionOf(initialHealth);
@@ -1145,6 +1150,22 @@ async function ensureProxy(browserId, proxyPort, { statusOnly = false } = {}) {
       });
     }
     diagnostic(`proxy[${browserId}]: 已在 ${proxyUrl} 启动，等待浏览器连接...`);
+    if (Number(initialHealth.activeTasks || 0) === 0 && initialHealth.cdp?.connecting !== true) {
+      wakePending = true;
+      const wakePromise = rawHttpRequest(`${proxyUrl}/v2/tabs`, { method: 'GET', timeoutMs: 22000 })
+        .then((res) => {
+          wakePending = false;
+          wakeOutcome = res;
+        })
+        .catch(() => {
+          wakePending = false;
+          wakeOutcome = { ok: false, status: null, reason: 'wake_failed' };
+        });
+      await Promise.race([
+        wakePromise,
+        new Promise((resolve) => setTimeout(resolve, 600)),
+      ]);
+    }
   } else if (initialHealth) {
     diagnostic(`proxy[${browserId}]: 端口 ${proxyPort} 返回了非 web-access 服务`);
     diagnostic('  不会停止或覆盖现有服务；请检查端口配置。');
@@ -1247,8 +1268,22 @@ async function ensureProxy(browserId, proxyPort, { statusOnly = false } = {}) {
           existing: true,
         });
       }
+      if (health.cdp?.connecting === true) {
+        sawConnecting = true;
+      }
       if (health.connected) {
+        if (reused && health.brokerVersion && health.brokerVersion !== BROKER_VERSION) {
+          diagnostic(`proxy[${browserId}]: 复用当前 Broker ${health.brokerVersion} 及其连接；已安装 ${BROKER_VERSION} 在下次启动 Broker 时加载。`);
+        }
         return completeCapabilityHandshake({ browser, proxyPort, health, reused });
+      }
+      const wakeFailed = !wakePending
+        && wakeOutcome !== null
+        && (wakeOutcome.status === 500 || wakeOutcome.status === null);
+      const existingConnectFailed = sawConnecting && health.cdp?.connecting === false;
+      if (reused && health.cdp?.connecting !== true && (wakeFailed || existingConnectFailed)) {
+        diagnostic(`proxy[${browserId}]: Broker 重连浏览器握手未通过，请检查浏览器调试连接`);
+        break;
       }
     }
     if (i === 1) {

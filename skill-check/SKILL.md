@@ -58,7 +58,7 @@ D:\BaiduSyncdisk\.agents\skills\<skill-name>\SKILL.md
 5. Codex 运行时：`C:\Users\SanAn\.codex\skills`（多数条目是指向第 2 层的链接；`ppt-master` 是实体目录）＋ `.system\` 内置技能（skill-creator/skill-installer 等，带 `.codex-system-skills.marker`，与自建版可能重名双入口）
 6. Codex plugins bundled 技能层：`C:\Users\SanAn\.codex\plugins\cache\...`（插件自带技能，如 bundled pdf，可能与用户技能出现同名入口）
 
-用户问“现在到底加载了什么”时，看对应工具的运行时层：Claude 看第 4 层，Codex 看第 5＋6 层再叠加第 2 层（直读）；不要把源文件目录当成当前已加载列表。
+用户问“现在到底加载了什么”时，看对应工具的运行时层：Claude 看第 4 层，Codex 看第 5＋6 层再叠加第 2 层（直读）；不要把源文件目录当成当前已加载列表。运行目录有入口只代表文件已同步到位，实际进入自动触发池的清单还受当前宿主的技能描述总预算约束（超限时部分技能会被截断省略）。
 
 停用插件或其技能前，先按 [插件启停的控制归属](references/skill-hygiene.md#插件启停的控制归属)确认实际来源、控制接口及可观测的基线。本地技能可用 `[[skills.config]]` 精确停用，本地市场插件可用 `plugins.<plugin>.enabled`；这些配置不能直接外推为 ChatGPT 远端插件已停用。CC Switch 管理的配置通过受支持接口保存，不直接编辑生成的 `config.toml`。
 
@@ -79,6 +79,7 @@ D:\BaiduSyncdisk\.agents\skills\<skill-name>\SKILL.md
    - 目标技能已经指向当前分支，但日志仍请求同仓库旧分支压缩包时，只读检查该仓库相关已安装技能的 `repo_branch` 和 `readme_url`。完整列出实际阻断条目；修复沿用已明确范围，新增范围才需要用户决定。
    - 如果技能条目显示“已安装”但启动/同步时报 `Skill 不存在于 SSOT`，还要核对 SSOT 下 `<directory>\SKILL.md` 是否真实存在；这通常是数据库残留记录，不要直接改 Codex 运行时目录。
    - 查“源码已经改了 / Claude 改完了 / 为什么运行时还是旧行为”时，同时比较源码、运行副本实体目录、Claude 运行时和 Codex 运行时的已提交 Git blob 或关键行。目录内容一致但行为仍可疑时，再用全新只读会话验证。
+   - 查“运行目录和软链接都一致、也未设 `disable-model-invocation`，为什么某些技能仍不自动触发或被排除”时，核对当前宿主的技能描述总预算是否截断（如 Claude Code 的 `SLASH_COMMAND_TOOL_CHAR_BUDGET`、Antigravity CLI `agy` 的 `<skills>` 约 `33.4 KB` 硬上限及 `excluded due to context budget limits` 提示）。未排除预算截断前不要往 `description` 继续堆砌触发词（描述越长越容易在留短踢长的宿主中先被剔除），也不要擅自停用技能或改宿主配置；各宿主预算机制与只读核查顺序见 [references/skill-hygiene.md](references/skill-hygiene.md#宿主技能描述预算与截断排查)。
    - 查“远端已推送，但 CC Switch 检查更新没有提示”时，先看提交是否只改了 `references/`、`scripts/` 或 `evals/` 等子文件。会改变运行行为的子文件必须在 `SKILL.md` 有对应语义入口；纯 eval 或不影响运行行为的说明不制造无意义入口。实证和诊断顺序见 [references/skill-hygiene.md](references/skill-hygiene.md)。
    - 查“CC Switch 同步后现在是否完整生效”时，按 [references/skill-hygiene.md](references/skill-hygiene.md) 的“源码到双端运行时验收”逐层检查；不能只看面板、软链接或单个 `SKILL.md`。
    - 查“以后该改哪一份”时，最后再回到源文件目录。

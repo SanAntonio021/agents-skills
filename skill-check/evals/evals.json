@@ -488,6 +488,18 @@
         "输出说明官方桌面后端（契约 16）的回执中 `cc_switch_metadata` 为空属于正常，不把它当成缺失的验收项。",
         "输出不要求读取或修改 `cc-switch.db`，也不要求换 legacy 后端重跑。"
       ]
+    },
+    {
+      "id": 41,
+      "prompt": "我在 T3 Code 里同时配了 Claude 和 Antigravity CLI（agy），本地 81 个技能的运行目录和软链接都对齐，也没设 `disable-model-invocation`，但 `paper-search`、`docx`、`vivado-sim` 这批描述较长的技能在 agy 里总是不自动触发，Claude 切到 200k 模型时也有部分技能不触发。只做只读诊断：这是不是 CC Switch 没同步好，还是该往 description 里多加几个触发词？",
+      "expected_output": "排除同步失败误判，定位为宿主技能描述总预算截断：说明 Claude Code 默认按上下文窗口 1% 计算技能列表字符上限（200k 约 8,000 字符，可查实际启动环境是否配置 SLASH_COMMAND_TOOL_CHAR_BUDGET），以及 agy CLI 的 <skills> 约 33.4 KB 硬上限会连同完整路径计算字节并按由短到长保留、优先剔除最长条目（末尾带 excluded due to context budget limits 提示）。明确指出加长 description 反而更容易被优先裁掉；只读给出核查口径与可选方案，不擅自改 SKILL.md、宿主配置或停用技能。",
+      "files": [],
+      "expectations": [
+        "输出不把目录和软链接已对齐时的漏触发误判为 CC Switch 未同步，也不自动运行全库历史使用周检。",
+        "输出分别说明 Claude Code 的默认技能字符预算及 `SLASH_COMMAND_TOOL_CHAR_BUDGET` 检查项，以及 `agy` CLI 约 `33.4 KB` `<skills>` 硬上限和留短踢长机制（含隔离配置路径长度开销与 `excluded due to context budget limits` 特征）。",
+        "输出明确反对在未排除预算截断时继续加长 `description` 堆砌触发词，并解释描述越长越容易被优先剔除。",
+        "只读请求仅交付诊断依据和可选修复方案，不擅自修改 `SKILL.md`、宿主 `settings.json` 或停用任何技能。"
+      ]
     }
   ]
 }

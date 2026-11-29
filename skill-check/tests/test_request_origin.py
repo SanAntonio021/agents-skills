@@ -27,7 +27,7 @@ class RequestOriginTests(unittest.TestCase):
     def audit(self, origin, text):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for folder in ['skills/alpha', 'skills/beta', 'codex', 'claude', 'telemetry']:
+            for folder in ['skills/alpha', 'skills/beta', 'codex', 'claude', 'telemetry', 'agy']:
                 (root / folder).mkdir(parents=True)
             for name, desc in [('alpha', 'alpha task'), ('beta', 'frequency spectrum curve plotting')]:
                 (root / 'skills' / name / 'SKILL.md').write_text(
@@ -46,13 +46,14 @@ class RequestOriginTests(unittest.TestCase):
             args=AUDIT.parse_args(['--reports-root',str(root/'reports'),'--date','2026-01-03',
                 '--window-start','2025-12-27T14:00:00+08:00','--window-end','2026-01-03T14:00:00+08:00',
                 '--skills-root',str(root/'skills'),'--codex-sessions-root',str(root/'codex'),
-                '--claude-projects-root',str(root/'claude'),'--claude-telemetry-root',str(root/'telemetry')])
+                '--claude-projects-root',str(root/'claude'),'--claude-telemetry-root',str(root/'telemetry'),
+                '--agy-sessions-root',str(root/'agy')])
             return AUDIT.audit(args)
 
     def test_claude_skill_companion_records_are_not_user_requests(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp)
-            for folder in ['skills/alpha', 'codex', 'claude', 'telemetry']:
+            for folder in ['skills/alpha', 'codex', 'claude', 'telemetry', 'agy']:
                 (root / folder).mkdir(parents=True)
             (root/'skills/alpha/SKILL.md').write_text('---\nname: alpha\ndescription: alpha task\n---\n',encoding='utf-8')
             rows=[
@@ -66,7 +67,8 @@ class RequestOriginTests(unittest.TestCase):
             args=AUDIT.parse_args(['--reports-root',str(root/'reports'),'--date','2026-01-03',
                 '--window-start','2025-12-27T14:00:00+08:00','--window-end','2026-01-03T14:00:00+08:00',
                 '--skills-root',str(root/'skills'),'--codex-sessions-root',str(root/'codex'),
-                '--claude-projects-root',str(root/'claude'),'--claude-telemetry-root',str(root/'telemetry')])
+                '--claude-projects-root',str(root/'claude'),'--claude-telemetry-root',str(root/'telemetry'),
+                '--agy-sessions-root',str(root/'agy')])
             result=AUDIT.audit(args)
             assert all('alpha rules' not in item.get('excerpt','') for item in result['classifications']['疑似漏用'])
 
@@ -110,14 +112,14 @@ class RequestOriginTests(unittest.TestCase):
         state['findings']={'old-closed':{'status':'closed','decisions':[{'classification':'reject'}]}}
         state['batches']={'old-completed':{'status':'completed'}}
         protected=copy.deepcopy((state['findings'],state['batches']))
-        usage={'version':'skill-usage-audit-v5','configuration':{'count_unit':'request'},
+        usage={'version':'skill-usage-audit-v7','configuration':{'count_unit':'request','agy_history_roots':[]},
             'window':{'start':'2026-08-15T14:00:00+08:00','end':'2026-08-22T14:00:00+08:00'},
             'skill_inventory':[{'skill':'alpha','active_hosts':['codex']}],
             'classifications':{'已用':[],'历史内未见使用':[{'skill':'alpha','active_hosts':['codex']}]}}
         counts, reason=REVIEW.update_unseen_streaks(state,usage,complete=True,scope_value='same',date='2026-08-22')
         self.assertEqual(reason,'usage_semantics_changed')
         self.assertEqual(counts,{'alpha':1})
-        self.assertEqual(state['usage_semantics_version'],6)
+        self.assertEqual(state['usage_semantics_version'],7)
         self.assertEqual((state['findings'],state['batches']),protected)
         counts,reason=REVIEW.update_unseen_streaks(state,usage,complete=True,scope_value='same',date='2026-08-22')
         self.assertEqual(counts,{'alpha':1})

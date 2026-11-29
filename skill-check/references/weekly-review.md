@@ -6,7 +6,7 @@
 
 1. `agent-rules/scripts/skill_upstream_maintenance.py weekly-run`：已登记 confirmed 来源的上游变化；
 2. `audit_skill_tree.py scan`：目录、命名、重复、链接和坏技能；
-3. `audit_skill_usage.py`：Claude/Codex 历史使用、疑似漏用和可能冗余交集。
+3. `audit_skill_usage.py`：Codex/Claude/Antigravity 三端历史使用、疑似漏用、可能冗余交集与 T3 `agy` 预算截断风险估算。
 
 入口脚本是 `scripts/run_weekly_skill_review.py`。它不复制 transcript，不自动改技能，不替用户批准，
 也不替代 `skill-creator` 的候选修改流程。
@@ -50,7 +50,8 @@ python scripts/run_weekly_skill_review.py scan `
 新证据时不标记为已解决。上游退出码 `2` 只有在本轮确实写出有效新摘要时才可接受；目录健康和使用
 审计的旧摘要不能用来冒充本轮结果。
 
-使用审计中的必需历史根缺失、JSON 解析错误、目标事件缺字段或无效健康报告会让本周证据不完整。
+使用审计中的必需历史根缺失（含已启用 `agy-runtime` 但默认 Antigravity 历史根全缺失）、JSON 解析错误、目标事件缺字段、缺失完整日志导致的截断用户记录（`truncated_user_record_count`）或无效健康报告会让本周证据不完整。
+当轮（含同日 `--reuse-reports`）`usage` 摘要必须满足当前 `skill-usage-audit-v7` 版本且含 `configuration.agy_history_roots`，避免同日升级复用旧 `v6` 摘要误推进语义版本与连续零周；历史面板快照 `usage/dashboard/data/*.json` 继续兼容读取旧周数据。
 默认 Claude telemetry 仅是失败首方事件的可选 spool，目录不存在记录为
 `missing_optional_roots`，单独不阻断完整周次。纯图片或附件
 且没有可扫描文本的用户消息单独计数，不会永久阻断连续完整周次；它本来也不可能包含可读取的显式
@@ -58,7 +59,7 @@ python scripts/run_weekly_skill_review.py scan `
 证据不完整，避免把不可去重的事件冒充请求次数。
 
 每次 `scan` 从上次成功统计的截止时刻（含）数到本轮采集时刻（不含）。同一报告日期重跑沿用首次区间，失败后下轮从上次成功处接续。首次没有历史记录时回看七天。使用计数
-按 `(host, request_id, skill)` 去重，Codex 与 Claude 分列并提供合计。稳定离线页面写入
+按 `(host, request_id, skill)` 去重，Codex、Claude、Antigravity 分列并提供合计。稳定离线页面写入
 `<reports-root>/usage/dashboard/index.html`，每周聚合快照写入
 `<reports-root>/usage/dashboard/data/<date>.json`；页面内嵌最近 12 周快照，不启动服务、不访问网络，
 也不写入提示词片段和来源路径。面板另按 finding 状态汇总，分开显示“当前有效问题”和“历史归档”：

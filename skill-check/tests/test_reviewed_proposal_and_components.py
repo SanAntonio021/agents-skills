@@ -146,7 +146,7 @@ def test_scan_components_exit_code_dashboard_and_existing_external_receipt(tmp_p
     summaries = {
         "usage": {"version": REVIEW.USAGE_AUDIT_VERSION, "date": "2026-10-31", "generated_at": stamp,
                   "warnings": {}, "skill_inventory": [], "classifications": {},
-                  "configuration": {"count_unit": "request"},
+                  "configuration": {"count_unit": "request", "agy_history_roots": []},
                   "window": {"start": "2026-10-24T14:00:00+08:00", "end": stamp}},
         "hygiene": {"version": "flat-skill-tree-v1", "date": "2026-10-31", "generated_at": stamp, "findings": {}},
         "upstream": {"schema_version": 1, "date": "2026-10-31", "generated_at": stamp,

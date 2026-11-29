@@ -32,9 +32,9 @@ except ImportError:  # pragma: no cover
 
 
 SCHEMA_VERSION = 1
-USAGE_AUDIT_VERSION = "skill-usage-audit-v6"
-SUPPORTED_USAGE_AUDIT_VERSIONS = {"skill-usage-audit-v5", USAGE_AUDIT_VERSION}
-USAGE_SEMANTICS_VERSION = 6
+USAGE_AUDIT_VERSION = "skill-usage-audit-v7"
+SUPPORTED_USAGE_AUDIT_VERSIONS = {USAGE_AUDIT_VERSION}
+USAGE_SEMANTICS_VERSION = 7
 DEFAULT_USAGE_TIMEZONE = "Asia/Shanghai"
 # Keep equal to the hour the weekly automation runs, so its window has fully elapsed.
 DEFAULT_USAGE_BOUNDARY_HOUR = 10
@@ -556,7 +556,8 @@ def build_dashboard_snapshot(
         counts = used.get(skill, {})
         codex = int(counts.get("codex_requests", 0))
         claude = int(counts.get("claude_requests", counts.get("claude_skill_calls", 0)))
-        total = codex + claude
+        agy = int(counts.get("agy_requests", 0))
+        total = codex + claude + agy
         zero_streak = int(streaks.get(skill, {}).get("count", 0)) if total == 0 else 0
         source_only = not active_hosts
         review_candidate = bool(
@@ -586,7 +587,7 @@ def build_dashboard_snapshot(
             {
                 "skill": skill,
                 "active_hosts": active_hosts,
-                "counts": {"codex": codex, "claude": claude, "total": total},
+                "counts": {"codex": codex, "claude": claude, "agy": agy, "total": total},
                 "zero_streak": zero_streak,
                 "review_candidate": review_candidate,
                 "status": status,
@@ -627,6 +628,28 @@ def build_dashboard_snapshot(
             }
         )
     current_findings.sort(key=lambda item: (str(item.get("severity") or ""), str(item.get("skill") or "")))
+    coverage: dict[str, Any] = {
+        "codex_is_observed_lower_bound": True,
+        "missing_roots": list(warnings.get("missing_roots", [])),
+        "missing_optional_roots": list(warnings.get("missing_optional_roots", [])),
+        "parse_error_count": int(warnings.get("parse_error_count", 0)),
+        "unmapped_request_count": int(warnings.get("unmapped_request_count", 0)),
+        "truncated_user_record_count": int(warnings.get("truncated_user_record_count", 0)),
+    }
+    budget = usage.get("agy_context_budget")
+    if isinstance(budget, dict):
+        coverage["agy_context_budget"] = {
+            "basis": str(budget.get("basis") or ""),
+            "is_estimate": bool(budget.get("is_estimate", True)),
+            "budget_bytes": int(budget.get("budget_bytes", 0)),
+            "total_skills": int(budget.get("total_skills", 0)),
+            "total_bytes": int(budget.get("total_bytes", 0)),
+            "included_count": int(budget.get("included_count", 0)),
+            "estimated_excluded_count": int(budget.get("estimated_excluded_count", 0)),
+            "estimated_excluded_skills": [
+                str(item) for item in budget.get("estimated_excluded_skills", [])
+            ],
+        }
     return {
         "schema_version": 1,
         "date": date,
@@ -636,13 +659,7 @@ def build_dashboard_snapshot(
         "streak_reset_reason": streak_reset_reason,
         "window": usage.get("window"),
         "count_unit": usage.get("configuration", {}).get("count_unit"),
-        "coverage": {
-            "codex_is_observed_lower_bound": True,
-            "missing_roots": list(warnings.get("missing_roots", [])),
-            "missing_optional_roots": list(warnings.get("missing_optional_roots", [])),
-            "parse_error_count": int(warnings.get("parse_error_count", 0)),
-            "unmapped_request_count": int(warnings.get("unmapped_request_count", 0)),
-        },
+        "coverage": coverage,
         "counts": counts,
         "findings": {
             "current": current_findings,
@@ -1004,6 +1021,8 @@ def summary_is_valid(payload: Any, audit: str, date: str) -> tuple[bool, str | N
             return False, "usage summary has no complete weekly window"
         if payload.get("configuration", {}).get("count_unit") != "request":
             return False, "usage summary count unit is not request"
+        if not isinstance(payload.get("configuration", {}).get("agy_history_roots"), list):
+            return False, "usage summary is missing agy_history_roots configuration"
         for field, value in payload["classifications"].items():
             if not isinstance(value, list):
                 return False, f"usage classification {field!r} is not a list"
@@ -1632,6 +1651,8 @@ def usage_evidence_complete(summary: dict[str, Any]) -> tuple[bool, list[str]]:
         reasons.append("missing target fields")
     if warnings.get("unmapped_request_count"):
         reasons.append("usage evidence could not be mapped to user requests")
+    if warnings.get("truncated_user_record_count"):
+        reasons.append("truncated user records")
     if warnings.get("hygiene_summary_warning"):
         reasons.append("invalid hygiene summary")
     return not reasons, reasons
@@ -1876,7 +1897,7 @@ def extract_usage_observations(
                 report_refs=[report_ref],
                 needs_facts=True,
                 fact_questions=[
-                    f"你目前是否还会在 Codex 或 Claude 中使用 `{skill}`？",
+                    f"你目前是否还会在 Codex、Claude 或 Antigravity 中使用 `{skill}`？",
                     f"如果会，通常是显式点名 `{skill}`，还是希望它根据任务描述自动触发？",
                 ],
                 skills_root=skills_root,

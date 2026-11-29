@@ -95,9 +95,9 @@ class Config:
             self.entity_root = self.home / ".agents" / "skills"
         if not self.layers:
             self.layers = {
-                "cc_switch": self.home / ".cc-switch" / "skills",
                 "claude": self.home / ".claude" / "skills",
                 "codex": self.home / ".codex" / "skills",
+                "agy": self.home / ".gemini" / "config" / "skills",
             }
         return self
 
@@ -472,7 +472,11 @@ def _run(cfg: Config, fetch: Fetch, checked_at: str) -> dict[str, Any]:
             for label, root in cfg.layers.items():
                 path = root / name
                 if not path.exists():
-                    layers[label] = {"present": False}
+                    layers[label] = {
+                        "present": False,
+                        "broken_link": path.is_symlink(),
+                        "drift": True,
+                    }
                 elif path.resolve() == entity.resolve():
                     layers[label] = {"present": True, "same_as_entity": True, "drift": False}
                 else:
@@ -572,7 +576,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--source-root", type=Path, action="append", default=[], help="Self-owned skill source root; repeatable.")
     parser.add_argument("--lock", type=Path, help="Installer lock; defaults to <home>/.agents/.skill-lock.json.")
     parser.add_argument("--entity-root", type=Path, help="Installed entity root; defaults to <home>/.agents/skills.")
-    parser.add_argument("--layer", type=parse_layer, action="append", default=[], help="Runtime layer to compare with the entity, as name=path; repeatable. Replaces the default cc_switch/claude/codex layers.")
+    parser.add_argument("--layer", type=parse_layer, action="append", default=[], help="Runtime layer to compare with the entity, as name=path; repeatable. Replaces the default claude/codex/agy layers.")
     parser.add_argument("--retry-waits", default="10,30", help="Seconds to wait before each retry, comma separated.")
     parser.add_argument("--refetch", type=int, default=6, help="Extra downloads of a differing file to detect unstable responses.")
     parser.add_argument("--workers", type=int, default=8)

@@ -17,6 +17,7 @@
       --navy-soft: #eaf1f7;
       --codex: #285cc4;
       --claude: #b45d28;
+      --agy: #1f7a5c;
       --review: #a33a43;
       --review-soft: #faecee;
       --success: #247156;
@@ -169,7 +170,7 @@
 
     .metrics {
       display: grid;
-      grid-template-columns: repeat(5, minmax(0, 1fr));
+      grid-template-columns: repeat(6, minmax(0, 1fr));
       margin: 14px 0;
       overflow: hidden;
       border: 1px solid var(--border);
@@ -254,7 +255,7 @@
 
     .segmented {
       display: inline-grid;
-      grid-template-columns: repeat(3, auto);
+      grid-template-columns: repeat(4, auto);
       gap: 3px;
       align-self: end;
       padding: 3px;
@@ -348,6 +349,7 @@
     .bar { height: 100%; min-width: 0; transition: width 220ms ease; }
     .bar.codex { background: var(--codex); }
     .bar.claude { background: var(--claude); }
+    .bar.agy { background: var(--agy); }
     .bar.zero {
       width: 100% !important;
       background: repeating-linear-gradient(135deg, #c6cfda 0 5px, #e7ecf2 5px 10px);
@@ -463,7 +465,7 @@
 
     @media (max-width: 1050px) {
       .workspace { grid-template-columns: 1fr; }
-      .metrics { grid-template-columns: repeat(5, minmax(105px, 1fr)); overflow-x: auto; }
+      .metrics { grid-template-columns: repeat(6, minmax(105px, 1fr)); overflow-x: auto; }
     }
 
     @media (max-width: 760px) {
@@ -477,7 +479,7 @@
       .metric:nth-child(2n) { border-right: 0; }
       .metric:last-child { border-bottom: 0; }
       .toolbar { grid-template-columns: 1fr; }
-      .segmented { grid-template-columns: repeat(3, 1fr); }
+      .segmented { grid-template-columns: repeat(4, 1fr); }
       .spectrum-head { display: none; }
       .spectrum-row { grid-template-columns: minmax(120px, 0.85fr) minmax(130px, 1fr) 54px; gap: 9px; padding: 10px 12px; }
       .footer { flex-direction: column; gap: 3px; }
@@ -525,6 +527,7 @@
       <article class="metric"><span class="metric-label">调用请求</span><span class="metric-value" id="metricTotal">—</span></article>
       <article class="metric"><span class="metric-label">Codex</span><span class="metric-value" id="metricCodex">—</span></article>
       <article class="metric"><span class="metric-label">Claude</span><span class="metric-value" id="metricClaude">—</span></article>
+      <article class="metric"><span class="metric-label">Antigravity</span><span class="metric-value" id="metricAgy">—</span></article>
       <article class="metric"><span class="metric-label">本周未观测</span><span class="metric-value" id="metricZero">—</span></article>
       <article class="metric"><span class="metric-label">复核候选</span><span class="metric-value" id="metricReview">—</span></article>
     </section>
@@ -539,6 +542,7 @@
           <div class="legend" aria-label="数据来源图例">
             <span class="legend-item"><span class="legend-swatch" style="background:var(--codex)"></span>Codex</span>
             <span class="legend-item"><span class="legend-swatch" style="background:var(--claude)"></span>Claude</span>
+            <span class="legend-item"><span class="legend-swatch" style="background:var(--agy)"></span>Antigravity</span>
           </div>
         </div>
 
@@ -551,6 +555,7 @@
             <button type="button" data-host="total" aria-pressed="true">全部</button>
             <button type="button" data-host="codex" aria-pressed="false">Codex</button>
             <button type="button" data-host="claude" aria-pressed="false">Claude</button>
+            <button type="button" data-host="agy" aria-pressed="false">Antigravity</button>
           </div>
           <div class="field">
             <label for="stateFilter">观测状态</label>
@@ -583,7 +588,7 @@
       <div class="findings-list" id="findingsList"></div>
     </section>
 
-    <p class="method">统计单位：用户请求；同一请求内，同一技能只计 1 次。Codex 数据为可观测下界。</p>
+    <p class="method">统计单位：用户请求；同一请求内，同一技能只计 1 次。Codex 与 Antigravity 数据为可观测下界。</p>
 
     <footer class="footer">
       <span id="coverageNote">正在核验数据覆盖</span>
@@ -663,6 +668,10 @@
       elements.statusLine.append(el("span", `badge ${week.complete ? "complete" : "incomplete"}`, week.complete ? "数据完整" : "数据不完整"));
       elements.statusLine.append(el("span", "badge", `${formatDate(week.window?.start)} — ${formatDate(week.window?.end)}`));
       if (week.streak_reset_reason) elements.statusLine.append(el("span", "badge incomplete", "连续周期已重置"));
+      const excluded = Number(week.coverage?.agy_context_budget?.estimated_excluded_count || 0);
+      if (excluded > 0) {
+        elements.statusLine.append(el("span", "badge incomplete", `T3 agy 预算预计截断 ${number.format(excluded)} 个技能（估算值）`));
+      }
     }
 
     function renderMetrics(week) {
@@ -670,6 +679,7 @@
       setMetric("metricTotal", rows.reduce((sum, row) => sum + Number(row.counts?.total || 0), 0));
       setMetric("metricCodex", rows.reduce((sum, row) => sum + Number(row.counts?.codex || 0), 0));
       setMetric("metricClaude", rows.reduce((sum, row) => sum + Number(row.counts?.claude || 0), 0));
+      setMetric("metricAgy", rows.reduce((sum, row) => sum + Number(row.counts?.agy || 0), 0));
       setMetric("metricZero", week.counts?.zero || 0);
       setMetric("metricReview", week.counts?.review || 0);
     }
@@ -715,7 +725,13 @@
         .filter(row => statusMatches(row) && String(row.skill || "").toLocaleLowerCase("zh-CN").includes(query))
         .sort((a, b) => hostCount(b) - hostCount(a) || Number(b.counts?.total || 0) - Number(a.counts?.total || 0) || String(a.skill).localeCompare(String(b.skill), "zh-CN"));
       elements.spectrumList.replaceChildren();
-      const sourceLabel = state.host === "total" ? "总调用请求数" : state.host === "codex" ? "Codex 调用请求数" : "Claude 调用请求数";
+      const sourceLabel = state.host === "total"
+        ? "总调用请求数"
+        : state.host === "codex"
+          ? "Codex 调用请求数"
+          : state.host === "claude"
+            ? "Claude 调用请求数"
+            : "Antigravity 调用请求数";
       elements.resultSummary.textContent = `显示 ${number.format(rows.length)} 项，按${sourceLabel}降序`;
       if (!rows.length) {
         elements.spectrumList.append(el("div", "empty", "当前条件无匹配技能。"));
@@ -736,24 +752,33 @@
 
         const railWrap = el("div", "rail-wrap");
         const rail = el("div", "rail");
-        rail.setAttribute("aria-label", `${row.skill}：Codex ${row.counts?.codex || 0} 次，Claude ${row.counts?.claude || 0} 次`);
+        const codexCount = Number(row.counts?.codex || 0);
+        const claudeCount = Number(row.counts?.claude || 0);
+        const agyCount = Number(row.counts?.agy || 0);
+        rail.setAttribute("aria-label", `${row.skill}：Codex ${codexCount} 次，Claude ${claudeCount} 次，Antigravity ${agyCount} 次`);
         const selected = hostCount(row);
         if (selected === 0) {
           rail.append(el("span", "bar zero"));
         } else if (state.host === "total") {
           const scale = 100 / max;
           const codex = el("span", "bar codex");
-          codex.style.width = `${Number(row.counts?.codex || 0) * scale}%`;
+          codex.style.width = `${codexCount * scale}%`;
           const claude = el("span", "bar claude");
-          claude.style.width = `${Number(row.counts?.claude || 0) * scale}%`;
-          rail.append(codex, claude);
+          claude.style.width = `${claudeCount * scale}%`;
+          const agy = el("span", "bar agy");
+          agy.style.width = `${agyCount * scale}%`;
+          rail.append(codex, claude, agy);
         } else {
           const bar = el("span", `bar ${state.host}`);
           bar.style.width = `${selected / max * 100}%`;
           rail.append(bar);
         }
         const labels = el("div", "rail-labels");
-        labels.append(el("span", "", `Codex ${row.counts?.codex || 0}`), el("span", "", `Claude ${row.counts?.claude || 0}`));
+        labels.append(
+          el("span", "", `Codex ${codexCount}`),
+          el("span", "", `Claude ${claudeCount}`),
+          el("span", "", `Antigravity ${agyCount}`)
+        );
         railWrap.append(rail, labels);
         wrapper.append(identity, railWrap, el("div", "count", number.format(selected)));
         fragment.append(wrapper);
@@ -784,7 +809,11 @@
       if (week.coverage?.missing_roots?.length) parts.push(`缺失 ${week.coverage.missing_roots.length} 个数据源`);
       if (week.coverage?.parse_error_count) parts.push(`${week.coverage.parse_error_count} 条解析错误`);
       if (week.coverage?.unmapped_request_count) parts.push(`${week.coverage.unmapped_request_count} 条记录无法关联请求`);
-      elements.coverageNote.textContent = parts.length ? `触发统计覆盖异常：${parts.join("；")}` : week.components?.usage?.complete ? "触发统计覆盖完整" : "触发统计覆盖未确认";
+      if (week.coverage?.truncated_user_record_count) parts.push(`${week.coverage.truncated_user_record_count} 条用户记录截断`);
+      const excluded = Number(week.coverage?.agy_context_budget?.estimated_excluded_count || 0);
+      const budgetNote = excluded > 0 ? `；T3 agy 预算预计截断 ${number.format(excluded)} 个技能（估算值）` : "";
+      const baseNote = parts.length ? `触发统计覆盖异常：${parts.join("；")}` : week.components?.usage?.complete ? "触发统计覆盖完整" : "触发统计覆盖未确认";
+      elements.coverageNote.textContent = `${baseNote}${budgetNote}`;
       elements.generatedAt.textContent = `生成时间：${formatDate(week.generated_at, true)}`;
     }
 

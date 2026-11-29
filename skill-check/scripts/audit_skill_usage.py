@@ -18,8 +18,10 @@ from zoneinfo import ZoneInfo
 
 MAX_WARNING_DETAILS = 200
 MAX_EXCERPT_CHARS = 240
-AUDIT_VERSION = "skill-usage-audit-v6"
+AUDIT_VERSION = "skill-usage-audit-v7"
 DEFAULT_TIMEZONE = "Asia/Shanghai"
+AGY_BUDGET_DEFAULT_BYTES = 34200
+AGY_BUDGET_BASIS = "agy-1.5.20-acp-empirical-33.4kb-estimate"
 BRIDGE_MARKERS = (
     "claude-codex-bridge",
     "cross-model-orchestration-workspace",
@@ -194,10 +196,12 @@ class WarningCollector:
         self.missing_fields: list[dict[str, Any]] = []
         self.non_text_user_records: list[dict[str, Any]] = []
         self.unmapped_requests: list[dict[str, Any]] = []
+        self.truncated_user_records: list[dict[str, Any]] = []
         self.parse_error_count = 0
         self.missing_field_count = 0
         self.non_text_user_record_count = 0
         self.unmapped_request_count = 0
+        self.truncated_user_record_count = 0
 
     def parse_error(self, source: dict[str, Any], detail: str) -> None:
         self.parse_error_count += 1
@@ -218,6 +222,11 @@ class WarningCollector:
         self.unmapped_request_count += 1
         if len(self.unmapped_requests) < MAX_WARNING_DETAILS:
             self.unmapped_requests.append({**source, "detail": detail})
+
+    def truncated_user_record(self, source: dict[str, Any], detail: str) -> None:
+        self.truncated_user_record_count += 1
+        if len(self.truncated_user_records) < MAX_WARNING_DETAILS:
+            self.truncated_user_records.append({**source, "detail": detail})
 
 
 class CandidateCollector:
@@ -338,6 +347,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="append",
         default=[],
         help="Claude telemetry root. Repeat for multiple roots; overrides defaults.",
+    )
+    parser.add_argument(
+        "--agy-sessions-root",
+        action="append",
+        default=[],
+        help="Antigravity history root. Repeat for multiple roots; overrides defaults.",
+    )
+    parser.add_argument(
+        "--agy-budget-root",
+        help="Optional Antigravity skills root for T3 context budget truncation estimation.",
+    )
+    parser.add_argument(
+        "--agy-budget-display-root",
+        help="Optional display path prefix used when estimating T3 Antigravity skill list bytes.",
+    )
+    parser.add_argument(
+        "--agy-budget-builtin-root",
+        help="Optional Antigravity builtin skills root included in context budget estimation.",
+    )
+    parser.add_argument(
+        "--agy-budget-bytes",
+        type=positive_int,
+        default=AGY_BUDGET_DEFAULT_BYTES,
+        help=f"Empirical Antigravity skills context budget in bytes (default: {AGY_BUDGET_DEFAULT_BYTES}).",
     )
     parser.add_argument(
         "--hygiene-summary",
@@ -484,7 +517,7 @@ def skill_path_allowed(root: RootSpec, relative: Path) -> bool:
     parts = relative.parts
     if not parts or parts[-1].lower() != "skill.md":
         return False
-    if root.kind == "source":
+    if root.kind in {"source", "agy_runtime"}:
         return len(parts) == 2
     if root.kind in {"codex_runtime", "claude_runtime", "lark_entity"}:
         return len(parts) == 2 or (len(parts) == 3 and parts[0] in {".system", "codex-primary-runtime"})
@@ -527,6 +560,13 @@ def default_skill_roots(script_path: Path) -> list[RootSpec]:
         RootSpec("source", source_root, "source"),
         RootSpec("codex-runtime", user / ".codex" / "skills", "codex_runtime", ("codex",)),
         RootSpec("claude-runtime", user / ".claude" / "skills", "claude_runtime", ("claude",)),
+        RootSpec(
+            "agy-runtime",
+            user / ".gemini" / "config" / "skills",
+            "agy_runtime",
+            ("agy",),
+            completeness_required=False,
+        ),
         RootSpec("lark-entity", user / ".agents" / "skills", "lark_entity", ("codex",)),
         RootSpec("plugin-cache", user / ".codex" / "plugins" / "cache", "plugin_cache", ("codex",)),
     ]
@@ -542,7 +582,7 @@ def custom_skill_roots(values: list[str]) -> list[RootSpec]:
             f"skills-{index}",
             Path(value).expanduser(),
             "custom",
-            ("claude", "codex"),
+            ("agy", "claude", "codex"),
         )
         for index, value in enumerate(values, 1)
     ]
@@ -566,7 +606,8 @@ def build_inventory(roots: list[RootSpec]) -> tuple[dict[str, SkillInfo], list[s
     missing_roots: list[str] = []
     for root in roots:
         if not root.path.is_dir():
-            missing_roots.append(root.root_id)
+            if root.completeness_required:
+                missing_roots.append(root.root_id)
             continue
         for skill_md in iter_skill_files(root):
             name, description = read_frontmatter(skill_md)
@@ -1014,6 +1055,448 @@ def command_skill_keys(command: str, inventory: dict[str, SkillInfo]) -> set[str
         if any(alias and alias in normalized_command for alias in skill.path_aliases):
             matched.add(key)
     return matched
+
+
+def path_skill_keys(file_path: str, inventory: dict[str, SkillInfo]) -> set[str]:
+    normalized = os.path.normcase(file_path).replace("\\", "/").strip().lower()
+    if not (normalized == "skill.md" or normalized.endswith("/skill.md")):
+        return set()
+    matched: set[str] = set()
+    for key, skill in inventory.items():
+        if any(
+            alias and (normalized == alias or normalized.endswith("/" + alias))
+            for alias in skill.path_aliases
+        ):
+            matched.add(key)
+    return matched
+
+
+def decode_antigravity_arg(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    stripped = value.strip()
+    if len(stripped) >= 2 and stripped[0] == '"' and stripped[-1] == '"':
+        try:
+            decoded = json.loads(stripped)
+            if isinstance(decoded, str):
+                return decoded
+        except json.JSONDecodeError:
+            pass
+    return value
+
+
+def extract_antigravity_user_text(content: str) -> str:
+    match = re.search(r"<user_request>(.*?)</user_request>", content, flags=re.DOTALL)
+    if match:
+        return match.group(1).strip()
+    text = re.sub(
+        r"<t3_code_instructions>.*?</t3_code_instructions>", "", content, flags=re.DOTALL
+    )
+    for tag in ("ADDITIONAL_METADATA", "USER_SETTINGS_CHANGE", "runtime_info", "workspace_folders"):
+        text = re.sub(rf"<{tag}>.*?</{tag}>", "", text, flags=re.DOTALL)
+    upper = re.search(r"<USER_REQUEST>(.*?)</USER_REQUEST>", text, flags=re.DOTALL)
+    if upper:
+        text = upper.group(1)
+    return text.strip()
+
+
+def antigravity_generic_failed(tool_name: str, row: dict[str, Any]) -> bool:
+    if row.get("status") != "DONE":
+        return True
+    content = str(row.get("content") or "")
+    body_lines = [
+        line for line in content.splitlines()
+        if not line.startswith(("Created At:", "Completed At:"))
+    ]
+    body = "\n".join(body_lines).lstrip()
+    if body.startswith("Encountered error in tool execution:"):
+        return True
+    if tool_name == "run_command" and re.search(r"Command exited with code [1-9]\d*", content):
+        return True
+    return False
+
+
+def list_antigravity_transcripts(root: RootSpec) -> list[tuple[Path, bool]]:
+    if not root.path.is_dir():
+        return []
+    by_dir: dict[Path, dict[str, Path]] = defaultdict(dict)
+    for name in ("transcript_full.jsonl", "transcript.jsonl"):
+        for path in root.path.rglob(name):
+            if path.is_file():
+                by_dir[path.parent][name] = path
+    selected: list[tuple[Path, bool]] = []
+    for parent in sorted(by_dir, key=lambda item: item.as_posix().lower()):
+        entries = by_dir[parent]
+        if "transcript_full.jsonl" in entries:
+            selected.append((entries["transcript_full.jsonl"], False))
+        elif "transcript.jsonl" in entries:
+            selected.append((entries["transcript.jsonl"], True))
+    return selected
+
+
+def antigravity_session_id(path: Path) -> str:
+    parent = path.parent
+    if parent.name == "logs" and parent.parent.name == ".system_generated":
+        return parent.parent.parent.name
+    return parent.name or path.stem
+
+
+def scan_antigravity_history(
+    roots: list[RootSpec],
+    inventory: dict[str, SkillInfo],
+    aliases: dict[str, set[str]],
+    matcher: TriggerMatcher,
+    usage: dict[str, list[dict[str, Any]]],
+    candidates: CandidateCollector,
+    warnings: WarningCollector,
+    window: AuditWindow,
+    args: argparse.Namespace,
+) -> tuple[int, set[tuple[str, str, str]], set[tuple[str, str, str]]]:
+    excluded_sessions: set[tuple[str, str, str]] = set()
+    subagent_sessions: set[tuple[str, str, str]] = set()
+    seen_messages: set[tuple[str, str]] = set()
+    seen_reads: set[tuple[str, str]] = set()
+    scanned_files = 0
+    for root in roots:
+        for path, is_compact in list_antigravity_transcripts(root):
+            scanned_files += 1
+            session_id = antigravity_session_id(path)
+            rel_path = path.relative_to(root.path).as_posix()
+            if context_is_bridge(rel_path):
+                excluded_sessions.add((root.root_id, rel_path, session_id))
+                continue
+            rows = list(iter_json_lines(path, root, warnings))
+            if not rows:
+                continue
+            has_user_explicit = any(
+                row.get("type") == "USER_INPUT" and row.get("source") == "USER_EXPLICIT"
+                for _, row in rows
+            )
+            has_record_in_window = window.start is None
+            if not has_record_in_window:
+                for _, row in rows:
+                    ts = str(row.get("created_at") or row.get("timestamp") or "")
+                    if not ts:
+                        continue
+                    try:
+                        if window.contains(parse_iso_datetime(ts, window.timezone)):
+                            has_record_in_window = True
+                            break
+                    except (TypeError, ValueError):
+                        continue
+            if not has_user_explicit and has_record_in_window:
+                subagent_sessions.add((root.root_id, rel_path, session_id))
+
+            user_messages: list[tuple[MessageRecord, bool]] = []
+            read_events: list[tuple[str, str, str, dict[str, Any], str, set[str]]] = []
+            current_request_id = ""
+            index = 0
+            total_rows = len(rows)
+            while index < total_rows:
+                line_number, row = rows[index]
+                row_type = str(row.get("type") or "")
+                row_status = str(row.get("status") or "")
+                timestamp = str(row.get("created_at") or row.get("timestamp") or "")
+                source = source_ref(root, path, line_number)
+                step_id = f"step-{row.get('step_index', line_number)}"
+
+                if row_type == "SYSTEM_MESSAGE" and not current_request_id:
+                    current_request_id = step_id
+                    index += 1
+                    continue
+
+                if row_type == "USER_INPUT":
+                    if row_status != "DONE":
+                        index += 1
+                        continue
+                    current_request_id = step_id
+                    truncated = row.get("truncated_fields")
+                    if is_compact and isinstance(truncated, list) and "content" in truncated:
+                        if not timestamp or timestamp_in_window(
+                            timestamp, window, warnings, source, target="Antigravity user record"
+                        ):
+                            warnings.truncated_user_record(
+                                source,
+                                "Antigravity compact transcript truncated USER_INPUT.content without transcript_full.jsonl",
+                            )
+                        index += 1
+                        continue
+                    raw_content = row.get("content")
+                    if not isinstance(raw_content, str) or not raw_content.strip():
+                        index += 1
+                        continue
+                    user_text = extract_antigravity_user_text(raw_content)
+                    if not user_text:
+                        index += 1
+                        continue
+                    if not timestamp:
+                        warnings.missing_field(source, "Antigravity user record is missing timestamp")
+                        index += 1
+                        continue
+                    if not timestamp_in_window(
+                        timestamp, window, warnings, source, target="Antigravity user record"
+                    ):
+                        index += 1
+                        continue
+                    is_explicit_human = (
+                        row.get("source") == "USER_EXPLICIT"
+                        and not user_text.lstrip().startswith("[T3 Code: the agent in T3 thread")
+                    )
+                    user_messages.append(
+                        (
+                            MessageRecord(
+                                host="agy",
+                                session_id=session_id,
+                                timestamp=timestamp,
+                                text=user_text,
+                                source=source,
+                                message_id=step_id,
+                                request_id=current_request_id,
+                            ),
+                            is_explicit_human,
+                        )
+                    )
+                    index += 1
+                    continue
+
+                if row_type == "PLANNER_RESPONSE":
+                    tool_calls = row.get("tool_calls")
+                    generic_rows: list[tuple[int, dict[str, Any]]] = []
+                    cursor = index + 1
+                    while cursor < total_rows and rows[cursor][1].get("type") == "GENERIC":
+                        generic_rows.append(rows[cursor])
+                        cursor += 1
+                    if row_status == "DONE" and isinstance(tool_calls, list) and tool_calls:
+                        for call_idx, tool_call in enumerate(tool_calls):
+                            if call_idx >= len(generic_rows) or not isinstance(tool_call, dict):
+                                continue
+                            gen_line, gen_row = generic_rows[call_idx]
+                            tool_name = str(tool_call.get("name") or "")
+                            tool_args = tool_call.get("args")
+                            if not isinstance(tool_args, dict):
+                                continue
+                            if antigravity_generic_failed(tool_name, gen_row):
+                                continue
+                            matched_keys: set[str] = set()
+                            detail_text = ""
+                            if tool_name in {"read_file", "view_file"}:
+                                raw_path = (
+                                    tool_args.get("Path")
+                                    or tool_args.get("AbsolutePath")
+                                    or tool_args.get("path")
+                                )
+                                decoded_path = decode_antigravity_arg(raw_path)
+                                if decoded_path:
+                                    matched_keys = path_skill_keys(decoded_path, inventory)
+                                    detail_text = decoded_path
+                            elif tool_name == "run_command":
+                                raw_cmd = tool_args.get("CommandLine") or tool_args.get("command")
+                                decoded_cmd = decode_antigravity_arg(raw_cmd)
+                                lowered_cmd = decoded_cmd.lower()
+                                if "skill.md" in lowered_cmd and any(
+                                    marker in lowered_cmd for marker in READ_COMMAND_MARKERS
+                                ):
+                                    matched_keys = command_skill_keys(decoded_cmd, inventory)
+                                    detail_text = decoded_cmd
+                            if not matched_keys:
+                                continue
+                            gen_source = source_ref(root, path, gen_line)
+                            event_ts = str(
+                                gen_row.get("created_at")
+                                or gen_row.get("timestamp")
+                                or timestamp
+                                or ""
+                            )
+                            if not event_ts:
+                                warnings.missing_field(
+                                    gen_source, "Antigravity skill read is missing timestamp"
+                                )
+                                continue
+                            if not timestamp_in_window(
+                                event_ts, window, warnings, gen_source, target="Antigravity skill read"
+                            ):
+                                continue
+                            if not current_request_id:
+                                warnings.unmapped_request(
+                                    gen_source,
+                                    "Antigravity skill read could not be mapped to a user request",
+                                )
+                                continue
+                            read_id = f"{step_id}:call-{call_idx}"
+                            read_events.append(
+                                (
+                                    current_request_id,
+                                    event_ts,
+                                    detail_text,
+                                    gen_source,
+                                    read_id,
+                                    matched_keys,
+                                )
+                            )
+                    index = cursor
+                    continue
+
+                index += 1
+
+            observed_by_request: dict[str, set[str]] = defaultdict(set)
+            for req_id, _ts, _detail, _src, _read_id, matched_keys in read_events:
+                observed_by_request[req_id].update(matched_keys)
+
+            for message, is_explicit_human in user_messages:
+                msg_key = (session_id, message.request_id)
+                if msg_key in seen_messages:
+                    continue
+                seen_messages.add(msg_key)
+                message.used_skills.update(observed_by_request.get(message.request_id, set()))
+                explicit = extract_explicit_skills(message.text, aliases)
+                for skill_key in sorted(explicit):
+                    usage[skill_key].append(
+                        build_usage_event(
+                            host="agy",
+                            kind="explicit_user_invocation",
+                            skill=inventory[skill_key],
+                            message=message,
+                            detail_text=message.text,
+                            args=args,
+                        )
+                    )
+                if has_user_explicit and is_explicit_human:
+                    add_candidates(message, inventory, matcher, explicit, candidates, args)
+
+            for req_id, event_ts, detail_text, gen_source, read_id, matched_keys in read_events:
+                if (session_id, read_id) in seen_reads:
+                    continue
+                seen_reads.add((session_id, read_id))
+                message = MessageRecord(
+                    host="agy",
+                    session_id=session_id,
+                    timestamp=event_ts,
+                    text=detail_text,
+                    source=gen_source,
+                    message_id=read_id,
+                    request_id=req_id,
+                )
+                for skill_key in sorted(matched_keys):
+                    usage[skill_key].append(
+                        build_usage_event(
+                            host="agy",
+                            kind="observed_skill_read",
+                            skill=inventory[skill_key],
+                            message=message,
+                            detail_text=detail_text,
+                            args=args,
+                        )
+                    )
+    return scanned_files, excluded_sessions, subagent_sessions
+
+
+def read_frontmatter_for_budget(path: Path) -> tuple[str, str, bool]:
+    text = path.read_text(encoding="utf-8", errors="replace").lstrip("\ufeff")
+    match = FRONTMATTER_PATTERN.match(text)
+    if not match:
+        return path.parent.name, "", False
+    name = ""
+    description_lines: list[str] = []
+    collecting_description = False
+    disabled = False
+    for line in match.group(1).splitlines():
+        if re.match(r"^disable-model-invocation\s*:\s*true\b", line.strip(), re.IGNORECASE):
+            disabled = True
+            collecting_description = False
+            continue
+        if re.match(r"^name\s*:", line):
+            name = line.split(":", 1)[1].strip().strip("'\"")
+            collecting_description = False
+            continue
+        if re.match(r"^description\s*:", line):
+            value = line.split(":", 1)[1].strip()
+            collecting_description = value in {"", "|", ">", "|-", ">-"}
+            if not collecting_description:
+                description_lines.append(value.strip("'\""))
+            continue
+        if collecting_description and (line.startswith(" ") or line.startswith("\t")):
+            description_lines.append(line.strip())
+        elif line and not line.startswith((" ", "\t")):
+            collecting_description = False
+    return name or path.parent.name, " ".join(description_lines).strip(), disabled
+
+
+def estimate_agy_context_budget(
+    config_skills_root: Path | None,
+    display_skills_root: Path | None = None,
+    builtin_skills_root: Path | None = None,
+    budget_bytes: int = AGY_BUDGET_DEFAULT_BYTES,
+) -> dict[str, Any] | None:
+    """Pure empirical estimator for T3 Antigravity <skills> ~33.4KB budget truncation.
+
+    Sorts formatted skill entries shortest-first by UTF-8 byte length (preserving
+    any long T3 hash junction display path) and accumulates up to budget_bytes.
+    Returns a path-free, sanitized summary clearly marked as an estimate.
+    """
+    if config_skills_root is None or not config_skills_root.is_dir():
+        return None
+    display_root = display_skills_root or config_skills_root
+    entries: list[tuple[int, str, str]] = []
+    for skill_md in sorted(config_skills_root.glob("*/SKILL.md"), key=lambda item: item.parent.name.lower()):
+        name, description, disabled = read_frontmatter_for_budget(skill_md)
+        if disabled:
+            continue
+        shown_path = display_root / skill_md.parent.name / "SKILL.md"
+        formatted = f"- {name} ({shown_path}): {description}\n"
+        entries.append((len(formatted.encode("utf-8")), name, "user"))
+    if builtin_skills_root is not None and builtin_skills_root.is_dir():
+        for skill_md in sorted(
+            builtin_skills_root.glob("*/SKILL.md"), key=lambda item: item.parent.name.lower()
+        ):
+            name, description, disabled = read_frontmatter_for_budget(skill_md)
+            if disabled:
+                continue
+            formatted = f"- {name} ({skill_md}): {description}\n"
+            entries.append((len(formatted.encode("utf-8")), name, "builtin"))
+    entries.sort(key=lambda item: (item[0], item[1].lower()))
+    included_bytes = 0
+    included: list[str] = []
+    excluded: list[str] = []
+    for size, name, _kind in entries:
+        if included_bytes + size <= budget_bytes:
+            included_bytes += size
+            included.append(name)
+        else:
+            excluded.append(name)
+    return {
+        "basis": AGY_BUDGET_BASIS,
+        "is_estimate": True,
+        "budget_bytes": budget_bytes,
+        "total_skills": len(entries),
+        "user_skills": sum(1 for _size, _name, kind in entries if kind == "user"),
+        "builtin_skills": sum(1 for _size, _name, kind in entries if kind == "builtin"),
+        "total_bytes": sum(size for size, _name, _kind in entries),
+        "included_count": len(included),
+        "included_bytes": included_bytes,
+        "estimated_excluded_count": len(excluded),
+        "estimated_excluded_skills": sorted(excluded, key=str.lower),
+    }
+
+
+def detect_default_agy_budget_roots(user: Path) -> tuple[Path | None, Path | None, Path | None]:
+    config_root = user / ".gemini" / "config" / "skills"
+    if not config_root.is_dir():
+        return None, None, None
+    t3_root = user / ".t3" / "userdata" / "providers" / "antigravity"
+    display_root: Path | None = config_root
+    builtin_root: Path | None = None
+    if t3_root.is_dir():
+        for child in sorted(t3_root.iterdir(), key=lambda item: item.name.lower()):
+            if not child.is_dir():
+                continue
+            candidate_cfg = child / "config" / "skills"
+            if candidate_cfg.is_dir():
+                display_root = candidate_cfg
+                candidate_builtin = child / "antigravity-acp" / "builtin" / "skills"
+                if candidate_builtin.is_dir():
+                    builtin_root = candidate_builtin
+                break
+    return config_root, display_root, builtin_root
 
 
 def deduplicate_usage_events(
@@ -1598,6 +2081,7 @@ def render_markdown(summary: dict[str, Any]) -> str:
         f"- 技能：{summary['counts']['skills']} 个",
         f"- Codex 历史文件：{summary['counts']['codex_history_files']} 个",
         f"- Claude 历史文件：{summary['counts']['claude_history_files']} 个",
+        f"- Antigravity 历史文件：{summary['counts'].get('agy_history_files', 0)} 个",
         f"- Claude telemetry 文件：{summary['counts']['claude_telemetry_files']} 个",
         "- 报告只保存配置根下的相对路径和行号；片段经过脱敏。",
         "",
@@ -1608,7 +2092,9 @@ def render_markdown(summary: dict[str, Any]) -> str:
         [
             f"- `{item['skill']}`：Codex 请求 {item.get('codex_requests', 0)} 次"
             f"（显式点名 {item.get('codex_explicit', 0)}、观察到读取 {item.get('codex_observed_reads', 0)}），"
-            f"Claude 请求 {item.get('claude_requests', item.get('claude_skill_calls', 0))} 次"
+            f"Claude 请求 {item.get('claude_requests', item.get('claude_skill_calls', 0))} 次，"
+            f"Antigravity 请求 {item.get('agy_requests', 0)} 次"
+            f"（显式点名 {item.get('agy_explicit', 0)}、观察到读取 {item.get('agy_observed_reads', 0)}）"
             for item in used
         ]
         or ["- 无"]
@@ -1650,7 +2136,18 @@ def render_markdown(summary: dict[str, Any]) -> str:
             f"- 漏触发候选筛选排除子代理任务会话 {warnings['subagent_candidate_excluded_count']} 个；实际技能读取仍计入使用证据。",
             f"- 纯图片或附件用户记录 {warnings['non_text_user_record_count']} 条，单独计数且不作为文本字段缺失。",
             f"- 无法关联到用户请求的调用证据 {warnings.get('unmapped_request_count', 0)} 条。",
+            f"- 缺失完整日志且用户消息截断的 Antigravity 记录 {warnings.get('truncated_user_record_count', 0)} 条。",
             f"- JSON 解析错误 {warnings['parse_error_count']} 条；目标事件缺字段 {warnings['missing_field_count']} 条。",
+            *(
+                [
+                    f"- T3 Antigravity `<skills>` 预算风险估算（{summary['agy_context_budget']['basis']}，估算值）："
+                    f"共 {summary['agy_context_budget']['total_skills']} 个技能、"
+                    f"{summary['agy_context_budget']['total_bytes']} 字节，"
+                    f"预计截断 {summary['agy_context_budget']['estimated_excluded_count']} 个。"
+                ]
+                if isinstance(summary.get("agy_context_budget"), dict)
+                else []
+            ),
             "",
         ]
     )
@@ -1696,8 +2193,27 @@ def audit(args: argparse.Namespace) -> dict[str, Any]:
             )
         ]
     )
+    agy_roots = (
+        custom_roots(args.agy_sessions_root, "agy-history", "agy_history")
+        if args.agy_sessions_root
+        else [
+            RootSpec(
+                "agy-brain",
+                user / ".gemini" / "antigravity" / "brain",
+                "agy_history",
+                completeness_required=False,
+            ),
+            RootSpec(
+                "agy-t3",
+                user / ".t3" / "userdata" / "providers" / "antigravity",
+                "agy_history",
+                completeness_required=False,
+            ),
+        ]
+    )
 
     inventory, missing_skill_roots = build_inventory(skill_roots)
+    _, missing_optional_skill_roots = split_missing_roots(skill_roots)
     build_trigger_terms(inventory)
     aliases = build_alias_map(inventory)
     matcher = TriggerMatcher(inventory)
@@ -1705,16 +2221,34 @@ def audit(args: argparse.Namespace) -> dict[str, Any]:
     candidates = CandidateCollector(args.max_candidates)
     warnings = WarningCollector()
 
-    codex_files, codex_excluded, approval_review_excluded, subagent_candidate_excluded = scan_codex_history(
+    codex_files, codex_excluded, approval_review_excluded, codex_subagent_excluded = scan_codex_history(
         codex_roots, inventory, aliases, matcher, usage, candidates, warnings, window, args
     )
     claude_files, claude_excluded = scan_claude_history(
         claude_roots, inventory, aliases, matcher, usage, candidates, warnings, window, args
     )
+    agy_files, agy_excluded, agy_subagent_excluded = scan_antigravity_history(
+        agy_roots, inventory, aliases, matcher, usage, candidates, warnings, window, args
+    )
     telemetry_files, loaded_counts, unmatched_loaded = scan_claude_telemetry(
         telemetry_roots, aliases, warnings, window
     )
     usage = deduplicate_usage_events(usage)
+    subagent_candidate_excluded = codex_subagent_excluded | agy_subagent_excluded
+
+    agy_context_budget: dict[str, Any] | None = None
+    if args.agy_budget_root:
+        agy_context_budget = estimate_agy_context_budget(
+            Path(args.agy_budget_root).expanduser(),
+            Path(args.agy_budget_display_root).expanduser() if args.agy_budget_display_root else None,
+            Path(args.agy_budget_builtin_root).expanduser() if args.agy_budget_builtin_root else None,
+            budget_bytes=args.agy_budget_bytes,
+        )
+    elif not args.skills_root:
+        cfg_root, display_root, builtin_root = detect_default_agy_budget_roots(user)
+        agy_context_budget = estimate_agy_context_budget(
+            cfg_root, display_root, builtin_root, budget_bytes=args.agy_budget_bytes
+        )
 
     candidate_total = candidates.total
     returned_candidates = candidates.items()
@@ -1746,6 +2280,17 @@ def audit(args: argparse.Namespace) -> dict[str, Any]:
                     "codex_requests": sum(event["host"] == "codex" for event in events),
                     "claude_skill_calls": sum(event["host"] == "claude" for event in events),
                     "claude_requests": sum(event["host"] == "claude" for event in events),
+                    "agy_explicit": sum(
+                        event["host"] == "agy"
+                        and "explicit_user_invocation" in event.get("evidence_kinds", [])
+                        for event in events
+                    ),
+                    "agy_observed_reads": sum(
+                        event["host"] == "agy"
+                        and "observed_skill_read" in event.get("evidence_kinds", [])
+                        for event in events
+                    ),
+                    "agy_requests": sum(event["host"] == "agy" for event in events),
                     "evidence_count": len(events),
                 }
             )
@@ -1770,8 +2315,24 @@ def audit(args: argparse.Namespace) -> dict[str, Any]:
         Path(args.hygiene_summary) if args.hygiene_summary else None, inventory, usage
     )
     missing_history_roots, missing_optional_history_roots = split_missing_roots(
-        [*codex_roots, *claude_roots, *telemetry_roots]
+        [*codex_roots, *claude_roots, *telemetry_roots, *agy_roots]
     )
+    # In default mode, if agy-runtime has active skills on this machine, require
+    # at least one Antigravity history root to exist; otherwise block completeness.
+    agy_runtime_active = any(
+        any(loc.get("root_id") == "agy-runtime" for loc in skill.locations)
+        for skill in inventory.values()
+    )
+    if (
+        not args.agy_sessions_root
+        and agy_runtime_active
+        and not any(root.path.is_dir() for root in agy_roots)
+    ):
+        for root in agy_roots:
+            if root.root_id in missing_optional_history_roots:
+                missing_optional_history_roots.remove(root.root_id)
+            if root.root_id not in missing_history_roots:
+                missing_history_roots.append(root.root_id)
     warning_payload = {
         "codex_implicit_usage_not_captured": True,
         "codex_observed_skill_reads_counted": True,
@@ -1782,7 +2343,7 @@ def audit(args: argparse.Namespace) -> dict[str, Any]:
         "candidate_unique_skills": candidates.unique_skills,
         "candidate_returned": len(returned_candidates),
         "candidate_truncated": max(0, candidate_total - len(returned_candidates)),
-        "bridge_copy_excluded_count": len(codex_excluded | claude_excluded),
+        "bridge_copy_excluded_count": len(codex_excluded | claude_excluded | agy_excluded),
         "approval_review_excluded_count": len(approval_review_excluded),
         "subagent_candidate_excluded_count": len(subagent_candidate_excluded),
         "parse_error_count": warnings.parse_error_count,
@@ -1793,14 +2354,17 @@ def audit(args: argparse.Namespace) -> dict[str, Any]:
         "non_text_user_records": warnings.non_text_user_records,
         "unmapped_request_count": warnings.unmapped_request_count,
         "unmapped_requests": warnings.unmapped_requests,
+        "truncated_user_record_count": warnings.truncated_user_record_count,
+        "truncated_user_records": warnings.truncated_user_records,
         "warning_details_truncated": (
             warnings.parse_error_count > len(warnings.parse_errors)
             or warnings.missing_field_count > len(warnings.missing_fields)
             or warnings.non_text_user_record_count > len(warnings.non_text_user_records)
             or warnings.unmapped_request_count > len(warnings.unmapped_requests)
+            or warnings.truncated_user_record_count > len(warnings.truncated_user_records)
         ),
         "missing_roots": missing_skill_roots + missing_history_roots,
-        "missing_optional_roots": missing_optional_history_roots,
+        "missing_optional_roots": missing_optional_skill_roots + missing_optional_history_roots,
         "unmatched_claude_startup_candidates": unmatched_loaded,
         "hygiene_summary_warning": hygiene_warning,
     }
@@ -1817,6 +2381,7 @@ def audit(args: argparse.Namespace) -> dict[str, Any]:
             "codex_history_roots": [root.root_id for root in codex_roots],
             "claude_history_roots": [root.root_id for root in claude_roots],
             "claude_telemetry_roots": [root.root_id for root in telemetry_roots],
+            "agy_history_roots": [root.root_id for root in agy_roots],
             "excerpt_enabled": not args.no_excerpt,
             "excerpt_chars": 0 if args.no_excerpt else args.excerpt_chars,
             "count_unit": args.count_unit,
@@ -1831,6 +2396,7 @@ def audit(args: argparse.Namespace) -> dict[str, Any]:
             "possible_redundancy": len(redundant),
             "codex_history_files": codex_files,
             "claude_history_files": claude_files,
+            "agy_history_files": agy_files,
             "claude_telemetry_files": telemetry_files,
             "claude_startup_candidate_loads": sum(loaded_counts.values()),
         },
@@ -1845,6 +2411,7 @@ def audit(args: argparse.Namespace) -> dict[str, Any]:
         "claude_startup_candidate_loads": {
             inventory[key].name: count for key, count in sorted(loaded_counts.items())
         },
+        "agy_context_budget": agy_context_budget,
         "warnings": warning_payload,
     }
 

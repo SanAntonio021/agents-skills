@@ -38,8 +38,9 @@ class AuditSkillUsageTests(unittest.TestCase):
         self.codex = self.root / "codex"
         self.claude = self.root / "claude"
         self.telemetry = self.root / "telemetry"
+        self.agy = self.root / "agy"
         self.reports = self.root / "reports"
-        for path in (self.skills_a, self.skills_b, self.codex, self.claude, self.telemetry):
+        for path in (self.skills_a, self.skills_b, self.codex, self.claude, self.telemetry, self.agy):
             path.mkdir(parents=True)
         self.make_skill(
             self.skills_a,
@@ -75,6 +76,7 @@ class AuditSkillUsageTests(unittest.TestCase):
         path.write_text(text, encoding="utf-8")
 
     def run_audit(self, *extra: str):
+        agy_args = () if "--agy-sessions-root" in extra else ("--agy-sessions-root", str(self.agy))
         argv = [
             "--reports-root",
             str(self.reports),
@@ -90,6 +92,7 @@ class AuditSkillUsageTests(unittest.TestCase):
             str(self.claude),
             "--claude-telemetry-root",
             str(self.telemetry),
+            *agy_args,
             *extra,
         ]
         return AUDIT.audit(AUDIT.parse_args(argv))
@@ -646,7 +649,7 @@ class AuditSkillUsageTests(unittest.TestCase):
         )
         alpha = next(item for item in summary["classifications"]["已用"] if item["skill"] == "alpha-skill")
         self.assertEqual(alpha["codex_requests"], 2)
-        self.assertEqual(summary["version"], "skill-usage-audit-v6")
+        self.assertEqual(summary["version"], "skill-usage-audit-v7")
         self.assertEqual(summary["configuration"]["count_unit"], "request")
         self.assertEqual(summary["window"]["kind"], "weekly")
 
@@ -863,7 +866,9 @@ class AuditSkillUsageTests(unittest.TestCase):
         with patch.object(Path, "home", return_value=self.root):
             summary = AUDIT.audit(AUDIT.parse_args(argv))
         self.assertEqual(summary["warnings"]["missing_roots"], [])
-        self.assertEqual(summary["warnings"]["missing_optional_roots"], ["claude-telemetry"])
+        self.assertIn("claude-telemetry", summary["warnings"]["missing_optional_roots"])
+        self.assertIn("agy-brain", summary["warnings"]["missing_optional_roots"])
+        self.assertIn("agy-t3", summary["warnings"]["missing_optional_roots"])
         self.assertEqual(
             summary["configuration"]["claude_telemetry_roots"],
             ["claude-telemetry"],
@@ -900,6 +905,311 @@ class AuditSkillUsageTests(unittest.TestCase):
         self.assertEqual(len({item["skill"] for item in items}), 10)
         self.assertEqual(collector.total, 120)
         self.assertEqual(collector.unique_skills, 20)
+
+    def test_agy_prefers_transcript_full_and_fallback_decodes_double_encoded_args(self) -> None:
+        agy_root = self.root / "agy-history"
+        conv_full = agy_root / "conv-full" / ".system_generated" / "logs"
+        conv_compact = agy_root / "conv-compact" / ".system_generated" / "logs"
+        conv_full.mkdir(parents=True)
+        conv_compact.mkdir(parents=True)
+
+        alpha_path = str(self.skills_a / "alpha-skill" / "SKILL.md")
+        beta_path = str(self.skills_b / "beta-skill" / "SKILL.md")
+
+        # conv-full has both transcript_full.jsonl and compact transcript.jsonl;
+        # full must win and compact must not double-count or trigger truncation.
+        self.write_jsonl(
+            conv_full / "transcript_full.jsonl",
+            [
+                {
+                    "step_index": 0,
+                    "source": "USER_EXPLICIT",
+                    "type": "USER_INPUT",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T01:00:00Z",
+                    "content": (
+                        "<USER_REQUEST>\n<t3_code_instructions>\nIgnore beta-skill $beta-skill here.\n"
+                        "</t3_code_instructions>\n<user_request>\n请使用 $alpha-skill 执行校验。\n</user_request>\n"
+                        "</USER_REQUEST>\n<ADDITIONAL_METADATA>time</ADDITIONAL_METADATA>"
+                    ),
+                },
+                {
+                    "step_index": 1,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T01:00:01Z",
+                    "tool_calls": [
+                        {"name": "read_file", "args": {"Path": alpha_path}},
+                    ],
+                },
+                {
+                    "step_index": 2,
+                    "source": "MODEL",
+                    "type": "GENERIC",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T01:00:02Z",
+                    "content": "Created At: 2026-01-02\nCompleted At: 2026-01-02\nShowing lines 1-5 of 5\n1: ---",
+                },
+            ],
+        )
+        self.write_jsonl(
+            conv_full / "transcript.jsonl",
+            [
+                {
+                    "step_index": 0,
+                    "source": "USER_EXPLICIT",
+                    "type": "USER_INPUT",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T01:00:00Z",
+                    "content": "<USER_REQUEST>truncated",
+                    "truncated_fields": ["content"],
+                },
+            ],
+        )
+
+        # conv-compact only has transcript.jsonl with double-JSON-encoded Path arg.
+        self.write_jsonl(
+            conv_compact / "transcript.jsonl",
+            [
+                {
+                    "step_index": 0,
+                    "source": "USER_EXPLICIT",
+                    "type": "USER_INPUT",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T02:00:00Z",
+                    "content": "<USER_REQUEST>\n帮我整理频谱和曲线。\n</USER_REQUEST>",
+                },
+                {
+                    "step_index": 1,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T02:00:01Z",
+                    "tool_calls": [
+                        {"name": "read_file", "args": {"Path": json.dumps(beta_path)}},
+                    ],
+                },
+                {
+                    "step_index": 2,
+                    "source": "MODEL",
+                    "type": "GENERIC",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T02:00:02Z",
+                    "content": "Showing lines 1-5 of 5\n1: ---",
+                },
+            ],
+        )
+
+        self.write_jsonl(self.codex / "sample.jsonl", [])
+        self.write_jsonl(self.claude / "sample.jsonl", [])
+        self.write_jsonl(self.telemetry / "sample.jsonl", [])
+        summary = self.run_audit("--agy-sessions-root", str(agy_root))
+        self.assertEqual(summary["counts"]["agy_history_files"], 2)
+        self.assertEqual(summary["warnings"]["truncated_user_record_count"], 0)
+        used = {item["skill"]: item for item in summary["classifications"]["已用"]}
+        self.assertEqual(used["alpha-skill"]["agy_requests"], 1)
+        self.assertEqual(used["alpha-skill"]["agy_explicit"], 1)
+        self.assertEqual(used["alpha-skill"]["agy_observed_reads"], 1)
+        self.assertEqual(used["beta-skill"]["agy_requests"], 1)
+        self.assertEqual(used["beta-skill"]["agy_observed_reads"], 1)
+        # <t3_code_instructions> mentioning beta-skill must not produce a missed-use candidate
+        self.assertEqual(summary["classifications"]["疑似漏用"], [])
+
+    def test_agy_filters_non_done_and_error_tools_and_flags_truncated_compact_user(self) -> None:
+        agy_root = self.root / "agy-errors"
+        logs_dir = agy_root / "conv-err" / ".system_generated" / "logs"
+        logs_dir.mkdir(parents=True)
+        alpha_path = str(self.skills_a / "alpha-skill" / "SKILL.md")
+        beta_path = str(self.skills_b / "beta-skill" / "SKILL.md")
+
+        self.write_jsonl(
+            logs_dir / "transcript.jsonl",
+            [
+                {
+                    "step_index": 0,
+                    "source": "USER_EXPLICIT",
+                    "type": "USER_INPUT",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T03:00:00Z",
+                    "content": "<USER_REQUEST>truncated...",
+                    "truncated_fields": ["content"],
+                },
+                {
+                    "step_index": 1,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "RUNNING",
+                    "created_at": "2026-01-02T03:00:01Z",
+                    "tool_calls": [{"name": "read_file", "args": {"Path": alpha_path}}],
+                },
+                {
+                    "step_index": 2,
+                    "source": "MODEL",
+                    "type": "GENERIC",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T03:00:02Z",
+                    "content": "ok",
+                },
+                {
+                    "step_index": 3,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T03:00:03Z",
+                    "tool_calls": [
+                        {"name": "read_file", "args": {"Path": alpha_path}},
+                        {"name": "read_file", "args": {"Path": alpha_path}},
+                        {"name": "read_file", "args": {"Path": alpha_path}},
+                        {"name": "run_command", "args": {"CommandLine": f"Get-Content {beta_path}"}},
+                    ],
+                },
+                {
+                    "step_index": 4,
+                    "source": "MODEL",
+                    "type": "GENERIC",
+                    "status": "ERROR",
+                    "created_at": "2026-01-02T03:00:04Z",
+                    "content": "failed",
+                },
+                {
+                    "step_index": 5,
+                    "source": "MODEL",
+                    "type": "GENERIC",
+                    "status": "INVALID",
+                    "created_at": "2026-01-02T03:00:05Z",
+                    "content": "invalid",
+                },
+                {
+                    "step_index": 6,
+                    "source": "MODEL",
+                    "type": "GENERIC",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T03:00:06Z",
+                    "content": "Created At: x\nCompleted At: y\nEncountered error in tool execution: file not found",
+                },
+                {
+                    "step_index": 7,
+                    "source": "MODEL",
+                    "type": "GENERIC",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T03:00:07Z",
+                    "content": "Command exited with code 1.\nNot found",
+                },
+            ],
+        )
+        self.write_jsonl(self.codex / "sample.jsonl", [])
+        self.write_jsonl(self.claude / "sample.jsonl", [])
+        self.write_jsonl(self.telemetry / "sample.jsonl", [])
+        summary = self.run_audit("--agy-sessions-root", str(agy_root))
+        self.assertEqual(summary["classifications"]["已用"], [])
+        self.assertEqual(summary["warnings"]["truncated_user_record_count"], 1)
+
+    def test_agy_subagent_excluded_from_candidates_but_keeps_skill_read(self) -> None:
+        agy_root = self.root / "agy-subagent"
+        logs_dir = agy_root / "sub-1" / ".system_generated" / "logs"
+        logs_dir.mkdir(parents=True)
+        alpha_path = str(self.skills_a / "alpha-skill" / "SKILL.md")
+        self.write_jsonl(
+            logs_dir / "transcript_full.jsonl",
+            [
+                {
+                    "step_index": 0,
+                    "source": "SYSTEM",
+                    "type": "SYSTEM_MESSAGE",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T04:00:00Z",
+                    "content": "请检查频谱整理和曲线检查，发现绘图与数据问题。",
+                },
+                {
+                    "step_index": 1,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T04:00:01Z",
+                    "tool_calls": [{"name": "read_file", "args": {"Path": alpha_path}}],
+                },
+                {
+                    "step_index": 2,
+                    "source": "MODEL",
+                    "type": "GENERIC",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T04:00:02Z",
+                    "content": "Showing lines 1-5 of 5\n1: ---",
+                },
+            ],
+        )
+        self.write_jsonl(self.codex / "sample.jsonl", [])
+        self.write_jsonl(self.claude / "sample.jsonl", [])
+        self.write_jsonl(self.telemetry / "sample.jsonl", [])
+        summary = self.run_audit("--agy-sessions-root", str(agy_root))
+        self.assertEqual(summary["warnings"]["subagent_candidate_excluded_count"], 1)
+        self.assertEqual(summary["classifications"]["疑似漏用"], [])
+        used = {item["skill"]: item for item in summary["classifications"]["已用"]}
+        self.assertEqual(used["alpha-skill"]["agy_requests"], 1)
+        self.assertEqual(used["alpha-skill"]["agy_observed_reads"], 1)
+
+    def test_agy_runtime_active_without_history_roots_blocks_completeness(self) -> None:
+        fake_home = self.root / "fake-home"
+        for rel in (
+            ".codex/skills/alpha-skill",
+            ".claude/skills/alpha-skill",
+            ".gemini/config/skills/alpha-skill",
+            ".agents/skills/alpha-skill",
+            ".codex/plugins/cache",
+            ".codex/sessions",
+            ".codex/archived_sessions",
+            ".claude/projects",
+        ):
+            (fake_home / rel).mkdir(parents=True, exist_ok=True)
+        for rel in (".codex/skills", ".claude/skills", ".gemini/config/skills", ".agents/skills"):
+            (fake_home / rel / "alpha-skill" / "SKILL.md").write_text(
+                "---\nname: alpha-skill\ndescription: test\n---\n", encoding="utf-8"
+            )
+        argv = [
+            "--reports-root",
+            str(self.reports),
+            "--date",
+            "2026-01-03",
+        ]
+        with patch.object(Path, "home", return_value=fake_home):
+            summary = AUDIT.audit(AUDIT.parse_args(argv))
+        self.assertIn("agy-brain", summary["warnings"]["missing_roots"])
+        self.assertIn("agy-t3", summary["warnings"]["missing_roots"])
+
+    def test_estimate_agy_context_budget_shortest_first_and_path_free(self) -> None:
+        cfg_root = self.root / "budget-skills"
+        self.make_skill(cfg_root, "short-a", "short-a", "短描述。")
+        self.make_skill(cfg_root, "medium-b", "medium-b", "中等长度描述" * 8)
+        self.make_skill(cfg_root, "long-c", "long-c", "非常长的描述" * 30)
+        display_root = self.root / ("x" * 64) / "config" / "skills"
+        estimate = AUDIT.estimate_agy_context_budget(
+            cfg_root,
+            display_skills_root=display_root,
+            budget_bytes=420,
+        )
+        assert estimate is not None
+        self.assertTrue(estimate["is_estimate"])
+        self.assertEqual(estimate["basis"], AUDIT.AGY_BUDGET_BASIS)
+        self.assertEqual(estimate["total_skills"], 3)
+        self.assertIn("long-c", estimate["estimated_excluded_skills"])
+        self.assertNotIn("short-a", estimate["estimated_excluded_skills"])
+        self.assertNotIn(str(self.root), json.dumps(estimate, ensure_ascii=False))
+
+        # Also verify CLI flag works and never leaks paths
+        self.write_jsonl(self.codex / "sample.jsonl", [])
+        self.write_jsonl(self.claude / "sample.jsonl", [])
+        self.write_jsonl(self.telemetry / "sample.jsonl", [])
+        summary = self.run_audit(
+            "--agy-budget-root",
+            str(cfg_root),
+            "--agy-budget-display-root",
+            str(display_root),
+            "--agy-budget-bytes",
+            "420",
+        )
+        self.assertEqual(summary["agy_context_budget"]["estimated_excluded_skills"], estimate["estimated_excluded_skills"])
+        self.assertNotIn(str(self.root), json.dumps(summary["agy_context_budget"], ensure_ascii=False))
 
 
 if __name__ == "__main__":

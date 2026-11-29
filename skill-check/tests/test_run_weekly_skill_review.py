@@ -150,7 +150,7 @@ class WeeklySkillReviewTests(unittest.TestCase):
         end = datetime.fromisoformat(f"{date}T14:00:00+08:00")
         start = end - timedelta(days=7)
         return {
-            "version": "skill-usage-audit-v5",
+            "version": "skill-usage-audit-v7",
             "date": date,
             "window": {
                 "kind": "weekly",
@@ -171,9 +171,14 @@ class WeeklySkillReviewTests(unittest.TestCase):
                 "parse_error_count": 0,
                 "missing_field_count": 0,
                 "unmapped_request_count": 0,
+                "truncated_user_record_count": 0,
                 "hygiene_summary_warning": None,
             },
-            "configuration": {"root": "fixture", "count_unit": "request"},
+            "configuration": {
+                "root": "fixture",
+                "count_unit": "request",
+                "agy_history_roots": ["agy-brain", "agy-t3"],
+            },
             "usage_evidence": {},
             "skill_inventory": [
                 {"skill": skill, "active_hosts": ["claude", "codex"], "locations": []}
@@ -342,7 +347,7 @@ class WeeklySkillReviewTests(unittest.TestCase):
         self.assertNotIn("C:/Private", serialized)
         alpha = next(item for item in snapshot["skills"] if item["skill"] == "alpha")
         beta = next(item for item in snapshot["skills"] if item["skill"] == "beta")
-        self.assertEqual(alpha["counts"], {"codex": 3, "claude": 2, "total": 5})
+        self.assertEqual(alpha["counts"], {"codex": 3, "claude": 2, "agy": 0, "total": 5})
         self.assertTrue(beta["review_candidate"])
 
         result = REVIEW.render_usage_dashboard(
@@ -1405,6 +1410,206 @@ class WeeklySkillReviewTests(unittest.TestCase):
         )
         self.assertEqual(code, 0)
         self.assertEqual(successful["finding_status"], "completed")
+
+    def test_v7_reuse_rejects_v6_summary_and_does_not_advance_semantics_or_streaks(self) -> None:
+        v6_usage = self.valid_usage()
+        v6_usage["version"] = "skill-usage-audit-v6"
+        v6_usage["configuration"].pop("agy_history_roots", None)
+        valid, err = REVIEW.summary_is_valid(v6_usage, "usage", "2026-08-15")
+        self.assertFalse(valid)
+        self.assertIn("unexpected version", err)
+
+        v7_missing_agy_cfg = self.valid_usage()
+        v7_missing_agy_cfg["configuration"].pop("agy_history_roots", None)
+        valid, err = REVIEW.summary_is_valid(v7_missing_agy_cfg, "usage", "2026-08-15")
+        self.assertFalse(valid)
+        self.assertIn("agy_history_roots", err)
+
+        state = REVIEW.new_state()
+        state["usage_semantics_version"] = 6
+        state["unseen_streaks"] = {"alpha": {"count": 2, "last_window_end": "2026-08-08T14:00:00+08:00"}}
+        self.save(state)
+
+        reports = {
+            "2026-08-15/summary.json": {"schema_version": 1, "date": "2026-08-15", "sources": [], "check_error_count": 0},
+            "manifests/2026-08-15/summary.json": {"version": "flat-skill-tree-v1", "date": "2026-08-15", "findings": {}},
+            "usage/manifests/2026-08-15/summary.json": v6_usage,
+        }
+        for relative, payload in reports.items():
+            path = self.reports / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+
+        args = REVIEW.parse_args(
+            [
+                "scan",
+                "--state",
+                str(self.state_path),
+                "--agents-root",
+                str(self.root),
+                "--skills-root",
+                str(self.skills),
+                "--reports-root",
+                str(self.reports),
+                "--date",
+                "2026-08-15",
+                "--reuse-reports",
+            ]
+        )
+        result, code = REVIEW.scan_command(args)
+        self.assertEqual(code, 2)
+        self.assertFalse(result["complete"])
+        saved = self.load()
+        self.assertEqual(saved["usage_semantics_version"], 6)
+        self.assertEqual(saved["unseen_streaks"]["alpha"]["count"], 0)
+
+    def test_truncated_user_records_mark_usage_incomplete(self) -> None:
+        usage = self.valid_usage()
+        usage["warnings"]["truncated_user_record_count"] = 2
+        complete, reasons = REVIEW.usage_evidence_complete(usage)
+        self.assertFalse(complete)
+        self.assertIn("truncated user records", reasons)
+
+    def test_dashboard_three_hosts_budget_estimate_and_v6_legacy_compat_in_node(self) -> None:
+        import shutil
+
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js unavailable")
+
+        usage = self.valid_usage()
+        usage["classifications"]["已用"] = [
+            {
+                "skill": "alpha",
+                "active_hosts": ["agy", "claude", "codex"],
+                "codex_requests": 3,
+                "claude_requests": 2,
+                "agy_requests": 4,
+            }
+        ]
+        usage["classifications"]["历史内未见使用"] = []
+        usage["skill_inventory"] = [
+            {"skill": "alpha", "active_hosts": ["agy", "claude", "codex"], "locations": []}
+        ]
+        usage["agy_context_budget"] = {
+            "basis": "agy-1.5.20-acp-empirical-33.4kb-estimate",
+            "is_estimate": True,
+            "budget_bytes": 34200,
+            "total_skills": 80,
+            "total_bytes": 55000,
+            "included_count": 52,
+            "estimated_excluded_count": 28,
+            "estimated_excluded_skills": ["skill-check", "docx"],
+        }
+        state = REVIEW.new_state()
+        v7_snapshot = REVIEW.build_dashboard_snapshot(
+            usage,
+            state,
+            date="2026-08-15",
+            complete=True,
+            streak_reset_reason=None,
+            components={"usage": {"complete": True, "reasons": [], "freshness": {"status": "report_day"}}},
+        )
+        self.assertEqual(v7_snapshot["skills"][0]["counts"], {"codex": 3, "claude": 2, "agy": 4, "total": 9})
+        self.assertEqual(v7_snapshot["coverage"]["agy_context_budget"]["estimated_excluded_count"], 28)
+
+        legacy_v6_snapshot = {
+            "schema_version": 1,
+            "date": "2026-08-08",
+            "complete": True,
+            "window": {"start": "2026-08-01T14:00:00+08:00", "end": "2026-08-08T14:00:00+08:00"},
+            "coverage": {"missing_roots": [], "parse_error_count": 0, "unmapped_request_count": 0},
+            "counts": {"skills": 1, "active": 1, "observed": 1, "zero": 0, "review": 0, "source_only": 0},
+            "skills": [
+                {
+                    "skill": "alpha",
+                    "active_hosts": ["claude", "codex"],
+                    "counts": {"codex": 5, "claude": 1, "total": 6},
+                    "zero_streak": 0,
+                    "review_candidate": False,
+                    "status": "observed",
+                }
+            ],
+        }
+
+        template = REVIEW.DEFAULT_DASHBOARD_TEMPLATE.read_text(encoding="utf-8")
+        script = template.split("<script>", 1)[1].split("</script>", 1)[0]
+        javascript = script.replace(
+            "__SKILL_USAGE_DATA__",
+            json.dumps([v7_snapshot, legacy_v6_snapshot], ensure_ascii=False),
+        )
+        harness_js = r'''
+const vm = require("node:vm");
+class Element {
+  constructor(tag = "div") {
+    this.tag = tag; this.className = ""; this.children = []; this.style = {};
+    this.textContent = ""; this.attrs = {}; this.dataset = {}; this.listeners = {};
+  }
+  append(...children) { this.children.push(...children); }
+  replaceChildren(...children) { this.children = children; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  addEventListener(name, fn) { this.listeners[name] = fn; }
+}
+const elements = new Map();
+const hostButtons = ["total", "codex", "claude", "agy"].map(host => {
+  const btn = new Element("button");
+  btn.dataset = { host };
+  return btn;
+});
+const document = {
+  getElementById(id) { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); },
+  createElement(tag) { return new Element(tag); },
+  createDocumentFragment() { return new Element("fragment"); },
+  querySelectorAll(sel) { return sel === "[data-host]" ? hostButtons : []; }
+};
+const context = vm.createContext({document, Intl, Date, Number, String, Array, Set, Math});
+vm.runInContext(SCRIPT, context);
+function collectText(node) { return [node.textContent, ...node.children.map(collectText)].join(" "); }
+function findByClass(node, cls) {
+  let out = [];
+  if ((node.className || "").split(/\s+/).includes(cls)) out.push(node);
+  for (const child of node.children) out = out.concat(findByClass(child, cls));
+  return out;
+}
+
+// 1. Verify v7 three-host metrics, stacked agy bar, rail-labels, and budget badge/footer
+if (elements.get("metricTotal").textContent !== "9") throw Error("metricTotal=" + elements.get("metricTotal").textContent);
+if (elements.get("metricCodex").textContent !== "3") throw Error("metricCodex=" + elements.get("metricCodex").textContent);
+if (elements.get("metricClaude").textContent !== "2") throw Error("metricClaude=" + elements.get("metricClaude").textContent);
+if (elements.get("metricAgy").textContent !== "4") throw Error("metricAgy=" + elements.get("metricAgy").textContent);
+const statusText = collectText(elements.get("statusLine"));
+if (!statusText.includes("T3 agy 预算预计截断 28 个技能（估算值）")) throw Error("statusText=" + statusText);
+const covText = elements.get("coverageNote").textContent;
+if (!covText.includes("T3 agy 预算预计截断 28 个技能（估算值）")) throw Error("covText=" + covText);
+const specText = collectText(elements.get("spectrumList"));
+if (!specText.includes("Codex 3") || !specText.includes("Claude 2") || !specText.includes("Antigravity 4")) {
+  throw Error("specText=" + specText);
+}
+if (findByClass(elements.get("spectrumList"), "agy").length !== 1) throw Error("missing stacked bar.agy");
+
+// 2. Switch host filter to Antigravity
+hostButtons[3].listeners.click();
+if (!elements.get("resultSummary").textContent.includes("Antigravity 调用请求数")) {
+  throw Error("resultSummary=" + elements.get("resultSummary").textContent);
+}
+if (findByClass(elements.get("spectrumList"), "count")[0].textContent !== "4") {
+  throw Error("filtered agy count mismatch");
+}
+
+// 3. Switch to legacy v6 snapshot (missing agy & agy_context_budget)
+hostButtons[0].listeners.click();
+elements.get("weekSelect").listeners.change({target: {value: "1"}});
+if (elements.get("metricTotal").textContent !== "6") throw Error("v6 metricTotal=" + elements.get("metricTotal").textContent);
+if (elements.get("metricAgy").textContent !== "0") throw Error("v6 metricAgy=" + elements.get("metricAgy").textContent);
+const v6SpecText = collectText(elements.get("spectrumList"));
+if (!v6SpecText.includes("Antigravity 0")) throw Error("v6 specText=" + v6SpecText);
+if (collectText(elements.get("statusLine")).includes("预算预计截断")) throw Error("v6 should not show budget badge");
+console.log("three-host & v6 legacy dashboard DOM test passed");
+'''
+        test_js = self.root / "dashboard-3host.cjs"
+        test_js.write_text(harness_js.replace("SCRIPT", json.dumps(javascript)), encoding="utf-8")
+        proc = subprocess.run([node, str(test_js)], capture_output=True, text=True, encoding="utf-8", timeout=20)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
 
 if __name__ == "__main__":

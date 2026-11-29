@@ -27,8 +27,10 @@
 | `codex-archived` | `~/.codex/archived_sessions` | 已归档 Codex 会话历史 |
 | `claude-projects` | `~/.claude/projects` | Claude Code 项目会话历史 |
 | `claude-telemetry` | `~/.claude/telemetry` | Claude 首方事件上送失败时保留的动态 spool；可选 |
+| `agy-brain` | `~/.gemini/antigravity/brain` | 独立 Antigravity 会话历史；已启用 `agy-runtime` 时与 `agy-t3` 至少存在其一 |
+| `agy-t3` | `~/.t3/userdata/providers/antigravity` | T3 Code 内置 Antigravity 会话历史；已启用 `agy-runtime` 时与 `agy-brain` 至少存在其一 |
 
-默认技能根包括源码、Codex 运行时、Claude 运行时、lark 实体层和 Codex 插件缓存。报告按规范化
+默认技能根包括源码、Codex 运行时、Claude 运行时、Antigravity 运行时（`agy-runtime`，`~/.gemini/config/skills`）、lark 实体层和 Codex 插件缓存。报告按规范化
 `name:` 合并同一技能的多个位置，同时保留每个位置的根代号、相对路径和适用宿主。
 
 每类根都可用对应参数重复指定。指定某一类自定义根后，该类默认根被覆盖，便于在脱敏 fixture 或限定
@@ -45,12 +47,15 @@ python scripts/audit_skill_usage.py `
   --codex-sessions-root C:\Users\SanAn\.codex\sessions `
   --codex-sessions-root C:\Users\SanAn\.codex\archived_sessions `
   --claude-projects-root C:\Users\SanAn\.claude\projects `
-  --claude-telemetry-root C:\Users\SanAn\.claude\telemetry
+  --claude-telemetry-root C:\Users\SanAn\.claude\telemetry `
+  --agy-sessions-root C:\Users\SanAn\.gemini\antigravity\brain `
+  --agy-sessions-root C:\Users\SanAn\.t3\userdata\providers\antigravity
 ```
 
 默认 `~/.claude/telemetry` 是失败事件 spool，正常上送时可以不创建。目录不存在只在
 `warnings.missing_optional_roots` 记录，不使本次扫描不完整；只有显式传入的
 `--claude-telemetry-root` 或必需历史根缺失，才进入 `warnings.missing_roots`。
+若本机未配置 `agy-runtime`（无活跃技能），Antigravity 默认历史根保持可选；若本机已启用 `agy-runtime`，则至少需存在一个默认 Antigravity 历史根，全部缺失时进入 `warnings.missing_roots` 并阻断完整周次。
 
 ## 证据判定
 
@@ -89,9 +94,29 @@ Codex 历史中的真实用户消息按以下优先级读取：
 覆盖全部隐式 Skill 路由的稳定事件，因此报告固定保留 `codex_implicit_usage_not_captured=true`。
 同一 `turn_id` 的成功 `SKILL.md` 读取会先用于压制同请求的漏用候选，即使读取记录排在用户消息之后。
 
+### Antigravity 显式点名、观察到的技能读取与预算风险估算
+
+Antigravity 历史扫描同一对话日志目录（`.system_generated/logs/`）时，优先读取完整版
+`transcript_full.jsonl`；仅在其缺失时回退读短版 `transcript.jsonl`，并对 `tool_calls[].args` 中被
+二次 JSON 字符串化的路径或命令值做安全解码还原。若回退读短版且窗口内 `USER_INPUT` 的
+`truncated_fields` 含 `"content"`，记入 `warnings.truncated_user_record_count` 并阻断完整周次。
+
+对 `status == "DONE"` 的 `USER_INPUT`，优先提取 `<user_request>...</user_request>` 内部正文，否则剥离
+`<t3_code_instructions>`、`<ADDITIONAL_METADATA>`、`<USER_SETTINGS_CHANGE>` 等宿主包装。不含
+`source == "USER_EXPLICIT"` 的子代理会话（及 T3 代理间委派提示）不生成漏用候选，但仍保留实际成功读取
+`SKILL.md` 的使用证据。工具调用仅处理 `status == "DONE"` 的 `PLANNER_RESPONSE`，按顺序与紧随其后的连续
+`GENERIC` 回执配对；要求对应 `GENERIC` 状态为 `"DONE"`、内容不以 `Encountered error in tool execution:`
+开头、`run_command` 不含非零退出码（`Command exited with code [1-9]`），彻底排除 `RUNNING`、`ERROR`、
+`INVALID` 记录。匹配已知技能 `SKILL.md` 的 `read_file`、`view_file` 与 `run_command` 记为
+`observed_skill_read`（`host="agy"`），并与同请求显式点名按 `(host, request_id, skill)` 去重合并。
+
+默认本机扫描（或显式传入 `--agy-budget-root`）时，纯函数 `estimate_agy_context_budget()` 基于
+`agy 1.5.20` 约 `33.4 KB`（`34200` 字节）的 `<skills>` 经验预算与 T3 隔离路径长度，按单条格式化字节
+由短到长累加，输出脱敏的 `agy_context_budget` 估算摘要（`is_estimate=true`，明确区别于宿主实时输出）。
+
 ## 分类
 
-- `已用`：至少一个去重后的用户请求存在 Claude Skill 工具调用、Codex 用户显式点名或 Codex 技能读取证据。
+- `已用`：至少一个去重后的用户请求存在 Claude Skill 工具调用，或 Codex/Antigravity 的用户显式点名或观察到的技能读取证据。
 - `历史内未见使用`：扫描范围内没有上述证据；不等于实际从未使用。
 - `疑似漏用`：用户文本命中技能名或 `description` 的低频确定性词组，但该条记录未见对应调用证据。
 - `可能冗余`：仅当传入 `--hygiene-summary` 时，历史内未见使用的技能又出现在 duplicate/overlap
@@ -129,6 +154,8 @@ description 规则要命中两个独立词组或一个六字高区分度词组�
 - 技能调用或读取无法关联用户请求：进入 `warnings.unmapped_requests`，不计数；
 - 纯图片或附件、没有可扫描文本的 Codex 用户消息：进入 `warnings.non_text_user_records`，单独计数，
   不作为文本字段缺失；
+- 缺失 `transcript_full.jsonl` 且 `USER_INPUT.content` 被截断的 Antigravity 记录：进入
+  `warnings.truncated_user_records`，使本周证据判为不完整；
 - 合法但与目标事件无关：静默跳过。
 
 必需历史根缺失会使本次证据不完整；可选 telemetry spool 缺失只说明没有可补扫的失败首方事件，

@@ -26,8 +26,8 @@ description: 承接明确的上游参考发现、技能市场搜索和候选内�
 - 链接或路径失效
 - 空技能或坏技能
 - 触发分层是否合理（该点名的没降级、不该降级的被降级）
-- cc-switch 未启用副本、双侧启用不对齐
-- Codex/Claude 历史里哪些技能有实际使用证据、哪些长期未见使用
+- cc-switch 未启用副本、多端启用不对齐
+- Codex/Claude/Antigravity 历史里哪些技能有实际使用证据、哪些长期未见使用
 - 哪些用户请求疑似应该触发某个技能但未见对应调用证据
 
 ## 本地目录方案
@@ -47,18 +47,19 @@ D:\BaiduSyncdisk\.agents\skills\<skill-name>\SKILL.md
 - `*-workspace`、`rescued-skill-materials` 这类目录只当作工作材料或历史材料，不算当前技能。
 - 目录名必须和 `SKILL.md` 里的 `name:` 一致。
 
-## 先分清六层目录（目录结构 2026-11-12 核对）
+## 先分清七层目录（目录结构 2026-11-29 核对）
 
-在这台机器上，排查技能问题时先分清这六层：
+在这台机器上，排查技能问题时先分清这七层：
 
 1. 自建源码：`D:\BaiduSyncdisk\.agents\skills`（独立 git 仓库 agents-skills，真正该改的地方）；仅供本人使用的技能源码在 `D:\BaiduSyncdisk\.agents\private-skills`
 2. 运行副本实体：`C:\Users\SanAn\.agents\skills`（CC Switch 的技能存储根，自建技能的发布产物和飞书技能都在这里；飞书官方技能由 lark-cli 从飞书 well-known 源安装，`C:\Users\SanAn\.agents\.skill-lock.json` 记账；新版 codex-cli 直接读取这一层；本技能的脚本和旧记录仍称它“lark 实体层”，根名 `lark-entity`）
 3. `C:\Users\SanAn\.cc-switch\skills`：CC Switch 在 2026-11-12 把技能存储迁到第 2 层后留下的旧目录，只剩 23 个 `lark-*` 技能的旧副本，不再更新；自建技能不在这里，不能据此判断是否已发布
 4. Claude 运行时：`C:\Users\SanAn\.claude\skills`（多数条目是指向第 2 层的链接；`ppt-master` 是实体目录，`synced\` 是 Claude 桌面端同步下来的技能）
 5. Codex 运行时：`C:\Users\SanAn\.codex\skills`（多数条目是指向第 2 层的链接；`ppt-master` 是实体目录）＋ `.system\` 内置技能（skill-creator/skill-installer 等，带 `.codex-system-skills.marker`，与自建版可能重名双入口）
-6. Codex plugins bundled 技能层：`C:\Users\SanAn\.codex\plugins\cache\...`（插件自带技能，如 bundled pdf，可能与用户技能出现同名入口）
+6. Antigravity 运行时：`C:\Users\SanAn\.gemini\config\skills`（多数条目是指向第 2 层的链接）；T3 Code 内置 Antigravity 会话通过 `C:\Users\SanAn\.t3\userdata\providers\antigravity\<hash>\config\skills` junction 指向同一层，且在 `agy 1.5.20` 下受约 `33.4 KB` `<skills>` 上下文预算限制
+7. Codex plugins bundled 技能层：`C:\Users\SanAn\.codex\plugins\cache\...`（插件自带技能，如 bundled pdf，可能与用户技能出现同名入口）
 
-用户问“现在到底加载了什么”时，看对应工具的运行时层：Claude 看第 4 层，Codex 看第 5＋6 层再叠加第 2 层（直读）；不要把源文件目录当成当前已加载列表。运行目录有入口只代表文件已同步到位，实际进入自动触发池的清单还受当前宿主的技能描述总预算约束（超限时部分技能会被截断省略）。
+用户问“现在到底加载了什么”时，看对应工具的运行时层：Claude 看第 4 层，Codex 看第 5＋7 层再叠加第 2 层（直读），Antigravity 看第 6 层（T3 内置端还需留意 `<skills>` 预算截断）；不要把源文件目录当成当前已加载列表。运行目录有入口只代表文件已同步到位，实际进入自动触发池的清单还受当前宿主的技能描述总预算约束（超限时部分技能会被截断省略）。
 
 停用插件或其技能前，先按 [插件启停的控制归属](references/skill-hygiene.md#插件启停的控制归属)确认实际来源、控制接口及可观测的基线。本地技能可用 `[[skills.config]]` 精确停用，本地市场插件可用 `plugins.<plugin>.enabled`；这些配置不能直接外推为 ChatGPT 远端插件已停用。CC Switch 管理的配置通过受支持接口保存，不直接编辑生成的 `config.toml`。
 
@@ -116,12 +117,12 @@ python scripts/audit_skill_usage.py --reports-root <reports-root> --date <YYYY-M
 ```
 
 仅在历史使用审计中，默认数据源为 Codex 的 `sessions`、`archived_sessions`，Claude 的 `projects` 和
-`telemetry`；技能清单覆盖源码、Codex/Claude 运行时、lark 实体层和 Codex 插件缓存。需要隔离测试或
-限定范围时，可重复传入 `--skills-root`、`--codex-sessions-root`、`--claude-projects-root` 和
-`--claude-telemetry-root`；一旦传入某一类自定义根，该类默认根就不再扫描。
+`telemetry`，以及 Antigravity 的 `~/.gemini/antigravity/brain` 与 `~/.t3/userdata/providers/antigravity`；技能清单覆盖源码、Codex/Claude/Antigravity 运行时、lark 实体层和 Codex 插件缓存。需要隔离测试或
+限定范围时，可重复传入 `--skills-root`、`--codex-sessions-root`、`--claude-projects-root`、
+`--claude-telemetry-root` 和 `--agy-sessions-root`；一旦传入某一类自定义根，该类默认根就不再扫描。
 
 其中 `~/.claude/telemetry` 是首方事件上送失败时的可选 spool；默认目录不存在不影响完整统计。
-显式传入的 telemetry 根仍按必需根校验。
+显式传入的 telemetry 根仍按必需根校验。若本机已启用 `agy-runtime`（`~/.gemini/config/skills` 存在活跃技能），默认模式下至少需存在一个 Antigravity 历史根，否则记入 `warnings.missing_roots` 阻断完整周次。
 
 固定证据口径：
 
@@ -131,6 +132,7 @@ python scripts/audit_skill_usage.py --reports-root <reports-root> --date <YYYY-M
 - Claude `tengu_skill_loaded` 只是启动时候选加载，绝不计为使用。
 - Codex 统计真实用户记录里的 `$skill-name`、`/skill-name`、技能 `SKILL.md` 链接，以及能映射到
   `turn_id`、执行成功且读取已知 `SKILL.md` 的命令；显式点名和读取证据在同一请求内合并。
+- Antigravity（`host="agy"`）优先读取完整日志 `transcript_full.jsonl`，缺失时回退读 `transcript.jsonl` 并解码二次 JSON 字符串化的工具参数；剥离 `<t3_code_instructions>` 等宿主包装，仅配对 `status == "DONE"` 的 `PLANNER_RESPONSE` 与紧随其后且非报错的 `GENERIC` 回执，统计显式点名与成功读取已知 `SKILL.md` 的工具调用。缺失完整日志且 `USER_INPUT.content` 被截断时记入 `warnings.truncated_user_record_count` 并阻断完整周次；无 `USER_EXPLICIT` 的子代理会话不生成漏用候选但保留真实技能读取证据。默认扫描同时按 `agy 1.5.20` 约 `33.4 KB` 预算输出脱敏的估算截断风险名单（明确标为估算值）。
 - Codex 的附件/批注宿主包装只扫描 `My request` 中的实际请求文本；子代理生成的任务提示不生成漏用候选，
   但子代理实际读取到的技能仍保留为使用证据。
 - Codex 的 `session_meta.thread_source = guardian_review` 或 `source.subagent.other = guardian`

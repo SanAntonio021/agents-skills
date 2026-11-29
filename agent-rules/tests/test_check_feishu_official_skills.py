@@ -49,10 +49,15 @@ class Fixture:
         for rel, data in files.items():
             write(self.site / name / rel, data)
 
-    def install(self, name: str, files: dict[str, bytes | str], layers: tuple[str, ...] = ("claude", "codex")) -> None:
+    def layer_root(self, layer: str) -> Path:
+        if layer == "agy":
+            return self.home / ".gemini" / "config" / "skills"
+        return self.home / f".{layer}" / "skills"
+
+    def install(self, name: str, files: dict[str, bytes | str], layers: tuple[str, ...] = ("claude", "codex", "agy")) -> None:
         """Officially installed package: entity plus identical runtime layers and a lock entry."""
         self.lock[name] = {"sourceType": "well-known", "source": "open.feishu.cn"}
-        for base in [self.home / ".agents" / "skills", *[self.home / f".{layer}" / "skills" for layer in layers]]:
+        for base in [self.home / ".agents" / "skills", *[self.layer_root(layer) for layer in layers]]:
             for rel, data in files.items():
                 write(base / name / rel, data)
 
@@ -300,7 +305,58 @@ class CheckFeishuOfficialSkillsTests(unittest.TestCase):
         self.assertEqual(report["layer_drift"]["lark-im"]["codex"]["changed"], ["SKILL.md"])
         layers = report["skills"][0]["layers"]
         self.assertFalse(layers["claude"]["drift"])
-        self.assertFalse(layers["cc_switch"]["present"])
+        self.assertFalse(layers["agy"]["drift"])
+        self.assertNotIn("cc_switch", layers)
+
+    def test_agy_layer_missing_broken_link_and_content_drift_return_exit_changes(self) -> None:
+        import os
+        from unittest.mock import patch
+
+        files = {"SKILL.md": "same\n"}
+
+        # 1. Missing agy layer directory
+        self.fx.official("lark-im", files)
+        self.fx.install("lark-im", files, layers=("claude", "codex"))
+        report, code = self.fx.run()
+        self.assertEqual(code, MODULE.EXIT_CHANGES)
+        self.assertEqual(report["changed_skills"], {})
+        agy_missing = report["layer_drift"]["lark-im"]["agy"]
+        self.assertEqual(agy_missing, {"present": False, "broken_link": False, "drift": True})
+
+        # 2. Broken symlink in agy layer
+        agy_path = self.fx.home / ".gemini" / "config" / "skills" / "lark-im"
+        agy_path.parent.mkdir(parents=True, exist_ok=True)
+        missing_target = self.fx.home / ".agents" / "skills" / "nonexistent-target"
+        created_symlink = False
+        try:
+            os.symlink(missing_target, agy_path, target_is_directory=True)
+            created_symlink = True
+        except OSError:
+            created_symlink = False
+        if created_symlink:
+            report, code = MODULE.run_check(self.fx.config(overwrite=True))
+        else:
+            real_is_symlink = Path.is_symlink
+
+            def fake_is_symlink(p: Path) -> bool:
+                return True if p == agy_path else real_is_symlink(p)
+
+            with patch.object(Path, "is_symlink", fake_is_symlink):
+                report, code = MODULE.run_check(self.fx.config(overwrite=True))
+        self.assertEqual(code, MODULE.EXIT_CHANGES)
+        agy_broken = report["layer_drift"]["lark-im"]["agy"]
+        self.assertEqual(agy_broken, {"present": False, "broken_link": True, "drift": True})
+        if created_symlink:
+            agy_path.unlink()
+
+        # 3. File content drift in agy layer
+        write(agy_path / "SKILL.md", "drifted agy copy\n")
+        report, code = MODULE.run_check(self.fx.config(overwrite=True))
+        self.assertEqual(code, MODULE.EXIT_CHANGES)
+        agy_drift = report["layer_drift"]["lark-im"]["agy"]
+        self.assertTrue(agy_drift["present"])
+        self.assertTrue(agy_drift["drift"])
+        self.assertEqual(agy_drift["changed"], ["SKILL.md"])
 
     def test_existing_snapshot_requires_overwrite(self) -> None:
         files = {"SKILL.md": "x\n"}

@@ -20,6 +20,28 @@
 - CC Switch 程序：运行中用 `(Get-Process -Name cc-switch -ErrorAction Stop).Path` 读取；未运行时从已确认的快捷方式或安装记录解析，启动前不猜路径。
 
 
+### 从桌面会话启动独立 CLI 时命令失败
+
+从 Codex Desktop 的进程中启动独立 `codex exec`，业务会话已建立，但本地命令报
+`registered Core launch requires an installed app` 时，检查继承的
+`CODEX_WINDOWS_REGISTERED_CORE`。该分支处理独立 CLI 的命令启动。桌面首页的初始化横幅
+按下一节核对应用包、服务与 provisioning。
+
+1. 用 `Get-Command codex` 和 `codex --version` 确认独立 CLI 的实际入口与版本，记录当前进程
+   是否带有该标记，并保留失败的本地命令及错误。
+2. 已获准运行验证任务时，用同一无害读取任务对照两次调用。两次保持 CLI、任务内容和权限参数
+   一致，分别继承原标记、仅在独立 CLI 调用期间临时清除标记，核对实际读取结果与退出码。
+   若清除后完成读取，可据此确认该标记影响本次独立 CLI 的命令启动。
+3. 需要修复时，从已核实的维护目录定位已有的
+   `automation/codex-hooks/Invoke-StandaloneCodex.ps1`，用 `&` 调用并传入本次任务参数。
+   该脚本调用 PATH 中已安装的 `codex`，在 `finally` 中恢复原标记，转发参数、UTF-8 管道输入
+   和退出码。用法见脚本同目录的 `README.md`。
+4. 回读任务产物，并在成功及失败路径检查标记恢复和退出码传递。临时清除只作用于本次调用与
+   子进程，供应商、认证和全局配置继续沿用已有管理入口。
+
+CLI 0.167.0 已在本机完成上述对照及实际 CSV 任务验证。其他版本、机器和启动入口按本次环境
+重新核对，保留实际覆盖范围。
+
 ### Windows 桌面提示“Windows 设置未完成”
 
 首页的 Windows 初始化横幅与设置页的 Node.js/Python 工作空间依赖是不同入口。先确认失败层，

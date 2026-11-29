@@ -1086,14 +1086,14 @@ def decode_antigravity_arg(value: Any) -> str:
 
 
 def extract_antigravity_user_text(content: str) -> str:
-    match = re.search(r"<user_request>(.*?)</user_request>", content, flags=re.DOTALL)
-    if match:
-        return match.group(1).strip()
     text = re.sub(
         r"<t3_code_instructions>.*?</t3_code_instructions>", "", content, flags=re.DOTALL
     )
     for tag in ("ADDITIONAL_METADATA", "USER_SETTINGS_CHANGE", "runtime_info", "workspace_folders"):
         text = re.sub(rf"<{tag}>.*?</{tag}>", "", text, flags=re.DOTALL)
+    match = re.search(r"<user_request>(.*?)</user_request>", text, flags=re.DOTALL)
+    if match:
+        return match.group(1).strip()
     upper = re.search(r"<USER_REQUEST>(.*?)</USER_REQUEST>", text, flags=re.DOTALL)
     if upper:
         text = upper.group(1)
@@ -1240,7 +1240,9 @@ def scan_antigravity_history(
                         continue
                     is_explicit_human = (
                         row.get("source") == "USER_EXPLICIT"
-                        and not user_text.lstrip().startswith("[T3 Code: the agent in T3 thread")
+                        and not user_text.lstrip().startswith(
+                            ("[T3 Code: the agent in T3 thread", "Delegated task ")
+                        )
                     )
                     user_messages.append(
                         (
@@ -1348,7 +1350,7 @@ def scan_antigravity_history(
                     continue
                 seen_messages.add(msg_key)
                 message.used_skills.update(observed_by_request.get(message.request_id, set()))
-                explicit = extract_explicit_skills(message.text, aliases)
+                explicit = extract_explicit_skills(message.text, aliases) if is_explicit_human else set()
                 for skill_key in sorted(explicit):
                     usage[skill_key].append(
                         build_usage_event(

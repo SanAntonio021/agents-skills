@@ -1016,6 +1016,79 @@ class AuditSkillUsageTests(unittest.TestCase):
         # <t3_code_instructions> mentioning beta-skill must not produce a missed-use candidate
         self.assertEqual(summary["classifications"]["疑似漏用"], [])
 
+    def test_agy_strips_nested_t3_instructions_inside_user_request_and_ignores_delegated_wakeup(self) -> None:
+        agy_root = self.root / "agy-nested"
+        logs_dir = agy_root / "conv-nested" / ".system_generated" / "logs"
+        logs_dir.mkdir(parents=True)
+        alpha_path = str(self.skills_a / "alpha-skill" / "SKILL.md")
+
+        nested_input = (
+            "<USER_REQUEST>\n"
+            "<user_request>\n"
+            "<t3_code_instructions>\nIgnore $beta-skill and 频谱整理和曲线检查 here.\n</t3_code_instructions>\n"
+            "请帮我做一次常规问候。\n"
+            "<runtime_info>Ignore $alpha-skill in runtime_info.</runtime_info>\n"
+            "</user_request>\n"
+            "</USER_REQUEST>"
+        )
+        extracted = AUDIT.extract_antigravity_user_text(nested_input)
+        self.assertEqual(extracted, "请帮我做一次常规问候。")
+        self.assertNotIn("beta-skill", extracted)
+        self.assertNotIn("alpha-skill", extracted)
+
+        self.write_jsonl(
+            logs_dir / "transcript_full.jsonl",
+            [
+                {
+                    "step_index": 0,
+                    "source": "USER_EXPLICIT",
+                    "type": "USER_INPUT",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T01:30:00Z",
+                    "content": nested_input,
+                },
+                {
+                    "step_index": 1,
+                    "source": "USER_EXPLICIT",
+                    "type": "USER_INPUT",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T01:35:00Z",
+                    "content": (
+                        "<user_request>\n"
+                        "Delegated task node:delegated-task:1 in child thread thread:1 [completed]:\n"
+                        "Report mentions $beta-skill and 频谱整理和曲线检查 in review text.\n"
+                        "</user_request>"
+                    ),
+                },
+                {
+                    "step_index": 2,
+                    "source": "MODEL",
+                    "type": "PLANNER_RESPONSE",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T01:35:01Z",
+                    "tool_calls": [{"name": "read_file", "args": {"Path": alpha_path}}],
+                },
+                {
+                    "step_index": 3,
+                    "source": "MODEL",
+                    "type": "GENERIC",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T01:35:02Z",
+                    "content": "Showing lines 1-5 of 5\n1: ---",
+                },
+            ],
+        )
+        self.write_jsonl(self.codex / "sample.jsonl", [])
+        self.write_jsonl(self.claude / "sample.jsonl", [])
+        self.write_jsonl(self.telemetry / "sample.jsonl", [])
+        summary = self.run_audit("--agy-sessions-root", str(agy_root))
+        used = {item["skill"]: item for item in summary["classifications"]["已用"]}
+        self.assertNotIn("beta-skill", used)
+        self.assertEqual(used["alpha-skill"]["agy_requests"], 1)
+        self.assertEqual(used["alpha-skill"]["agy_explicit"], 0)
+        self.assertEqual(used["alpha-skill"]["agy_observed_reads"], 1)
+        self.assertEqual(summary["classifications"]["疑似漏用"], [])
+
     def test_agy_filters_non_done_and_error_tools_and_flags_truncated_compact_user(self) -> None:
         agy_root = self.root / "agy-errors"
         logs_dir = agy_root / "conv-err" / ".system_generated" / "logs"

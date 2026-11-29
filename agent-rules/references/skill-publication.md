@@ -29,6 +29,10 @@
 
 固定提交更新报 `Pinned update requires an exact GitHub source path in readme_url`，或普通归档更新因仓库内同名过程副本报 `Remote Skill directory ... is ambiguous` 时，先核对来源仓库、登记分支、`readme_url` 和同名目录，区分路径解析缺口与真实源码冲突。保留原提交及参数，通过受支持流程创建配置备份；直接更新无法解析唯一目录时，用完整键 `<owner>/<repo>:<directory>` 从登记的发布分支重装目标技能，恢复原启用矩阵后执行普通或固定提交更新。不要手工修改数据库或运行副本，也不要把归档回退到的别名分支当成预期来源。最终仍用原提交和完整技能集合执行 `-VerifyOnly`。
 
+技能退役下线时，若同一轮还包含保留技能的修改（如将旧技能经验并入现存技能后下线旧技能），必须拆成两个独立提交：`Invoke-LabSkillSync.ps1` 默认校验提交实际变动的完整技能集合与 `-Skills` 一致，混合“修改保留技能 + 删除旧技能”会报 `changed_skill_set_mismatch` 拒绝。先单独提交推送保留技能的修改并完成定向同步与同参数 `-VerifyOnly` 复查；再通过官方桌面后台 `Invoke-CcSwitchDesktop.ps1 -Action skills -Request @{ Action='remove'; Name='<旧技能名>' }` 卸载运行安装（保留官方卸载备份，核验统一实体及各客户端链接均已移除，不误删宿主技能目录本身的重解析联接），最后单独提交推送旧技能源码目录删除及台账更新。
+
+排查后台发布或配置操作异常时，状态目录 `operations/` 下的私有 journal 与配置快照可能包含供应商 API Key 等原始凭据；诊断命令只允许输出字段名、计数、状态码或哈希等白名单摘要，严禁将原始 JSON/SQL 全文打印到终端或工具日志。
+
 ## CC Switch 后台组件
 
 维护共用组件的定位或技能引用时，按用户指定位置、当前项目说明或已核实的维护目录读取

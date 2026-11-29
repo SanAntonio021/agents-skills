@@ -1284,6 +1284,47 @@ class AuditSkillUsageTests(unittest.TestCase):
         self.assertEqual(summary["agy_context_budget"]["estimated_excluded_skills"], estimate["estimated_excluded_skills"])
         self.assertNotIn(str(self.root), json.dumps(summary["agy_context_budget"], ensure_ascii=False))
 
+    def test_estimate_agy_context_budget_honors_skills_json_exclude_and_mounted_builtins(self) -> None:
+        cfg_root = self.root / "gemini-home" / "config" / "skills"
+        self.make_skill(cfg_root, "short-a", "short-a", "短描述。")
+        # agy ignores Claude's disable-model-invocation; it must still count unless in skills.json exclude.
+        dmi_dir = cfg_root / "dmi-b"
+        dmi_dir.mkdir(parents=True, exist_ok=True)
+        (dmi_dir / "SKILL.md").write_text(
+            "---\nname: dmi-b\ndescription: 点名技能仍在agy列表\ndisable-model-invocation: true\n---\n正文\n",
+            encoding="utf-8",
+        )
+        self.make_skill(cfg_root, "long-c", "long-c", "非常长的描述" * 30)
+
+        profile_dir = self.root / "t3-prof"
+        display_root = profile_dir / "config" / "skills"
+        display_root.mkdir(parents=True, exist_ok=True)
+        (profile_dir / "config" / "skills.json").write_text(
+            json.dumps({"exclude": ["long-c"]}), encoding="utf-8"
+        )
+        (profile_dir / "config" / "config.json").write_text(
+            json.dumps({"plugins": {"swarm": {"enabled": True}}}), encoding="utf-8"
+        )
+
+        builtin_root = profile_dir / "antigravity-acp" / "builtin" / "skills"
+        self.make_skill(builtin_root, "agy-customizations", "agy-customizations", "内置定制说明")
+        self.make_skill(builtin_root, "swarm_monitor", "swarm_monitor", "内置swarm监控")
+        # Unmounted embedded builtin directory must be ignored:
+        self.make_skill(builtin_root, "migrate-workflows", "migrate-workflows", "未挂载内置技能" * 20)
+
+        estimate = AUDIT.estimate_agy_context_budget(
+            cfg_root,
+            display_skills_root=display_root,
+            builtin_skills_root=builtin_root,
+            budget_bytes=800,
+        )
+        assert estimate is not None
+        self.assertEqual(estimate["config_excluded_count"], 1)
+        self.assertEqual(estimate["user_skills"], 2)  # short-a + dmi-b (long-c excluded via skills.json)
+        self.assertEqual(estimate["builtin_skills"], 2)  # agy-customizations + swarm_monitor only
+        self.assertEqual(estimate["estimated_excluded_count"], 0)
+        self.assertEqual(estimate["estimated_excluded_skills"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

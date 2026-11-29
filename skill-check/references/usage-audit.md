@@ -110,9 +110,11 @@ Antigravity 历史扫描同一对话日志目录（`.system_generated/logs/`）�
 `INVALID` 记录。匹配已知技能 `SKILL.md` 的 `read_file`、`view_file` 与 `run_command` 记为
 `observed_skill_read`（`host="agy"`），并与同请求显式点名按 `(host, request_id, skill)` 去重合并。
 
-默认本机扫描（或显式传入 `--agy-budget-root`）时，纯函数 `estimate_agy_context_budget()` 基于
-`agy 1.5.20` 约 `33.4 KB`（`34200` 字节）的 `<skills>` 经验预算与 T3 隔离路径长度，按单条格式化字节
-由短到长累加，输出脱敏的 `agy_context_budget` 估算摘要（`is_estimate=true`，明确区别于宿主实时输出）。
+默认本机扫描（或显式传入 `--agy-budget-root`）时，纯函数 `estimate_agy_context_budget()` 先读取对应
+`config/skills.json`（含 T3 隔离 profile 与 `~/.gemini/config`）的顶层 `exclude` 过滤已主动隐藏的目录，
+并将 `antigravity-acp/builtin/skills` 限定为实际挂载的 ACP 内置技能集（依据同级 `config.json` 中 `swarm` 插件状态），
+再对照 `agy 1.5.20` 在 T3 多 MCP 工具挂载下的保守水线经验预算（`34060` 字节）按单条格式化字节由短到长累加，
+输出脱敏的 `agy_context_budget` 估算摘要（含 `config_excluded_count` 与 `is_estimate=true`，明确区别于宿主实时输出）。
 
 ## 分类
 

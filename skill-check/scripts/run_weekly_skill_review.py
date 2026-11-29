@@ -642,6 +642,7 @@ def build_dashboard_snapshot(
             "basis": str(budget.get("basis") or ""),
             "is_estimate": bool(budget.get("is_estimate", True)),
             "budget_bytes": int(budget.get("budget_bytes", 0)),
+            "config_excluded_count": int(budget.get("config_excluded_count", 0)),
             "total_skills": int(budget.get("total_skills", 0)),
             "total_bytes": int(budget.get("total_bytes", 0)),
             "included_count": int(budget.get("included_count", 0)),

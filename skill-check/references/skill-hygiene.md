@@ -88,12 +88,12 @@ D:\BaiduSyncdisk\.agents\skills\<skill-name>\SKILL.md
 
 1. **Codex CLI**：默认将发现路径下已启用的技能全部列入提示词，一般不按总字节静默剔除整条技能；若宿主返回技能省略警告，以实际警告列出的条目为准。
 2. **Claude Code**：单条描述上限约 `1,536` 字符（超长截断单条尾部）；技能列表默认总预算按 `上下文窗口 token × 4 × 1%` 计算（例如 200k 窗口约 `8,000` 字符，1M 窗口约 `40,000` 字符）。技能数量较多时默认预算会截断列表，可通过环境变量 `SLASH_COMMAND_TOOL_CHAR_BUDGET`（如设为 `80000`）显式放宽；排查时需核对当前实际启动入口（终端、IDE 扩展或第三方桌面壳如 `T3 Code` 的 `providerInstances.claudeAgent.environment`）是否已注入该变量。
-3. **Antigravity（独立桌面端与 `agy` CLI）**：独立桌面端预算较宽；但 `agy` CLI（如 `1.5.20` 的 `acp` 模式）对系统提示词 `<skills>` 块设有约 `33.4 KB` 硬上限，且格式化每条技能时会拼入 `SKILL.md` 的完整路径（第三方桌面壳使用长哈希隔离配置目录时，每条路径开销随之增大）。超限时按单条格式化长度**由短到长保留、优先剔除最长条目**，并在 `<skills>` 末尾输出 `The following items were excluded due to context budget limits: <skill-names>`。因此 `description` 越详尽的重型技能越先被整条移出自动触发池，但按已知路径直接读取 `SKILL.md` 仍可手动加载。
+3. **Antigravity（独立桌面端与 `agy` CLI）**：`agy`（如 `1.5.20`）按 `ceil(UTF-8字节 / 3)` 估算每条项目的 Token，将**已挂载的 Eager MCP 工具**与**全部技能（已挂载内置技能 + 用户技能）**放入同一个 `20,000` Token（约 `60 KB`）定制池中按水线算法（Water-filling）分摊；独立桌面端默认几乎无内置 MCP 工具，池子充裕一般不截断；而在 `T3 Code` 等注入大量内置 MCP 工具的宿主中，留给技能的额度随当前挂载的 Eager 工具数在约 `34 KB`–`55 KB`（扣除已挂载内置技能后用户技能最低约 `30.8 KB`）之间浮动，且长哈希隔离目录会放大每条路径字节开销。超限时按单条格式化长度**由短到长保留、优先剔除最长条目**，并在 `<skills>` 末尾输出 `The following items were excluded due to context budget limits: <skill-names>`。注意 `agy` 不识别 Claude 的 `disable-model-invocation: true`；针对特定宿主隔离目录可通过 `<GEMINI_HOME>\config\skills.json` 顶层 `{"exclude": ["<skill-dir>", ...]}` 按目录名精确隐藏无需直挂的技能（物理目录仍保留在 `config\skills\` 信任路径下，入口技能仍可按相对路径读取下级 `SKILL.md`）。
 
 只读诊断与处置边界：
 
-1. 统计目标宿主实际读取目录下全部启用技能的 `name + description + 实际路径` 字符数与 UTF-8 字节数，核对最长的若干条目是否与未触发技能吻合。
-2. 对照当前宿主环境与会话现象：Claude 核查上下文窗口及实际进程环境中的 `SLASH_COMMAND_TOOL_CHAR_BUDGET`；`agy` 核查提示词是否出现 `excluded due to context budget limits` 列表，并区分独立桌面端与外置壳（如 `T3 Code` 隔离目录）的路径长度差异。
+1. 先核查目标宿主对应 `<GEMINI_HOME>\config\skills.json`（含 `T3 Code` 的 `~/.t3/userdata/providers/antigravity/<hash>/config/skills.json` 与全局 `~/.gemini/config/skills.json`）是否已通过 `exclude` 主动排除目标技能，再统计剩余启用技能及已挂载内置技能的 `name + description + 实际路径` UTF-8 字节数。
+2. 对照当前宿主环境与会话现象：Claude 核查上下文窗口及实际进程环境中的 `SLASH_COMMAND_TOOL_CHAR_BUDGET`；`agy` 直接核查当前会话提示词末尾是否出现 `excluded due to context budget limits` 列表，并结合当时挂载的 MCP 工具规模与隔离目录路径长度判断水线余量。
 3. 未排除预算截断前，不通过加长 `description` 补充同义触发词（在留短踢长机制下会加剧剔除）。只读检查仅报告截断证据、受影响技能集合与可选处置方案（如为 Claude 注入 `SLASH_COMMAND_TOOL_CHAR_BUDGET`、在隔离运行配置中停用该宿主无需使用的技能集、将过长 `description` 中的操作细节收回正文，或按需显式点名读取）；具体修改范围须经用户确认后再执行。
 
 ## 源码到双端运行时验收

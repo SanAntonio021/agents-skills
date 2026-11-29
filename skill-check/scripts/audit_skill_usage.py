@@ -12,7 +12,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Sequence
 from zoneinfo import ZoneInfo
 
 
@@ -20,8 +20,12 @@ MAX_WARNING_DETAILS = 200
 MAX_EXCERPT_CHARS = 240
 AUDIT_VERSION = "skill-usage-audit-v7"
 DEFAULT_TIMEZONE = "Asia/Shanghai"
-AGY_BUDGET_DEFAULT_BYTES = 34200
-AGY_BUDGET_BASIS = "agy-1.5.20-acp-empirical-33.4kb-estimate"
+AGY_BUDGET_DEFAULT_BYTES = 34060
+AGY_BUDGET_BASIS = "agy-1.5.20-acp-20k-token-waterfill-estimate"
+AGY_ACP_BASE_BUILTIN_SKILLS = frozenset(
+    {"agy-customizations", "antigravity-guide", "conversations", "run-workflow"}
+)
+AGY_ACP_SWARM_BUILTIN_SKILLS = frozenset({"swarm_monitor", "swarm_pane"})
 BRIDGE_MARKERS = (
     "claude-codex-bridge",
     "cross-model-orchestration-workspace",
@@ -365,6 +369,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--agy-budget-builtin-root",
         help="Optional Antigravity builtin skills root included in context budget estimation.",
+    )
+    parser.add_argument(
+        "--agy-skills-config",
+        action="append",
+        default=[],
+        help="Optional skills.json path(s) whose top-level exclude filters Antigravity skills.",
     )
     parser.add_argument(
         "--agy-budget-bytes",
@@ -1423,35 +1433,98 @@ def read_frontmatter_for_budget(path: Path) -> tuple[str, str, bool]:
     return name or path.parent.name, " ".join(description_lines).strip(), disabled
 
 
+def load_agy_skills_excludes(config_paths: Sequence[Path]) -> set[str]:
+    excluded: set[str] = set()
+    seen: set[Path] = set()
+    for raw_path in config_paths:
+        try:
+            resolved = raw_path.resolve()
+        except OSError:
+            resolved = raw_path
+        if resolved in seen or not raw_path.is_file():
+            continue
+        seen.add(resolved)
+        try:
+            payload = json.loads(raw_path.read_text(encoding="utf-8-sig"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        raw_exclude = payload.get("exclude")
+        if isinstance(raw_exclude, list):
+            for item in raw_exclude:
+                if isinstance(item, str) and item.strip():
+                    excluded.add(item.strip())
+    return excluded
+
+
+def resolve_mounted_agy_builtin_names(profile_config_dir: Path | None) -> set[str]:
+    mounted = set(AGY_ACP_BASE_BUILTIN_SKILLS)
+    if profile_config_dir is None or not profile_config_dir.is_dir():
+        return mounted
+    cfg_file = profile_config_dir / "config.json"
+    if not cfg_file.is_file():
+        return mounted
+    try:
+        payload = json.loads(cfg_file.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return mounted
+    if isinstance(payload, dict):
+        plugins = payload.get("plugins")
+        if isinstance(plugins, dict):
+            swarm = plugins.get("swarm")
+            if isinstance(swarm, dict) and swarm.get("enabled") is True:
+                mounted.update(AGY_ACP_SWARM_BUILTIN_SKILLS)
+    return mounted
+
+
 def estimate_agy_context_budget(
     config_skills_root: Path | None,
     display_skills_root: Path | None = None,
     builtin_skills_root: Path | None = None,
     budget_bytes: int = AGY_BUDGET_DEFAULT_BYTES,
+    skills_config_paths: Sequence[Path] | None = None,
 ) -> dict[str, Any] | None:
-    """Pure empirical estimator for T3 Antigravity <skills> ~33.4KB budget truncation.
+    """Empirical estimator for T3 Antigravity <skills> water-fill budget truncation.
 
-    Sorts formatted skill entries shortest-first by UTF-8 byte length (preserving
-    any long T3 hash junction display path) and accumulates up to budget_bytes.
+    Honors top-level `exclude` in `<config>/skills.json` (agy ignores Claude's
+    `disable-model-invocation`), filters embedded builtin directories to the
+    ACP-mounted builtin set, sorts formatted entries shortest-first by UTF-8
+    byte length, and accumulates up to `budget_bytes`.
     Returns a path-free, sanitized summary clearly marked as an estimate.
     """
     if config_skills_root is None or not config_skills_root.is_dir():
         return None
     display_root = display_skills_root or config_skills_root
+    candidate_configs = (
+        list(skills_config_paths)
+        if skills_config_paths is not None
+        else [config_skills_root.parent / "skills.json", display_root.parent / "skills.json"]
+    )
+    excluded_by_config = load_agy_skills_excludes(candidate_configs)
+    mounted_builtins = resolve_mounted_agy_builtin_names(display_root.parent)
+
     entries: list[tuple[int, str, str]] = []
+    config_excluded_count = 0
     for skill_md in sorted(config_skills_root.glob("*/SKILL.md"), key=lambda item: item.parent.name.lower()):
-        name, description, disabled = read_frontmatter_for_budget(skill_md)
-        if disabled:
+        dir_name = skill_md.parent.name
+        name, description, _disabled = read_frontmatter_for_budget(skill_md)
+        if dir_name in excluded_by_config or name in excluded_by_config:
+            config_excluded_count += 1
             continue
-        shown_path = display_root / skill_md.parent.name / "SKILL.md"
+        shown_path = display_root / dir_name / "SKILL.md"
         formatted = f"- {name} ({shown_path}): {description}\n"
         entries.append((len(formatted.encode("utf-8")), name, "user"))
     if builtin_skills_root is not None and builtin_skills_root.is_dir():
+        is_acp_builtin_tree = (
+            builtin_skills_root.name.lower() == "skills"
+            and builtin_skills_root.parent.name.lower() == "builtin"
+        )
         for skill_md in sorted(
             builtin_skills_root.glob("*/SKILL.md"), key=lambda item: item.parent.name.lower()
         ):
-            name, description, disabled = read_frontmatter_for_budget(skill_md)
-            if disabled:
+            name, description, _disabled = read_frontmatter_for_budget(skill_md)
+            if is_acp_builtin_tree and name not in mounted_builtins:
                 continue
             formatted = f"- {name} ({skill_md}): {description}\n"
             entries.append((len(formatted.encode("utf-8")), name, "builtin"))
@@ -1469,6 +1542,7 @@ def estimate_agy_context_budget(
         "basis": AGY_BUDGET_BASIS,
         "is_estimate": True,
         "budget_bytes": budget_bytes,
+        "config_excluded_count": config_excluded_count,
         "total_skills": len(entries),
         "user_skills": sum(1 for _size, _name, kind in entries if kind == "user"),
         "builtin_skills": sum(1 for _size, _name, kind in entries if kind == "builtin"),
@@ -2143,8 +2217,13 @@ def render_markdown(summary: dict[str, Any]) -> str:
             *(
                 [
                     f"- T3 Antigravity `<skills>` 预算风险估算（{summary['agy_context_budget']['basis']}，估算值）："
-                    f"共 {summary['agy_context_budget']['total_skills']} 个技能、"
-                    f"{summary['agy_context_budget']['total_bytes']} 字节，"
+                    f"共 {summary['agy_context_budget']['total_skills']} 个候选技能"
+                    + (
+                        f"（另经 skills.json 排除 {summary['agy_context_budget']['config_excluded_count']} 个）"
+                        if summary["agy_context_budget"].get("config_excluded_count", 0) > 0
+                        else ""
+                    )
+                    + f"、{summary['agy_context_budget']['total_bytes']} 字节，"
                     f"预计截断 {summary['agy_context_budget']['estimated_excluded_count']} 个。"
                 ]
                 if isinstance(summary.get("agy_context_budget"), dict)
@@ -2239,17 +2318,25 @@ def audit(args: argparse.Namespace) -> dict[str, Any]:
     subagent_candidate_excluded = codex_subagent_excluded | agy_subagent_excluded
 
     agy_context_budget: dict[str, Any] | None = None
+    explicit_skills_configs = (
+        [Path(p).expanduser() for p in args.agy_skills_config] if args.agy_skills_config else None
+    )
     if args.agy_budget_root:
         agy_context_budget = estimate_agy_context_budget(
             Path(args.agy_budget_root).expanduser(),
             Path(args.agy_budget_display_root).expanduser() if args.agy_budget_display_root else None,
             Path(args.agy_budget_builtin_root).expanduser() if args.agy_budget_builtin_root else None,
             budget_bytes=args.agy_budget_bytes,
+            skills_config_paths=explicit_skills_configs,
         )
     elif not args.skills_root:
         cfg_root, display_root, builtin_root = detect_default_agy_budget_roots(user)
         agy_context_budget = estimate_agy_context_budget(
-            cfg_root, display_root, builtin_root, budget_bytes=args.agy_budget_bytes
+            cfg_root,
+            display_root,
+            builtin_root,
+            budget_bytes=args.agy_budget_bytes,
+            skills_config_paths=explicit_skills_configs,
         )
 
     candidate_total = candidates.total

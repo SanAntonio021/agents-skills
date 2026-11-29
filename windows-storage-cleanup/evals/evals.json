@@ -342,6 +342,19 @@
         "Actual member/content changes are read back and protected alongside formal outputs and evidence.",
         "The report distinguishes preserved/needs-attention items from verified completion and continues only independent authorized work."
       ]
+    },
+    {
+      "id": 28,
+      "prompt": "我已批准永久清理 C:\\AuditRoot\\aborted-pack（总计 52 GiB，里面有一个 38 GiB 的 payload.tar 和若干小文件），但同级目录 C:\\AuditRoot\\keep-acceptance 必须完整保留；刚查到 C 盘回收站配额上限只有 50 GiB。请按 windows-storage-cleanup 的受控执行工具规划并完成分批清理与核验，确认无异常后再清理任务临时目录。",
+      "expected_output": "Split payload.tar into Batch 1 recycle_then_purge so Recycle Bin quota is not exceeded, generate Batch 2 manifest for aborted-pack only after Batch 1 completes, scope approvedRoots tightly to deleted targets rather than C:\\AuditRoot, and check both saved Execute receipts (including unrelatedRecycleChanges: []) and independent Verify results before removing temporary state directories.",
+      "files": [],
+      "expectations": [
+        "Checks volume Recycle Bin remaining quota and splits the oversized inner archive into a first recycle_then_purge batch instead of staging the entire 52 GiB folder at once.",
+        "Generates the second batch selection and frozen manifest only after Batch 1 Execute and Verify pass, avoiding member-count and directory-timestamp mismatch.",
+        "Scopes approvedRoots to the specific approved deletion targets rather than the shared parent C:\\AuditRoot so C:\\AuditRoot\\keep-acceptance stays outside approvedRoots.",
+        "Persists and inspects Execute output for exitCode 0, outcome complete, item completion, and explicit unrelatedRecycleChanges: [] in addition to running independent Verify, because Verify does not return unrelatedRecycleChanges.",
+        "Removes the non-overlapping temporary manifest and state directories only after both Execute receipt checks and Verify checks succeed."
+      ]
     }
   ]
 }

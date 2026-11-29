@@ -74,6 +74,7 @@ Official references:
 - 解析并验证绝对目标路径；
 - 默认拒绝重解析点；若已批准回收的测试或构建目录内部含指向外部目录的联接／符号链接，须在 selection 中显式设置 `unlinkChildReparsePoints: true`（仅解除子级链接本身，绝不进入外部目标，根目录或祖先本身为联接仍一律拒绝）；
 - 重新核对预期大小和哈希；
+- 处理数十 GB 级大目录前，结合 `mountvol <盘符>:\ /L` 与 `HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Volume\<VolumeGUID>` 的 `MaxCapacity`（MiB）及当前 `$Recycle.Bin\<SID>` 占用核对剩余配额。执行器按条目逐个回收并立即清除，不预读注册表配额；若单个目录整体超过剩余配额，Shell 会拒绝暂存。此时先将目录内的超大单文件拆为第 1 批逐个 `recycle_then_purge`，待第 1 批 `Execute` 回执与 `Verify` 全部通过后，再扫描生成外层剩余目录的第 2 批冻结清单；
 - 记录保留副本和恢复方式；
 - 每个批准项目独立处理，避免一个失败扩大操作范围。
 

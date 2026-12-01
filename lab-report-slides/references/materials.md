@@ -33,6 +33,7 @@ python scripts/collect_sessions.py --mode week --out "<task-temp>/brief.json"
 - Codex：`%USERPROFILE%/.codex/sessions/**/rollout-*.jsonl`，以及 `session_index.jsonl` 在时间窗口内更新的归档条目。按 session ID 匹配归档文件，不对整个归档目录执行 stat。仅用户要求排除归档时用 `--no-include-archived`。
 - Claude Code：`%USERPROFILE%/.claude/projects/**/*.jsonl`。
 - Cursor：`%USERPROFILE%/.cursor/projects/*/agent-transcripts/**/*.jsonl`，每轮保留用户请求和最终回答。项目目录按对话所在的文件夹名还原；找不到唯一对应的目录时不猜测，`project` 保留文件夹名，这类对话不会被 `--project-root` 选中。
+- T3 Code 线程（运行时补充）：当前会话具备 T3 Code 线程查询工具（如 `t3_thread_list`、`t3_thread_read`）时，第一遍盘点一并扫描时间窗内的活跃顶层线程，只读摘要与产物路径并入候选账目，不修改并行线程；无该工具时跳过。
 
 自定义位置用 `--codex-root`、`--claude-root`、`--cursor-root`，不扫描其他账号；不需要 Cursor 时写 `--cursor-root=`。
 

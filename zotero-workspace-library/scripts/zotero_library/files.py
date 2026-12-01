@@ -16,6 +16,18 @@ def file_hash(path):
     return value.hexdigest()
 
 
+def _read_pages(stream, PdfReader, strict):
+    stream.seek(0)
+    reader = PdfReader(stream, strict=strict)
+    if reader.is_encrypted and not reader.decrypt(''):
+        raise LibraryError('pdf_unreadable')
+    pages = len(reader.pages)
+    if not pages:
+        raise LibraryError('pdf_unreadable')
+    annotated = any(bool(page.get('/Annots')) for page in reader.pages)
+    return pages, annotated
+
+
 def inspect_pdf(path, expected=None):
     try:
         from pypdf import PdfReader
@@ -34,16 +46,11 @@ def inspect_pdf(path, expected=None):
         # Keep every stream local; Zotero receives no Python-held file handle.
         with path.open('rb') as stream:
             try:
-                reader = PdfReader(stream, strict=True)
+                pages, annotated = _read_pages(stream, PdfReader, strict=True)
+            except LibraryError:
+                raise
             except Exception:
-                stream.seek(0)
-                reader = PdfReader(stream, strict=False)
-            if reader.is_encrypted and not reader.decrypt(''):
-                raise LibraryError('pdf_unreadable')
-            pages = len(reader.pages)
-            if not pages:
-                raise LibraryError('pdf_unreadable')
-            annotated = any(bool(page.get('/Annots')) for page in reader.pages)
+                pages, annotated = _read_pages(stream, PdfReader, strict=False)
         return {'sha256': sha, 'pages': pages, 'embedded_annotations': annotated}
     except LibraryError:
         raise

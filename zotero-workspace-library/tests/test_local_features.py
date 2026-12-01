@@ -266,7 +266,7 @@ class LocalFeatures(unittest.TestCase):
         with self.assertRaisesRegex(LibraryError, 'pdf_unreadable'):
             inspect_pdf(locked_pdf)
 
-        # 3. Duplicate /MediaBox syntax quirk (common in CNKI PDFs) fails strict=True but passes fallback
+        # 3. Duplicate /MediaBox syntax quirk (common in CNKI PDFs) fails strict=True lazily on pages but passes fallback
         raw = self.f.pdf.read_bytes()
         marker = b'/MediaBox ['
         idx = raw.find(marker)
@@ -275,6 +275,8 @@ class LocalFeatures(unittest.TestCase):
         dup_bytes = raw[:end + 1] + b' ' + raw[idx:end + 1] + raw[end + 1:]
         dup_pdf = self.f.root / 'dup-mediabox.pdf'
         dup_pdf.write_bytes(dup_bytes)
+        with self.assertRaises(Exception):
+            len(PdfReader(dup_pdf, strict=True).pages)
         self.assertEqual(inspect_pdf(dup_pdf)['pages'], len(base.pages))
 
         # 4. Corrupted PDF still fails

@@ -248,6 +248,15 @@ figure_id: Fig. X
 - 标签短、准、统一，图注再解释细节
 - 可编辑源优先保留为 PPTX、SVG、draw.io、TikZ 或 Mermaid，不只给 PNG 截图
 
+### PPTX 原生草稿起草与纯格式修补
+
+需要快速起草可进 PowerPoint 手工微调的论文原生 `.pptx` 示意图，或在用户手调保存后只统一格式时，读取 [references/pptx-schematic-drafting.md](references/pptx-schematic-drafting.md) 并调用 `scripts/pptx_paper_schematic.py`（`build` / `inspect` / `format`）：
+
+- **运行时边界**：`scripts/pptx_paper_schematic.py` 依赖 `lxml` 与 `python-pptx`，先通过 `pptx/scripts/python_runtime_preflight.py` 选定解释器，并在运行安装副本脚本时始终使用 `python -B` 避免生成 `__pycache__`；**不得**调用面向 Matplotlib 数据图的 `scripts/invoke_paper_figure_python.ps1`。
+- **1:1 物理尺寸与粘连连线**：`build` 默认直接按 IEEE 最终印刷宽度（单栏 `3.5 in` / 双栏 `7.16 in` 或指定尺寸）建画布，放大画布配 `publication_width_mm` 仅作显式选项。原生粘连连接符（`p:cxnSp`）只绑定未旋转、未翻转的顶层单形状（`rect` / `roundRect` / `ellipse` / `diamond`），不承诺直接绑定组合组（`p:grpSp`）。
+- **纯格式修补保真**：对用户手调保存的 `.pptx` 执行 `format` 时，只修改显式筛选出的对象与显式指定的格式字段，逐 run 保留粗斜体和上下标比例，默认不给无边框/无填充对象补边或补底，落盘前逐对象校验坐标与尺寸完全不变；必须输出到新副本，严禁覆盖原稿或为改格式重画整页。
+- **复用 `pptx` 校验与目检**：生成或纯格式修补后的 `.pptx`，复用 `pptx/scripts/office/validate.py` 做 XSD/结构校验，并复用 `pptx/scripts/office_native_gate.py` 做 PowerPoint 原生打开导出与实际看图（尤其检查改字体字号后是否溢出或遮挡）。
+
 ## 卫星地图和外场链路图
 
 论文里的 Google Earth / Google Maps / 卫星地图链路图按 `photo_or_screenshot` 或 `multi_panel` 处理。目标是给外场实验位置和距离提供可信背景，不把地图当成装饰图。
@@ -282,6 +291,7 @@ figure_id: Fig. X
 - 监测端、耦合端和干扰注入端要区分线型或箭头强弱；主传输链路最突出，辅助测量链路次之。
 - 对小电路符号、端接符号、接地符号这类线稿，优先直接生成 SVG 或 PPT 原生形状。不要用 AI 位图生成替代可编辑矢量线稿。
 - 不要默认把 agent 生成的整张系统图当成最终稿。用户已经有自绘 PPT/SVG 草图时，优先帮用户校准端口逻辑、论文符号和局部矢量元件，再审查或微调用户自己的图。
+- 与 PPTX 快速起草的配合：已有已确认风格、同篇论文样图或用户自绘草图时，可直接用 `scripts/pptx_paper_schematic.py` 起草原生草稿供人工在 PowerPoint 微调，或对手调稿做纯格式统一，不必重复检索参考图；首次确立新图风格前仍须查阅同类已发表参考图，且全部模块、端口与连线必须来自用户资料或已核实证据，不得擅自补写。
 
 ## 输出格式
 
@@ -336,6 +346,7 @@ figure_id: Fig. X
 - Paul Tol 的 high-contrast、bright、muted 和 nightfall 静态色值用于候选配色；不把颜色当作唯一识别编码。
 - Liberation Serif 2.1.5 是 Times New Roman 缺失时的固定备用字体，来源提交 `49e1358e4017577429c9f8c39a3e6e879093264e`，按 SIL OFL 1.1 分发；详情见 `THIRD_PARTY_NOTICES.md` 和 `assets/fonts/manifest.json`。
 - Galaxy-Dawn `claude-scholar` 的 paper-self-review 审计思路（主张与证据对齐、避免超出证据强度的措辞、结构化核验记录）吸收进「数据溯源与图-表-文一致性」一节。
+- `JYS1025/paper-figure`（MIT，提交 `8150c7e29c392c77f1cb128655bd8149d3f13880`）：只吸收按刊物印刷宽度检校字号、顶层单形状原生粘连连接符检查和保守 `lxml` 局部修补思路，独立实现为 `scripts/pptx_paper_schematic.py`；不引入其绑定官方 Presentations 插件的 JS 绘图器、强制先调生图模型流程或自带 XSD 校验器（XSD 与原生验收继续复用本地 `pptx`），也不纳入自动上游镜像周检（`references/upstream-sources.md` 保持脚本生成，不手工改动）。
 - 不吸收自由生成型 `generate-image` / `infographics` 风格作为论文图默认风格。
 
 

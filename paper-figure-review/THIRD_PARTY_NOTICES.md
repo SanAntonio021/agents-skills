@@ -32,3 +32,18 @@ confirmed figure color map.
 Only the palette-routing, export-manifest, and audit concepts were absorbed.
 The upstream Matplotlib style itself is not copied because its font, open-axis,
 outward-tick, and margin choices conflict with this skill's IEEE profile.
+
+## JYS1025 paper-figure (conceptual design reference)
+
+- Project: paper-figure
+- Source: https://github.com/JYS1025/paper-figure
+- Reference commit: `8150c7e29c392c77f1cb128655bd8149d3f13880`
+- License: MIT (`Copyright (c) 2026 JYS1025`)
+
+Only the publication-width typography audit concept, top-level native connector
+gluing diagnostics, and conservative `lxml` local-patching principles were
+referenced when designing `scripts/pptx_paper_schematic.py`. The upstream
+Node/Presentations runtime, image-first mandatory drafting requirement, and
+bundled XSD validator were not copied; `scripts/pptx_paper_schematic.py` is
+independently implemented in Python and delegates XSD and native PowerPoint
+verification to the local `pptx` skill.

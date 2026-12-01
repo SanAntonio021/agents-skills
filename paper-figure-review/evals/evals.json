@@ -167,6 +167,16 @@
       "id": "origin-missing-log",
       "prompt": "要复刻对数 BER 图，但当前 Origin 模板仅支持线性轴。",
       "expected_output": "制作前报告缺口与替代，不输出线性图冒充完成。"
+    },
+    {
+      "id": "pptx-schematic-draft-for-human-tweaking",
+      "prompt": "按我已确认的发射链路（DAC -> Mixer <- LO Source，Mixer -> Horn Antenna，单栏图宽 3.5 in，Times New Roman 8.5 pt）帮我起草一份原生可编辑的 IEEE 论文 PPTX 草稿，后面我自己进 PowerPoint 微调位置，请直接生成到指定草稿路径并核对。",
+      "expected_output": "按系统图 PPTX 原生起草路线处理，先用 pptx/scripts/python_runtime_preflight.py 选定含 lxml 与 python-pptx 的解释器（不走 Matplotlib 固定运行时），用 python -B 调用 scripts/pptx_paper_schematic.py build 按 3.5 in 1:1 物理宽度生成原生草稿；只放入用户确认的四个模块与已定连接，不擅自补写未提及器件；连接符使用绑定未旋转顶层单形状（rect/roundRect/ellipse）的原生 p:cxnSp；完成后复用 pptx/scripts/office/validate.py 与 PowerPoint 原生打开导出检查实际渲染效果。"
+    },
+    {
+      "id": "pptx-schematic-format-only-after-human-edit",
+      "prompt": "我已经在 PowerPoint 里把 fig_tx_v01.pptx 的位置手调完并保存了，不要改任何框和文字的位置，只帮我把全图字体统一成 Times New Roman 8.5 pt、所有有边框的框和连线线宽统一成 0.8 pt、连线箭头统一成 stealth，输出到新版本 fig_tx_v02.pptx，保留里面的上下标和无边框标注。",
+      "expected_output": "先对 fig_tx_v01.pptx 运行 scripts/pptx_paper_schematic.py inspect 确认对象和原稿哈希，再用 format 输出到新文件 fig_tx_v02.pptx（绝不覆盖原稿或重画整页）；显式按筛选条件分别指定 text、stroke 和 arrow，逐 run 保留粗斜体与上下标相对比例，不给无边框文本框补线；核验 geometry_invariance_verified=true 且源文件哈希未变，最后复用 pptx 校验和 PowerPoint 原生导出目检改字号后无文字溢出或遮挡。"
     }
   ]
 }

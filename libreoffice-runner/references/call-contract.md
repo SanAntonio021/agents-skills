@@ -13,11 +13,11 @@
 ## CLI
 
 ```text
-python scripts/libreoffice_run.py pdf <source> <output>
-python scripts/libreoffice_run.py recalc <source.xlsx> <output.xlsx>
-python scripts/libreoffice_run.py convert <source> <output> --convert-to <filter>
-python scripts/libreoffice_run.py accept-changes <source.docx> <output.docx>
-python scripts/libreoffice_run.py cleanup [--older-than <seconds>] [--work-root <directory>]
+python -B scripts/libreoffice_run.py pdf <source> <output>
+python -B scripts/libreoffice_run.py recalc <source.xlsx> <output.xlsx>
+python -B scripts/libreoffice_run.py convert <source> <output> --convert-to <filter>
+python -B scripts/libreoffice_run.py accept-changes <source.docx> <output.docx>
+python -B scripts/libreoffice_run.py cleanup [--older-than <seconds>] [--work-root <directory>]
 ```
 
 `pdf` 支持 DOC/DOCX/ODT、XLS/XLSX/XLSM/XLTX 和 PPT/PPTX/ODP。`recalc` 只支持

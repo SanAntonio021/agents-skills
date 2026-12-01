@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -223,3 +224,34 @@ class CoreTests(WindowsOnlyTestCase):
         self.assertIsNone(request.diagnostics_root)
         with self.assertRaises(FileNotFoundError):
             convert("pdf", self.root / "missing.docx", self.root / "out.pdf")
+
+    def test_cli_does_not_write_pycache_into_package_directory(self) -> None:
+        copied_scripts = self.root / "installed_copy" / "scripts"
+        shutil.copytree(
+            RUNNER_CLI.parent,
+            copied_scripts,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+        environment = os.environ.copy()
+        environment.pop("PYTHONDONTWRITEBYTECODE", None)
+        result = subprocess.run(
+            [
+                str(PYTHON),
+                str(copied_scripts / "libreoffice_run.py"),
+                "pdf",
+                str(self.root / "missing.docx"),
+                str(self.root / "out.pdf"),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=environment,
+            timeout=10,
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["error"], "input_not_found")
+        self.assertEqual(list(copied_scripts.rglob("__pycache__")), [])
+        self.assertEqual(list(copied_scripts.rglob("*.pyc")), [])

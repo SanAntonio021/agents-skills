@@ -28,16 +28,16 @@ extraction, element queries, validation and small structural edits, this skill's
 and Claude the same pinned OfficeCLI:
 
 ```powershell
-python <skill-root>\scripts\officecli_bridge.py view input.docx text
-python <skill-root>\scripts\officecli_bridge.py query input.docx 'paragraph' --compact
-python <skill-root>\scripts\officecli_bridge.py validate input.docx
-python <skill-root>\scripts\officecli_bridge.py mutate input.docx draft.docx batch --input commands.json
+python -B <skill-root>\scripts\officecli_bridge.py view input.docx text
+python -B <skill-root>\scripts\officecli_bridge.py query input.docx 'paragraph' --compact
+python -B <skill-root>\scripts\officecli_bridge.py validate input.docx
+python -B <skill-root>\scripts\officecli_bridge.py mutate input.docx draft.docx batch --input commands.json
 ```
 
 The bridge pins OfficeCLI `1.0.163` and verifies its existence, SHA-256, and reported version before
 every invocation. Normal document work never downloads or repairs it. To repair the default local
 binary, run the following only when current authorization covers repair or an upgrade:
-`python <skill-root>\scripts\repair_officecli.py --repair`.
+`python -B <skill-root>\scripts\repair_officecli.py --repair`.
 An `OFFICECLI_EXE` override is subject to the same checks and must be fixed or unset directly; the
 repair script only repairs the default path.
 
@@ -92,9 +92,9 @@ When rendering is required and Word is the target, prefer the guarded Word gate:
 $previousPythonIoEncoding = $env:PYTHONIOENCODING
 try {
   $env:PYTHONIOENCODING = 'utf-8'
-  python <skill-root>\scripts\document_versions.py run-check input.docx `
+  python -B <skill-root>\scripts\document_versions.py run-check input.docx `
     --record input.docx.check.json --kind word-native -- `
-    python <skill-root>\scripts\office_native_gate.py check input.docx `
+    python -B <skill-root>\scripts\office_native_gate.py check input.docx `
     --format docx --json --allow-office-com --require-render
 } finally {
   if ($null -eq $previousPythonIoEncoding) {
@@ -138,7 +138,7 @@ or still times out after registration repair, follow
 This conditional diagnostic compares the client's view with the actual Windows user configuration;
 an in-client readback alone does not establish a system repair or a need to reboot.
 If the normal COM entry returns WPS or times out, the explicit background fallback is
-`python scripts/word_nativeom.py input.docx --allow-office-com --report check.json`
+`python -B scripts/word_nativeom.py input.docx --allow-office-com --report check.json`
 (add `--require-render` when layout verification is needed). Its worker and Word run on a
 private, non-input Windows desktop; it never switches the user's desktop. It connects through
 the documented `_WwG` document-window native model and retains the
@@ -209,7 +209,7 @@ For ordinary paragraph updates, complete the paragraph and reference finalizatio
 is required by the content and layout rules above, render and inspect the affected scope:
 
 ```powershell
-python scripts/office/soffice.py --headless --convert-to pdf output.docx
+python -B scripts/office/soffice.py --headless --convert-to pdf output.docx
 pdftoppm -r 150 -png -aa yes -aaVector yes output.pdf page
 Get-ChildItem page-*.png   # inspect affected pages; all pages for a new full document
 ```
@@ -253,14 +253,14 @@ Template commands are relative to this skill directory:
 
 ```powershell
 # Inspect or extract a template/profile for the current request with proven isolation.
-python scripts/template/word_template_formatter.py extract `
+python -B scripts/template/word_template_formatter.py extract `
   --template C:\path\template.docx `
   --profile C:\path\template.style-profile.json `
   --report C:\path\template.style-profile.md `
   --allow-office-com
 
 # Apply an explicitly selected preset only for a new document or explicit whole-document replacement.
-python scripts/template/word_template_formatter.py apply `
+python -B scripts/template/word_template_formatter.py apply `
   --preset qiye-shenbao `
   --input C:\path\draft.docx `
   --output C:\path\draft.formatted.docx `
@@ -341,7 +341,7 @@ Retain the original and capture its hash before editing. The fast paragraph tool
 style audit; other editing paths run it after the edit:
 
 ```powershell
-python scripts/style_guard.py audit `
+python -B scripts/style_guard.py audit `
   --baseline before.docx `
   --candidate after.docx
 ```
@@ -351,7 +351,7 @@ paragraph style swaps, direct-formatting drift, newly orphaned styles, or new mi
 references. An explicitly approved formatting change remains style-driven:
 
 ```powershell
-python scripts/style_guard.py audit `
+python -B scripts/style_guard.py audit `
   --baseline before.docx `
   --candidate after.docx `
   --allow-style-change ExistingBodyStyleId
@@ -369,7 +369,7 @@ For package-level repair and remap, all writes to `word/styles.xml` go through
 validates package-wide style references, preserves the root declaration/outer bytes and
 markup-compatibility structure, and rejects unsafe style remaps whose source or template definition
 is nested below `w:styles`. Check for unregistered direct writers before a release with
-`python scripts/styles_normalizer.py`.
+`python -B scripts/styles_normalizer.py`.
 
 The default remap keeps input formatting. If the user wants the template's visible typography and
 accepts resulting pagination changes, pass `--format-source template`; this preserves the selected
@@ -384,21 +384,21 @@ in Word, inventory every candidate's style ID, OOXML `w:name`, and usage first. 
 styles can store an English OOXML name, such as Chinese Word's `正文` using `w:name="Normal"`.
 Use guarded Word COM to confirm `NameLocal` only when the user has approved COM for the current task.
 
-Legacy `.doc` files must be converted first: `python scripts/office/soffice.py --headless --convert-to docx file.doc`.
+Legacy `.doc` files must be converted first: `python -B scripts/office/soffice.py --headless --convert-to docx file.doc`.
 
 ```powershell
 # Unpack, stripping symlink entries — docx from external parties is untrusted
 $skillRoot = "<skill-root>"
 $site = "$skillRoot\scripts"
-python -c "import zipfile,pathlib,sys; sys.path.insert(0,r'$site'); from office.helpers import safe_extract; safe_extract(zipfile.ZipFile('doc.docx'),pathlib.Path('unpacked'))"
-python $skillRoot\scripts\merge_runs.py unpacked\   # coalesce fragmented runs so text is findable
+python -B -c "import zipfile,pathlib,sys; sys.path.insert(0,r'$site'); from office.helpers import safe_extract; safe_extract(zipfile.ZipFile('doc.docx'),pathlib.Path('unpacked'))"
+python -B $skillRoot\scripts\merge_runs.py unpacked\   # coalesce fragmented runs so text is findable
 # edit unpacked\word\document.xml in place — do NOT reformat or pretty-print
-python -c "import pathlib,sys; sys.path.insert(0,r'$site'); from office.helpers import rezip; rezip(pathlib.Path('unpacked'),pathlib.Path('out.docx'))"
-python $skillRoot\scripts\office\validate.py out.docx --original doc.docx   # XSD checks; --auto-repair fixes common issues
+python -B -c "import pathlib,sys; sys.path.insert(0,r'$site'); from office.helpers import rezip; rezip(pathlib.Path('unpacked'),pathlib.Path('out.docx'))"
+python -B $skillRoot\scripts\office\validate.py out.docx --original doc.docx   # XSD checks; --auto-repair fixes common issues
 # redlining? add --author "<the name you redlined under>" to check every edit is tracked
 ```
 
-Word splits text across many `<w:r>` runs (revision ids, spell-check markers), so a phrase you can see in the document often doesn't exist as a contiguous string in the XML. `merge_runs.py` merges adjacent identically-formatted runs in `word/document.xml` without changing content or rendering; it also accepts a `.docx` directly (`python scripts/merge_runs.py doc.docx -o merged.docx`).
+Word splits text across many `<w:r>` runs (revision ids, spell-check markers), so a phrase you can see in the document often doesn't exist as a contiguous string in the XML. `merge_runs.py` merges adjacent identically-formatted runs in `word/document.xml` without changing content or rendering; it also accepts a `.docx` directly (`python -B scripts/merge_runs.py doc.docx -o merged.docx`).
 
 ### MathType equations and numbering
 
@@ -428,7 +428,7 @@ image selection and wording checks also read [Figure integration](references/fig
 
 **Tracked changes:** when redlining, validate with `--author "<the name you redlined under>"` (needs `--original`) — it reports any text you changed without a `<w:ins>`/`<w:del>` around it, which is easy to do by accident and invisible in the accepted view. Wrap runs in `<w:ins>`/`<w:del>` with `w:id`, `w:author`, `w:date` attributes. Inside `<w:del>`, the text element is `<w:delText>`, not `<w:t>`. A deleted paragraph mark (`<w:pPr><w:rPr><w:del w:id=".." w:author=".." w:date=".."/></w:rPr></w:pPr>`) means "merge this paragraph into the next" — so deleting a paragraph outright is that plus a `<w:del>` around every run. The `<w:del/>` must come before the rPr's other children; their order is schema-enforced.
 
-To produce a clean copy with all tracked changes accepted: `python scripts/accept_changes.py in.docx out.docx`.
+To produce a clean copy with all tracked changes accepted: `python -B scripts/accept_changes.py in.docx out.docx`.
 
 Accepting a deleted paragraph mark should join that paragraph to the one below it, so a paragraph whose runs are *all* deleted vanishes. Word does this; `accept_changes.py` and `pandoc --track-changes=accept` don't always. Both fail the same way — they strip the deleted text but leave the emptied paragraph behind, which reads as a stray empty bullet when it was auto-numbered:
 
@@ -443,11 +443,11 @@ Comments require six cross-linked files. Use the helper — directory mode when 
 
 ```powershell
 # Against an already-unpacked directory (preferred when also placing markers)
-python scripts/comment.py unpacked/ "Fees & expenses cap is too low"
-python scripts/comment.py unpacked/ "Agreed" --parent 0
+python -B scripts/comment.py unpacked/ "Fees & expenses cap is too low"
+python -B scripts/comment.py unpacked/ "Agreed" --parent 0
 
 # Against a .docx directly
-python scripts/comment.py contract.docx "This cap is too low" -o annotated.docx
+python -B scripts/comment.py contract.docx "This cap is too low" -o annotated.docx
 ```
 
 The script writes `comments.xml`, `commentsExtended.xml`, `commentsIds.xml`, `commentsExtensible.xml`, the relationships, and the content-type overrides. Comment IDs are auto-assigned. It then prints the `<w:commentRangeStart>`/`<w:commentRangeEnd>`/`<w:commentReference>` snippet to add to `word/document.xml` so the comment anchors to specific text — until you place those markers, the comment exists but is not visible.

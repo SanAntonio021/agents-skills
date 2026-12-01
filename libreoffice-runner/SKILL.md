@@ -25,13 +25,13 @@ compatibility: Requires Windows, LibreOffice, Python 3.10+ with pywin32 and PyPD
 ## 调用
 
 从 skill 根目录运行；`python` 应为本机已验证安装了 pywin32 和 PyPDF2 的 Python 3.10+ 解释器，
-不要把示例机器的 `C:\Python313` 当作跨机固定路径：
+不要把示例机器的 `C:\Python313` 当作跨机固定路径。调用时使用 `python -B`（入口脚本也已禁写字节码），避免在已安装技能副本内生成 `__pycache__`：
 
 ```powershell
-python .\scripts\libreoffice_run.py pdf <source> <output>
-python .\scripts\libreoffice_run.py recalc <source.xlsx> <output.xlsx>
-python .\scripts\libreoffice_run.py convert <source> <output> --convert-to <filter>
-python .\scripts\libreoffice_run.py accept-changes <source.docx> <output.docx>
+python -B .\scripts\libreoffice_run.py pdf <source> <output>
+python -B .\scripts\libreoffice_run.py recalc <source.xlsx> <output.xlsx>
+python -B .\scripts\libreoffice_run.py convert <source> <output> --convert-to <filter>
+python -B .\scripts\libreoffice_run.py accept-changes <source.docx> <output.docx>
 ```
 
 常用参数：

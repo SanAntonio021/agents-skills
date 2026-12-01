@@ -283,8 +283,33 @@ foreach ($job in $jobs) {
     if ((Test-Path -LiteralPath $finalOutputPath) -and -not $OverwriteExisting) {
         throw "Output appeared after preflight; preserve it and choose a new path: $finalOutputPath"
     }
-    $outputPath = Join-Path (Split-Path -Parent $finalOutputPath) (([IO.Path]::GetFileNameWithoutExtension($finalOutputPath)) + ".export-stage.docx")
-    $exportStagePath = $outputPath
+    $outputDir = Split-Path -Parent $finalOutputPath
+    $outputStem = [IO.Path]::GetFileNameWithoutExtension($finalOutputPath)
+    $exportStagePath = Join-Path $outputDir ($outputStem + ".export-stage.docx")
+    $referenceCandidate = $finalOutputPath + ".reference-candidate.docx"
+    $referenceRecord = $job.RecordPath + ".references.json"
+    if ($OverwriteExisting) {
+        $protectedPaths = @(
+            $sourcePath.ToLowerInvariant(),
+            $finalOutputPath.ToLowerInvariant()
+        )
+        if ($resolvedTemplatePath) {
+            $protectedPaths += $resolvedTemplatePath.ToLowerInvariant()
+        }
+        $staleArtifacts = @(
+            $exportStagePath,
+            $referenceCandidate,
+            $referenceRecord,
+            (Join-Path $outputDir ($outputStem + ".references-prepared.docx")),
+            (Join-Path $outputDir (([IO.Path]::GetFileNameWithoutExtension($referenceCandidate)) + ".references-prepared.docx"))
+        )
+        foreach ($artifact in $staleArtifacts) {
+            if ((Test-Path -LiteralPath $artifact) -and ($protectedPaths -notcontains $artifact.ToLowerInvariant())) {
+                Remove-Item -LiteralPath $artifact -Force
+            }
+        }
+    }
+    $outputPath = $exportStagePath
     if (Test-Path -LiteralPath $outputPath) { throw "Export stage exists; choose a new output path: $outputPath" }
     Invoke-PandocExport -SourcePath $sourcePath -OutputPath $outputPath
 
@@ -306,9 +331,8 @@ foreach ($job in $jobs) {
 
     $referenceOutput = $finalOutputPath
     if (Test-Path -LiteralPath $finalOutputPath) {
-        $referenceOutput = $finalOutputPath + '.reference-candidate.docx'
+        $referenceOutput = $referenceCandidate
     }
-    $referenceRecord = $job.RecordPath + '.references.json'
     $referenceArgs = @('-X', 'utf8', $referenceScriptPath, 'finalize', $outputPath, $referenceOutput,
         '--mode', 'full', '--record', $referenceRecord, '--markdown-source', $sourcePath, '--pandoc', $PandocPath)
     if ($AllowOfficeCom) { $referenceArgs += '--allow-office-com' }

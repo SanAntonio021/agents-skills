@@ -173,6 +173,207 @@ exit 0
         self.assertEqual(json.loads(result.stdout),
                          [*formatter.PRESET_PATHS, *formatter.PRESET_ALIASES.values()])
 
+    def test_apply_styles_preserves_full_and_majority_body_emphasis(self):
+        class FakeCollection:
+            def __init__(self, items):
+                self._items = items
+
+            @property
+            def Count(self):
+                return len(self._items)
+
+            def __call__(self, index):
+                return self._items[index - 1]
+
+        class FakeStyle:
+            def __init__(self, name, *, bold=False, italic=False, built_in=True):
+                self.NameLocal = name
+                self.Name = name
+                self.BuiltIn = built_in
+                self.Type = 1
+                self.Font = SimpleNamespace(Bold=bold, Italic=italic)
+
+        class FakeDoc:
+            def __init__(self, paragraphs, styles):
+                self._styles = styles
+                self._chars = []
+                self._paragraphs = []
+                cursor = 0
+                for text, style_name, bold_mask, italic_mask in paragraphs:
+                    start = cursor
+                    for idx, ch in enumerate(text):
+                        self._chars.append({
+                            "ch": ch,
+                            "Bold": bool(bold_mask[idx]),
+                            "Italic": bool(italic_mask[idx]),
+                        })
+                    self._chars.append({"ch": "\r", "Bold": False, "Italic": False})
+                    cursor += len(text) + 1
+                    self._paragraphs.append(FakeParagraph(self, start, cursor, styles[style_name]))
+                self.Paragraphs = FakeCollection(self._paragraphs)
+
+            def Styles(self, name):
+                return self._styles[name]
+
+            def Range(self, start, end):
+                return FakeRange(self, start, end)
+
+        class FakeFind:
+            def __init__(self, rng):
+                self._rng = rng
+                self.ClearFormatting()
+
+            def ClearFormatting(self):
+                self.Text = ""
+                self.Forward = True
+                self.Wrap = 0
+                self.Format = False
+                self.Font = SimpleNamespace(Bold=None, Italic=None)
+
+            def Execute(self):
+                attr = "Bold" if self.Font.Bold else ("Italic" if self.Font.Italic else None)
+                if not attr:
+                    return False
+                chars = self._rng._doc._chars
+                pos = self._rng.Start
+                limit = len(chars)
+                while pos < limit and not chars[pos][attr]:
+                    pos += 1
+                if pos >= limit:
+                    return False
+                end = pos
+                while end < limit and chars[end][attr]:
+                    end += 1
+                self._rng.Start = pos
+                self._rng.End = end
+                return True
+
+        class FakeFontProxy:
+            def __init__(self, rng):
+                self._rng = rng
+
+            def _get(self, attr):
+                vals = [self._rng._doc._chars[i][attr] for i in range(self._rng.Start, self._rng.End)]
+                if not vals:
+                    return 0
+                if all(vals):
+                    return -1
+                if not any(vals):
+                    return 0
+                return formatter.WORD_UNDEFINED
+
+            def _set(self, attr, value):
+                for i in range(self._rng.Start, self._rng.End):
+                    self._rng._doc._chars[i][attr] = bool(value)
+
+            @property
+            def Bold(self):
+                return self._get("Bold")
+
+            @Bold.setter
+            def Bold(self, value):
+                self._set("Bold", value)
+
+            @property
+            def Italic(self):
+                return self._get("Italic")
+
+            @Italic.setter
+            def Italic(self, value):
+                self._set("Italic", value)
+
+        class FakeRange:
+            def __init__(self, doc, start, end, paragraph=None):
+                self._doc = doc
+                self.Start = start
+                self.End = end
+                self._paragraph = paragraph
+                self.Tables = SimpleNamespace(Count=0)
+                self.ListFormat = SimpleNamespace(ListType=0)
+
+            @property
+            def Text(self):
+                return "".join(self._doc._chars[i]["ch"] for i in range(self.Start, self.End))
+
+            @property
+            def Font(self):
+                return FakeFontProxy(self)
+
+            @property
+            def Find(self):
+                return FakeFind(self)
+
+            @property
+            def Style(self):
+                return self._paragraph._style if self._paragraph else None
+
+            @Style.setter
+            def Style(self, target_name):
+                if not self._paragraph:
+                    return
+                # Simulate Word's >=50% direct character format reset rule.
+                content_end = self.End - 1
+                length = max(1, content_end - self.Start)
+                for attr in ("Bold", "Italic"):
+                    marked = sum(1 for i in range(self.Start, content_end) if self._doc._chars[i][attr])
+                    if marked * 2 >= length:
+                        for i in range(self.Start, content_end):
+                            self._doc._chars[i][attr] = False
+                self._paragraph._style = self._doc.Styles(target_name)
+
+            def ClearCharacterDirectFormatting(self):
+                for i in range(self.Start, self.End):
+                    self._doc._chars[i]["Bold"] = False
+                    self._doc._chars[i]["Italic"] = False
+
+            def ClearParagraphDirectFormatting(self):
+                pass
+
+        class FakeParagraph:
+            def __init__(self, doc, start, end, style):
+                self._style = style
+                self.OutlineLevel = 10
+                self.Range = FakeRange(doc, start, end, self)
+
+        styles = {
+            "Body Text": FakeStyle("Body Text", bold=False, italic=False),
+            "Bold Legacy": FakeStyle("Bold Legacy", bold=True, italic=False, built_in=True),
+            "Master Body": FakeStyle("Master Body", bold=False, italic=False, built_in=False),
+        }
+        # P0: 100% bold; P1: 100% italic; P2: >50% bold; P3: <50% bold; P4: inherited from bold style.
+        fixtures = [
+            ("回复说明：", "Body Text", [1, 1, 1, 1, 1], [0, 0, 0, 0, 0]),
+            ("斜体备注", "Body Text", [0, 0, 0, 0], [1, 1, 1, 1]),
+            ("加粗占多数正文尾", "Body Text", [1, 1, 1, 1, 1, 0, 0, 0], [0] * 8),
+            ("前缀正文很长不超半", "Body Text", [1, 1, 0, 0, 0, 0, 0, 0, 0], [0] * 9),
+            ("旧粗样式", "Bold Legacy", [1, 1, 1, 1], [0, 0, 0, 0]),
+        ]
+        doc = FakeDoc(fixtures, styles)
+        style_map = {
+            "title": None,
+            "body": "Master Body",
+            "headings": {},
+            "body_like_names": {"body text", "bold legacy", "master body"},
+            "special_names": set(),
+        }
+        stats = formatter.apply_styles_to_document(doc, style_map, title_mode="skip", clear_direct=False)
+        self.assertEqual(stats["body_paragraphs"], 5)
+        self.assertEqual([doc._chars[i]["Bold"] for i in range(0, 5)], [True] * 5)
+        p1 = doc._paragraphs[1].Range
+        self.assertEqual([doc._chars[i]["Italic"] for i in range(p1.Start, p1.End - 1)], [True] * 4)
+        p2 = doc._paragraphs[2].Range
+        self.assertEqual([doc._chars[i]["Bold"] for i in range(p2.Start, p2.End - 1)], [True] * 5 + [False] * 3)
+        p3 = doc._paragraphs[3].Range
+        self.assertEqual([doc._chars[i]["Bold"] for i in range(p3.Start, p3.End - 1)], [True] * 2 + [False] * 7)
+        # Inherited bold from Bold Legacy style must not be forced back as direct bold.
+        p4 = doc._paragraphs[4].Range
+        self.assertEqual([doc._chars[i]["Bold"] for i in range(p4.Start, p4.End - 1)], [False] * 4)
+
+        # When clear_direct=True, direct emphasis must stay cleared.
+        doc_clear = FakeDoc(fixtures[:3], styles)
+        formatter.apply_styles_to_document(doc_clear, style_map, title_mode="skip", clear_direct=True)
+        self.assertTrue(all(not c["Bold"] and not c["Italic"] for c in doc_clear._chars))
+
 
 if __name__ == "__main__":
     unittest.main()

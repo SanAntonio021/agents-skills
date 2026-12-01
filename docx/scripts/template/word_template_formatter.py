@@ -847,6 +847,9 @@ def heading_level_from_paragraph(paragraph: Any, heading_names: dict[int, str]) 
     return level if 1 <= level <= 9 else None
 
 
+WORD_UNDEFINED = 9999999
+
+
 def clear_direct_formatting(range_obj: Any) -> int:
     cleared = 0
     for method_name in ("ClearCharacterDirectFormatting", "ClearParagraphDirectFormatting"):
@@ -858,6 +861,145 @@ def clear_direct_formatting(range_obj: Any) -> int:
             except Exception:
                 pass
     return cleared
+
+
+def _paragraph_content_bounds(paragraph: Any) -> tuple[int, int] | None:
+    rng = safe_get(paragraph, "Range")
+    if rng is None:
+        return None
+    start = safe_get(rng, "Start")
+    end = safe_get(rng, "End")
+    if not isinstance(start, int) or not isinstance(end, int) or end <= start:
+        return None
+    raw = safe_get(rng, "Text", "") or ""
+    if raw.endswith("\r") or raw.endswith("\x07"):
+        end -= 1
+    if end <= start:
+        return None
+    return start, end
+
+
+def _find_direct_format_spans(
+    doc: Any,
+    start: int,
+    end: int,
+    attr: str,
+) -> list[tuple[int, int]]:
+    doc_range = safe_get(doc, "Range")
+    if not callable(doc_range):
+        return []
+    spans: list[tuple[int, int]] = []
+    cursor = start
+    max_iterations = max(1, (end - start) + 1)
+    for _ in range(max_iterations):
+        if cursor >= end:
+            break
+        try:
+            search_range = doc_range(cursor, end)
+            finder = search_range.Find
+            finder.ClearFormatting()
+            finder.Text = ""
+            finder.Forward = True
+            finder.Wrap = 0  # wdFindStop
+            finder.Format = True
+            setattr(finder.Font, attr, True)
+            matched = bool(finder.Execute())
+        except Exception:
+            return spans
+        if not matched:
+            break
+        match_start = safe_get(search_range, "Start")
+        match_end = safe_get(search_range, "End")
+        if (
+            not isinstance(match_start, int)
+            or not isinstance(match_end, int)
+            or match_start >= end
+            or match_end <= cursor
+        ):
+            break
+        clipped_start = max(match_start, cursor)
+        clipped_end = min(match_end, end)
+        if clipped_end > clipped_start:
+            spans.append((clipped_start - start, clipped_end - start))
+        cursor = clipped_end
+    return spans
+
+
+def capture_explicit_body_emphasis(
+    doc: Any,
+    paragraph: Any,
+    source_style: Any,
+) -> dict[str, list[tuple[int, int]]]:
+    """Capture explicit Bold/Italic spans that Word may clear on style reassignment."""
+    bounds = _paragraph_content_bounds(paragraph)
+    if bounds is None:
+        return {}
+    start, end = bounds
+    doc_range = safe_get(doc, "Range")
+    if not callable(doc_range):
+        return {}
+    try:
+        content_range = doc_range(start, end)
+        content_font = safe_get(content_range, "Font")
+    except Exception:
+        return {}
+    if content_font is None:
+        return {}
+
+    source_font = safe_get(source_style, "Font")
+    captured: dict[str, list[tuple[int, int]]] = {}
+    for attr in ("Bold", "Italic"):
+        if word_bool(safe_get(source_font, attr)) is True:
+            continue
+        state = safe_get(content_font, attr)
+        if word_bool(state) is True:
+            captured[attr] = [(0, end - start)]
+        elif state == WORD_UNDEFINED:
+            spans = _find_direct_format_spans(doc, start, end, attr)
+            if spans:
+                captured[attr] = spans
+    return captured
+
+
+def restore_explicit_body_emphasis(
+    doc: Any,
+    paragraph: Any,
+    captured: dict[str, list[tuple[int, int]]],
+    target_style: Any,
+) -> None:
+    if not captured:
+        return
+    bounds = _paragraph_content_bounds(paragraph)
+    if bounds is None:
+        return
+    start, end = bounds
+    doc_range = safe_get(doc, "Range")
+    if not callable(doc_range):
+        return
+    try:
+        content_range = doc_range(start, end)
+        content_font = safe_get(content_range, "Font")
+    except Exception:
+        return
+    if content_font is None:
+        return
+
+    target_font = safe_get(target_style, "Font")
+    for attr, spans in captured.items():
+        if word_bool(safe_get(target_font, attr)) is True:
+            continue
+        if word_bool(safe_get(content_font, attr)) is not False:
+            continue
+        for rel_start, rel_end in spans:
+            span_start = start + rel_start
+            span_end = min(start + rel_end, end)
+            if span_end <= span_start:
+                continue
+            try:
+                span_range = doc_range(span_start, span_end)
+                setattr(span_range.Font, attr, True)
+            except Exception:
+                continue
 
 
 def should_assign_title(
@@ -992,13 +1134,15 @@ def apply_styles_to_document(
     }
     first_heading_seen = False
     first_non_empty_seen = False
+    body_target_style = resolve_style(doc, style_map.get("body")) if style_map.get("body") else None
 
     for paragraph in iter_collection(doc.Paragraphs):
         text = paragraph_text(paragraph)
         if not text:
             continue
 
-        style_info = style_metadata(safe_get(paragraph.Range, "Style"))
+        source_style = safe_get(paragraph.Range, "Style")
+        style_info = style_metadata(source_style)
         heading_level = heading_level_from_paragraph(paragraph, style_map["headings"])
         if heading_level is not None:
             first_heading_seen = True
@@ -1032,9 +1176,14 @@ def apply_styles_to_document(
             style_map["body_like_names"],
             style_map["special_names"],
         ):
+            captured_emphasis: dict[str, list[tuple[int, int]]] = {}
             if clear_direct:
                 stats["direct_format_resets"] += clear_direct_formatting(paragraph.Range)
+            else:
+                captured_emphasis = capture_explicit_body_emphasis(doc, paragraph, source_style)
             paragraph.Range.Style = style_map["body"]
+            if captured_emphasis:
+                restore_explicit_body_emphasis(doc, paragraph, captured_emphasis, body_target_style)
             stats["body_paragraphs"] += 1
         else:
             stats["skipped_paragraphs"] += 1

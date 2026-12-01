@@ -119,6 +119,39 @@ class ExportVersionTests(unittest.TestCase):
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
         self.assert_exported(output)
 
+    def test_explicit_overwrite_succeeds_repeatedly_with_stale_stage_artifacts(self) -> None:
+        output = self.root / "chosen.docx"
+        # First export creates chosen.docx, chosen.export-stage.docx, chosen.references-prepared.docx, and records.
+        first = self.export(None, "-OutputPath", str(output), "-OverwriteExisting")
+        self.assertEqual(0, first.returncode, first.stdout + first.stderr)
+        self.assert_exported(output)
+
+        # Second export to the same path must clean stale stage/reference artifacts and succeed.
+        self.source.write_text("# Version fixture v2\n\n![plot](<plot image.png>)\n", encoding="utf-8")
+        second = self.export(None, "-OutputPath", str(output), "-OverwriteExisting")
+        self.assertEqual(0, second.returncode, second.stdout + second.stderr)
+        self.assert_exported(output)
+
+        # Third export exercises cleanup when .reference-candidate.docx and its prepared file also exist.
+        self.source.write_text("# Version fixture v3\n\n![plot](<plot image.png>)\n", encoding="utf-8")
+        third = self.export(None, "-OutputPath", str(output), "-OverwriteExisting")
+        self.assertEqual(0, third.returncode, third.stdout + third.stderr)
+        self.assert_exported(output)
+
+        # Even if final output was deleted while references-prepared stayed behind, overwrite still succeeds.
+        output.unlink()
+        fourth = self.export(None, "-OutputPath", str(output), "-OverwriteExisting")
+        self.assertEqual(0, fourth.returncode, fourth.stdout + fourth.stderr)
+        self.assert_exported(output)
+
+    def test_stale_export_stage_still_blocks_without_overwrite_flag(self) -> None:
+        output = self.root / "guarded.docx"
+        stage = self.root / "guarded.export-stage.docx"
+        stage.write_bytes(b"stale stage sentinel")
+        result = self.export(None, "-OutputPath", str(output))
+        self.assertNotEqual(0, result.returncode)
+        self.assertEqual(b"stale stage sentinel", stage.read_bytes())
+
     def test_batch_exports_keep_distinct_output_paths(self) -> None:
         second = self.source_dir / "second.md"
         second.write_bytes(self.source.read_bytes())

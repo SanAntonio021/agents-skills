@@ -35,6 +35,8 @@ CDP 恢复按固定顺序执行：重新读取 `DevToolsActivePort`；校验其�
 
 Proxy 或 Edge 重启会清空 task、token、归属、session 和 ref；浏览器 tab 不会因 Proxy 重启而自动关闭，遗留页面降为用户 tab，不能由新 task 重新接管。CDP 恢复仍失败时，只有在可用且获准的情况下才切 Browser Use 扩展；最后才使用 Computer Use，并在完成后恢复原窗口。
 
+`managed` 模式返回 `managed_profile_busy`（`The managed Edge profile is open without the expected debugging endpoint.`）时，先通过进程命令行核查占用 `%LOCALAPPDATA%\web-access\managed-edge-profile` 的进程来源（如手工启动的无调试参数窗口，或误装在该专用目录中的 Edge 网页应用／PWA 及其开机自启快捷方式与系统应用包），不要直接强杀进程，避免误关用户正在使用的应用窗口。排查与恢复顺序：先让用户把正在使用的网页应用迁移或改在日常浏览器打开并关闭旧窗口，再移除误绑到专用目录的开机自启项及旧应用包（保留日常浏览器里的应用包与自启项），最后重新运行 `check-deps.mjs --browser edge --json` 拉起带 `9222` 调试端口的受管 Edge 并复核 `ready:true`。不要指导用户不带 `--remote-debugging-port=9222` 手动启动专用目录的 Edge，也不要把 `managed_profile_busy` 作为自动回退到 `existing` 模式的依据。
+
 ## 维护和版本切换
 
 常规前检复用浏览器身份、端口和协议能力均通过检查的在用 Broker，空闲时也保留连接。`check-deps` 的 `brokerVersion` 是当前前检脚本对应的版本，`runningBrokerVersion` 是健康接口返回的运行版本。两者不同时，以运行版本实际声明的能力为准。任务需要的能力缺失时，报告版本差异及缺少的能力。

@@ -13,6 +13,7 @@ from test_execution import Fixture
 from zotero_library.authorization import Vault
 from zotero_library.citations import cite, entries, export_bib, replace_checked, merge_bib
 from zotero_library.errors import LibraryError
+from zotero_library.files import inspect_pdf
 from zotero_library.operations import Executor
 from zotero_library.reading import page_numbers, read_pdf, search
 
@@ -236,6 +237,51 @@ class LocalFeatures(unittest.TestCase):
         self.assertEqual(annotation['parent']['key'], parent)
         self.assertEqual(annotation['attachment']['key'], attachment)
         self.assertEqual(annotation['page'], 3); self.assertEqual(annotation['page_label'], 'iv')
+
+    def test_pdf_inspection_allows_empty_password_and_duplicate_mediabox_but_rejects_locked(self):
+        from pypdf import PdfReader, PdfWriter
+        base = PdfReader(self.f.pdf)
+
+        # 1. Owner-permission-only PDF (empty user password) should pass inspect_pdf and read_pdf
+        perm_pdf = self.f.root / 'owner-perm.pdf'
+        w_perm = PdfWriter(); w_perm.add_page(base.pages[0])
+        w_perm.encrypt('', 'owner-secret', algorithm='RC4-128')
+        with perm_pdf.open('wb') as fh:
+            w_perm.write(fh)
+        info = inspect_pdf(perm_pdf)
+        self.assertEqual(info['pages'], 1)
+        req = self.f.request()
+        req['pdf']['path'] = str(perm_pdf); req['pdf'].pop('sha256', None)
+        archived = self.f.executor().run(req)
+        self.assertEqual(archived['state'], 'completed', archived)
+        read = read_pdf(self.f.client(), {'type': 'user'}, archived['native']['parentKey'], pages='1')
+        self.assertEqual(read['total_pages'], 1)
+
+        # 2. Truly user-password-locked PDF must still be rejected
+        locked_pdf = self.f.root / 'locked.pdf'
+        w_lock = PdfWriter(); w_lock.add_page(base.pages[0])
+        w_lock.encrypt('user-secret', 'owner-secret', algorithm='RC4-128')
+        with locked_pdf.open('wb') as fh:
+            w_lock.write(fh)
+        with self.assertRaisesRegex(LibraryError, 'pdf_unreadable'):
+            inspect_pdf(locked_pdf)
+
+        # 3. Duplicate /MediaBox syntax quirk (common in CNKI PDFs) fails strict=True but passes fallback
+        raw = self.f.pdf.read_bytes()
+        marker = b'/MediaBox ['
+        idx = raw.find(marker)
+        self.assertNotEqual(idx, -1)
+        end = raw.find(b']', idx)
+        dup_bytes = raw[:end + 1] + b' ' + raw[idx:end + 1] + raw[end + 1:]
+        dup_pdf = self.f.root / 'dup-mediabox.pdf'
+        dup_pdf.write_bytes(dup_bytes)
+        self.assertEqual(inspect_pdf(dup_pdf)['pages'], len(base.pages))
+
+        # 4. Corrupted PDF still fails
+        bad_pdf = self.f.root / 'corrupt.pdf'
+        bad_pdf.write_bytes(b'%PDF-1.4\nnot-a-valid-xref')
+        with self.assertRaises(LibraryError):
+            inspect_pdf(bad_pdf)
 
 
 @unittest.skipUnless(os.name == 'nt', 'Windows Credential Manager')

@@ -73,7 +73,8 @@ def read_pdf(client, library, key, pages=None, attachment=None, max_chars=30000)
     require(path.stat().st_size <= 209715200, 'pdf_too_large')
     try:
         reader = PdfReader(path, strict=False)
-        require(not reader.is_encrypted, 'pdf_encrypted')
+        if reader.is_encrypted:
+            require(bool(reader.decrypt('')), 'pdf_encrypted')
         count = len(reader.pages)
         selected = page_numbers(pages, count)
         labels = reader.page_labels

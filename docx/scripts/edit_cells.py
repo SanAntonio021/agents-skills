@@ -67,8 +67,7 @@ def plain_paragraph_reason(paragraph: etree._Element) -> str | None:
 
 
 def run_signature(run: etree._Element) -> bytes:
-    props = run.find(W + "rPr")
-    return paragraphs_tool.canonical(props) if props is not None else b""
+    return guard.normalized_run_properties_signature(run.find(W + "rPr")).encode("utf-8")
 
 
 def select_cell(root: etree._Element, edit: dict) -> etree._Element:
@@ -167,18 +166,26 @@ def replace_text(cell: etree._Element, edit: dict) -> None:
     nodes[0].set(XML_SPACE, "preserve")
 
 
-def inspect_document(source: Path, label: str | None = None) -> dict:
+def inspect_document(source: Path, label: str | None = None, column: int | None = None) -> dict:
+    if column is not None and (type(column) is not int or column < 1):
+        raise ValueError("Invalid body column; expected an integer >= 1")
     package = guard.DocxPackage.from_path(source)
     root = paragraphs_tool.xml(package.entries[PART])
     wanted = normalize_label(label) if label else None
-    rows, seen = [], {}
+    rows, seen, matched_rows = [], {}, 0
     for text, row in labelled_rows(root):
         occurrence = seen.get(text, 0)
         seen[text] = occurrence + 1
         if wanted is not None and text != wanted:
             continue
+        matched_rows += 1
         cells = row.findall(W + "tc")
-        body = cells[-1]
+        body_column = len(cells) - 1 if column is None else column
+        if not 1 <= body_column < len(cells):
+            if wanted is not None:
+                raise ValueError(f"Invalid body column {column} for label {label!r}")
+            continue
+        body = cells[body_column]
         paragraphs = []
         for index, paragraph in enumerate(body.findall(W + "p")):
             runs = paragraph.findall(W + "r")
@@ -188,9 +195,11 @@ def inspect_document(source: Path, label: str | None = None) -> dict:
                 "uniform_format": len({run_signature(run) for run in runs}) <= 1,
                 "unsupported": plain_paragraph_reason(paragraph)})
         rows.append({"label": text, "occurrence": occurrence, "cells": len(cells),
-                     "body_column": len(cells) - 1,
+                     "body_column": body_column,
                      "characters": sum(p["characters"] for p in paragraphs),
                      "paragraphs": paragraphs})
+    if column is not None and matched_rows > 0 and not rows:
+        raise ValueError(f"No table row has body column {column}")
     return {"ok": True, "source": str(source.resolve()), "rows": rows,
             "note": "characters include punctuation and exclude paragraph breaks"}
 
@@ -291,6 +300,7 @@ def main(argv: list[str] | None = None) -> int:
     inspect = commands.add_parser("inspect")
     inspect.add_argument("source", type=Path)
     inspect.add_argument("--label")
+    inspect.add_argument("--column", type=int)
     for operation in ("apply", "check"):
         child = commands.add_parser(operation)
         child.add_argument("source", type=Path)
@@ -301,7 +311,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.operation == "inspect":
-            result = inspect_document(args.source, args.label)
+            result = inspect_document(args.source, args.label, args.column)
         elif args.operation == "apply":
             result = apply_edits(args.source, args.edits, args.output, args.record)
         else:

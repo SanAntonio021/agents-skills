@@ -107,6 +107,7 @@ cells with `scripts/edit_cells.py`, not with ad hoc scripts:
 
 ```powershell
 python -B scripts/edit_cells.py inspect form.docx --label "项目简介"
+python -B scripts/edit_cells.py inspect form.docx --column 4
 python -B scripts/edit_cells.py apply form.docx edits.json updated.docx
 python -B scripts/edit_cells.py check form.docx edits.json updated.docx
 ```
@@ -114,7 +115,7 @@ python -B scripts/edit_cells.py check form.docx edits.json updated.docx
 `inspect` lists labelled rows with their body paragraphs, run counts, formatting uniformity and
 character counts (punctuation included, paragraph breaks excluded), which also serves section
 length limits. Labels match after removing whitespace; a repeated label needs `"occurrence"`. The
-body is the last cell unless `"column"` is given.
+body is the last cell unless `"column"` (or `--column` in `inspect`) is given.
 
 ```json
 [
@@ -127,7 +128,8 @@ body is the last cell unless `"column"` is given.
 character formatting from the first uniformly formatted paragraph in that cell (or `"format_from"`,
 a paragraph index in the cell). A blank form cell with one empty paragraph is filled with that
 paragraph's own mark formatting. Paragraphs that a user split into several runs, for example a
-hand-typed number before the text, remain valid templates when their runs share one format.
+hand-typed number before the text, remain valid templates when their runs share one format (runs
+that differ only by Word's IME `w:rFonts w:hint="eastAsia"` attribute count as uniform).
 `replace_text` changes one phrase in place; it must occur exactly once in the cell and inside a
 single run, so the user's numbering runs and indents are kept. Text spanning runs, fields, drawings,
 revisions and annotated ranges are refused. Output, record and source protection, unchanged-part

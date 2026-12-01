@@ -146,6 +146,56 @@ class CellEditTests(unittest.TestCase):
         self.assertEqual(row["paragraphs"][0]["runs"], 2)
         self.assertEqual(row["characters"], len("1.Fast link without codec delay, verified twice."))
 
+    def test_inspect_column_and_east_asia_hint_run_in_multicolumn_table(self) -> None:
+        table = self.document.add_table(rows=2, cols=6)
+        table.cell(0, 0).text = "时间节点"
+        table.cell(0, 4).text = "考核指标"
+        table.cell(0, 5).text = "经费"
+        table.cell(1, 0).text = "第一阶段"
+        p = table.cell(1, 4).paragraphs[0]
+        r1 = p.add_run("①GNSS ")
+        r1.font.size = Pt(10.5)
+        r2 = p.add_run("JZ")
+        r2.font.size = Pt(10.5)
+        rfonts = OxmlElement("w:rFonts")
+        rfonts.set(qn("w:hint"), "eastAsia")
+        r2._r.get_or_add_rPr().insert(0, rfonts)
+        r3 = p.add_run(" 指标")
+        r3.font.size = Pt(10.5)
+        table.cell(1, 5).text = "240万元"
+        self.save_source()
+
+        inspected = editor.inspect_document(self.source, column=4)
+        self.assertEqual(len(inspected["rows"]), 2)
+        self.assertEqual(inspected["rows"][1]["label"], "第一阶段")
+        self.assertEqual(inspected["rows"][1]["body_column"], 4)
+        self.assertTrue(inspected["rows"][1]["paragraphs"][0]["uniform_format"])
+
+        with self.assertRaises(ValueError):
+            editor.inspect_document(self.source, label="项目简介", column=4)
+        with self.assertRaises(ValueError):
+            editor.inspect_document(self.source, column=0)
+
+        result = self.apply([{"op": "replace_cell", "label": "第一阶段", "column": 4,
+                              "paragraphs": ["①GNSS JZ 指标（待定）"]}])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(Document(self.output).tables[1].cell(1, 4).text, "①GNSS JZ 指标（待定）")
+        self.assertTrue(editor.guard.audit_docx(self.source, self.output)["ok"])
+
+        # Real font differences (beyond w:hint="eastAsia") must still be rejected as mixed formatting.
+        mixed_font = OxmlElement("w:rFonts")
+        mixed_font.set(qn("w:ascii"), "Arial")
+        mixed_font.set(qn("w:hint"), "eastAsia")
+        r2._r.get_or_add_rPr().remove(rfonts)
+        r2._r.get_or_add_rPr().insert(0, mixed_font)
+        self.save_source()
+        self.output.unlink(missing_ok=True)
+        self.record.unlink(missing_ok=True)
+        inspected_mixed = editor.inspect_document(self.source, label="第一阶段", column=4)
+        self.assertFalse(inspected_mixed["rows"][0]["paragraphs"][0]["uniform_format"])
+        self.assert_rejected([{"op": "replace_cell", "label": "第一阶段", "column": 4,
+                               "paragraphs": ["替换文本"]}])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -266,6 +266,49 @@ class StyleAuditTests(unittest.TestCase):
         self.assertFalse(blocked["ok"])
         self.assertTrue(allowed["ok"])
 
+    def test_east_asia_hint_only_difference_is_not_formatting_drift(self) -> None:
+        def build_hint_doc(with_hint_run: bool, real_font_change: bool = False) -> bytes:
+            root = etree.Element(f"{W}document", nsmap={"w": W_NS})
+            body = etree.SubElement(root, f"{W}body")
+            p = etree.SubElement(body, f"{W}p")
+            ppr = etree.SubElement(p, f"{W}pPr")
+            pstyle = etree.SubElement(ppr, f"{W}pStyle")
+            pstyle.set(f"{W}val", "Body")
+            r1 = etree.SubElement(p, f"{W}r")
+            rpr1 = etree.SubElement(r1, f"{W}rPr")
+            sz1 = etree.SubElement(rpr1, f"{W}sz")
+            sz1.set(f"{W}val", "21")
+            t1 = etree.SubElement(r1, f"{W}t")
+            t1.text = "GNSS "
+            if with_hint_run:
+                r2 = etree.SubElement(p, f"{W}r")
+                rpr2 = etree.SubElement(r2, f"{W}rPr")
+                rf = etree.SubElement(rpr2, f"{W}rFonts")
+                rf.set(f"{W}hint", "eastAsia")
+                if real_font_change:
+                    rf.set(f"{W}ascii", "Arial")
+                sz2 = etree.SubElement(rpr2, f"{W}sz")
+                sz2.set(f"{W}val", "21")
+                t2 = etree.SubElement(r2, f"{W}t")
+                t2.text = "JZ"
+            etree.SubElement(body, f"{W}sectPr")
+            return etree.tostring(root, xml_declaration=True, encoding="UTF-8")
+
+        baseline = self.directory / "hint_baseline.docx"
+        candidate = self.directory / "hint_candidate.docx"
+        real_diff = self.directory / "font_diff_baseline.docx"
+        write_docx(baseline, self.base_styles, build_hint_doc(True, False))
+        write_docx(candidate, self.base_styles, build_hint_doc(False, False))
+        write_docx(real_diff, self.base_styles, build_hint_doc(True, True))
+
+        same_report = audit_docx(baseline, candidate)
+        self.assertTrue(same_report["ok"], same_report)
+        self.assertEqual(same_report["violations"], {})
+
+        diff_report = audit_docx(real_diff, candidate)
+        self.assertFalse(diff_report["ok"])
+        self.assertIn("direct_formatting_drift", diff_report["violations"])
+
 
 class StyleRemapTests(unittest.TestCase):
     MAPPING = {

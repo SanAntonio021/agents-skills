@@ -451,6 +451,23 @@ def _paragraph_text(paragraph: etree._Element) -> str:
     return "".join(chunks)
 
 
+def normalized_run_properties_signature(
+    run_properties: etree._Element | None,
+) -> str:
+    if run_properties is None:
+        return ""
+    clone = copy.deepcopy(run_properties)
+    hint_attr = f"{W}hint"
+    for rfonts in list(clone.findall(f"{W}rFonts")):
+        if rfonts.get(hint_attr) == "eastAsia":
+            del rfonts.attrib[hint_attr]
+            if not rfonts.attrib and len(rfonts) == 0:
+                clone.remove(rfonts)
+    if not clone.attrib and len(clone) == 0:
+        return ""
+    return _canonical(clone).decode("utf-8")
+
+
 def _direct_formatting_signature(paragraph: etree._Element) -> str:
     paragraph_properties = paragraph.find(f"{W}pPr")
     if paragraph_properties is None:
@@ -464,12 +481,7 @@ def _direct_formatting_signature(paragraph: etree._Element) -> str:
 
     run_signatures: list[str] = []
     for run in paragraph.iter(f"{W}r"):
-        run_properties = run.find(f"{W}rPr")
-        signature = (
-            _canonical(run_properties).decode("utf-8")
-            if run_properties is not None
-            else ""
-        )
+        signature = normalized_run_properties_signature(run.find(f"{W}rPr"))
         if not run_signatures or run_signatures[-1] != signature:
             run_signatures.append(signature)
     return _sequence_digest((paragraph_signature, run_signatures))

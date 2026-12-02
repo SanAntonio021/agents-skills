@@ -56,6 +56,8 @@ node "<web-access技能目录>/scripts/check-deps.mjs" --browser edge --json
 
 `--status-only` 只诊断，不创建或迁移 `config.env`，也不启动或修复 Broker；维护时将 `--status-only` 与 `--no-probe` 合用，只读查看在用连接，跳过会创建后台标签的控制探针。正常任务只有在返回 `ready:true`、`controlProbe.passed:true` 后才能继续。读取 `browser.cdpPort`、`proxy.url`、`cdp` 和 `controlProbe` 确认实际实例及控制能力。
 
+部分宿主终端会在单条普通命令结束时回收其派生的全部子进程树（即使使用了 `detached: true`），导致常规 `check-deps.mjs` 拉起的 Broker 随即退出、下一条命令重连日常 Edge 时再次弹出“允许远程调试”确认框。若前检成功后下一条命令连 `127.0.0.1:3456` 立即不可达，禁止在每条命令开头重复运行 `check-deps.mjs` 反复重建代理；改为通过宿主支持的常驻后台进程模式单独运行 `cdp-proxy.mjs` 保活（或将只读步骤合并进单次命令），整轮共用同一条已授权连接，详见[生命周期参考](references/cdp-lifecycle.md#启动与浏览器选择)。
+
 HTTP `/json/version` 或 `/json` 返回 404 只表示 HTTP 发现接口不可用，不代表 CDP 失效。只有 WebSocket 握手失败或后台创建/控制任务 tab 失败，才按 CDP 故障恢复。不得复制或导出浏览器 Profile、Cookie、密码库或认证令牌。
 
 ## 失败处理

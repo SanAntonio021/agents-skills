@@ -25,6 +25,8 @@ node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser edge --mode existing
 
 `managed` 使用 `%LOCALAPPDATA%\web-access\managed-edge-profile` 的独立实例和 CDP 端口 `9222`；`existing` 使用当前 Edge 与 Proxy `3456`，端口从 `DevToolsActivePort` 动态读取。每个任务都在后台创建自有 tab，不修改日常 Edge 页面；任务完成只关闭自有 tab/popup。
 
+若运行宿主会在单条普通命令退出时回收整个子进程树（如 Windows Job Object 会使 `check-deps.mjs` 后台派生的 Broker 随命令退出而终止），切勿在后续每条命令开头反复运行 `check-deps.mjs` 重建代理——在 `existing` 模式下每次重连都会触发 Edge 再次弹出“允许远程调试”确认框。此时若确认 `http://127.0.0.1:3456/health` 未留存，应通过宿主支持的常驻后台进程入口单独运行 `node "<web-access技能目录>/scripts/cdp-proxy.mjs" --browser edge --broker-profile-mode existing` 保活，待 `/health` 就绪后再执行一次 `check-deps.mjs --browser edge --mode existing --json` 核验 `ready:true` 与控制探针，整轮后续操作直接复用该常驻 Broker；简单只读核查也可合并到单次命令中完成，避免多次建连。
+
 正常页面操作不加全局锁。默认多个对话共享 managed Edge、CDP 连接和 Proxy，但各自创建独立 task/token/tab；任务不会触碰日常 Edge。显式 existing 模式下多个对话共享当前 Edge 的连接与登录态，各自创建独立 task/token/tab。若当前任务的旧目标 tab 无法可靠读取，可按技能正文用可信完整网址新建后台 tab；新页核实成功后，当前 task 可清理自有旧 tab。CDP 不允许当前 task 关闭其他 task 或用户 tab；非本 task 的旧页只有宿主另有获准的精确句柄关闭接口时才处理，不能用原始 CDP 绕过；不具备该能力时保留旧页。
 
 `check-deps` 只有在 Broker、浏览器身份和真实后台 task/tab 控制探针都通过后才返回 `ready:true`。任务创建使用 `background:true`，不主动激活或抢占用户当前页面。

@@ -1,7 +1,7 @@
 ---
 domain: feishu.cn
 aliases: [飞书, Feishu, Lark, larksuite.com, BaseApp, 多维表格应用]
-updated: 2026-11-21
+updated: 2026-12-01
 ---
 
 ## 平台特征
@@ -41,6 +41,7 @@ updated: 2026-11-21
 - 选中标签组件，`⋮`→“配置”，右侧“标签页”面板的“标签”列表下有“添加标签”按钮，新标签默认名为“标签 N”。改名时用原生 `value` setter 写入该输入框，依次派发 `input`、`change` 后再 `blur`，然后回读标签栏文字（2026-11-18）。
 - 新标签是空的，提示“拖拽组件至标签页”，放组件见上节。
 - 调整标签顺序：在同一面板拖标签项左侧的 `.tabs-widget-edit-panel-item-handle`。对抓手派发 `pointerdown`+`mousedown`，再分几次 `/eval` 对 `elementFromPoint` 命中的元素和 `document` 派发 `pointermove`+`mousemove`，最后派发 `pointerup`+`mouseup`；标签内容随标签一起移动。项右侧的“更多”菜单只有“移入组件”“删除”，没有上移下移（2026-11-22，1 次成功）。
+- **删除标签不会删掉子组件**：在“标签页”配置面板里删除页签后，飞书会把该页签内的子组件移回页面顶层画布（`parent` 变为根画布、`y=0`）继续显示，不会一并删除。删完页签必须用 `lark-cli base +app-block-list` 复核；若该组件仍在列表里，再在编辑模式下选中画布上的该组件，点其右上角 `⋮`→“删除”彻底移除（2026-12-01 实测）。
 
 ### 配置面板
 
@@ -60,7 +61,7 @@ updated: 2026-11-21
 
 ### 与 lark-cli 配合
 
-- 表格、看板、甘特等视图组件（`+app-block-list` 中 `type: view`）的名称、`visible_fields`、`filter`、`sort_by`、`group_by` 可以用 `+app-block-update --no-validate` 修改；不加该参数时本地校验不认这些字段。服务端会连同组件已有条件一起校验：已有条件含“访问者本人”（`{"$slot":"current_user"}`）时，即使本次不传 `filter`，整次更新也会被拒，这类组件只能在编辑器里改（2026-11-18）。
+- 表格、看板、甘特等视图组件（`+app-block-list` 中 `type: view`）的名称、`visible_fields`、`filter`、`sort_by`、`group_by` 可以用 `+app-block-update --no-validate` 修改；不加该参数时本地校验不认这些字段。服务端会连同组件已有条件一起校验：已有条件含“访问者本人”（`{"$slot":"current_user"}`）时，即使本次不传 `filter`，整次更新也会被拒，这类组件只能在编辑器里改（2026-11-18）。另外，`group_by` 含两级分组的组件会报 `800004006`（`data_config.group_by must contain at most one item`），已有复选框布尔筛选条件的部分视图组件也可能被服务端以 `800005003` 拒绝；遇到这两类报错时直接改在编辑器里修改（2026-12-01 实测）。
 - 条件写法：复选框用 `{"operator":"is","value":false}`（或 `true`）；单选可直接写选项名，服务端会存成选项 ID。`isNot` 某选项时，该字段为空的记录也算满足条件（2026-11-22 读回条数核实）。
 - CLI 不能新建视图组件（`--type` 不接受 `view`），也不能改变组件所在的标签；这两步要在编辑器里做，字段、筛选和排序再交给 CLI 设置。
 - **接口更新会清空“父记录字段”**：表格组件的树状显示靠配置面板里的“父记录字段”，`+app-block-get` 读不到这项，`+app-block-update` 提交后它会被清空，表格退回平铺（2026-11-21 复现）。对树状表格用过接口后，必须进编辑器 `⋮`→“配置”把“父记录字段”设回原字段，再在浏览模式确认能展开。

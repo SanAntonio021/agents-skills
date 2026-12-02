@@ -114,7 +114,7 @@ Record 是 Table 中的一行数据，包含该记录在各个 Field 下的 Cell
 
 完整操作符和各字段取值结构读取 [Filter 条件结构](references/lark-base-filter-condition.md)。
 
-所有读取都重复传 `--field-id` 做最小字段投影，并统一写入 NDJSON artifact：`--format ndjson --output <path>.ndjson`。每行是一条 Record JSON，stdout 摘要包含 `records_count` 和 `has_more` 用于分页判断。
+所有读取都重复传 `--field-id` 做最小字段投影，并统一写入 NDJSON artifact：`--format ndjson --output <path>.ndjson`。每行是一条 Record JSON，stdout 摘要包含 `records_count` 和 `has_more` 用于分页判断。`+record-list` / `+record-search` 缺省或使用相对 `--output` 时会把 `.ndjson` 与同名 `.manifest.json` 写入当前工作目录（且 `--output` 受 `lark-cli` 内置输出路径白名单约束，宿主重定向后的隔离临时绝对路径可能被拒）；一次性读取应先切入系统临时目录下的任务独立子目录（或将进程 `cwd` 设为该临时子目录）再使用相对 `--output`，处理完即删除该临时目录，避免在项目或仓库根目录残留 `tbl*.ndjson` / `.manifest.json`。
 
 ```bash
 # Example: 行数较大时先筛选 Status 包含 Doing 的记录，再导出 20 条作为局部预览

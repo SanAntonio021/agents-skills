@@ -27,7 +27,8 @@ node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser edge --json
 ## 共同约束
 
 - 每个对话或子 Agent 使用独立 task/token，只操作自己的 tab 和 popup。
-- 默认多个对话共享 managed Edge 和长期 Proxy，但任务结束只关闭本 task 的页面；显式 existing 模式共享当前 Edge。
+- 默认多个对话共享 managed Edge 和长期 Proxy，但任务结束只关闭本 task 创建的页面；显式 existing 模式共享当前 Edge。用户明确要求复用已开页面时，按网站主机名或标题筛选并核对后再认领；缺少网站或标题时先询问。
+- `claimed` 页面及其派生 popup 在 `complete keep:false` 和任务删除时只释放、不关闭。`POST /v2/tabs/{targetId}/release` 可随时松手并保留页面。
 - `/health`、`/capabilities` 和创建 task 之外的 `/v2` 请求都要发送 `Authorization: Bearer <taskToken>`。
 - 所有 POST/DELETE 都要发送 `Content-Type: application/json` 和 `Idempotency-Key`。
 - token 不能进入 URL、日志、错误信息或交付文本。

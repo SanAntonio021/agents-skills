@@ -410,8 +410,12 @@ export async function startMockCdpServer(browserId, options = {}) {
         return {};
       case 'Target.getTargets':
         return { targetInfos: [...targets.values()] };
-      case 'Target.getTargetInfo':
-        return { targetInfo: targets.get(params.targetId) };
+      case 'Target.getTargetInfo': {
+        const current = targets.get(params.targetId);
+        const targetInfo = current ? { ...current } : undefined;
+        options.afterGetTargetInfo?.(targetInfo, params.targetId);
+        return { targetInfo };
+      }
       case 'Target.createTarget': {
         const targetId = `${browserId}-target-${++targetSequence}`;
         const targetInfo = {
@@ -432,6 +436,13 @@ export async function startMockCdpServer(browserId, options = {}) {
         const targetInfo = targets.get(params.targetId);
         if (targetInfo) targetInfo.attached = true;
         return { sessionId: newSessionId };
+      }
+      case 'Target.detachFromTarget': {
+        const targetId = sessions.get(params.sessionId);
+        sessions.delete(params.sessionId);
+        const targetInfo = targets.get(targetId);
+        if (targetInfo) targetInfo.attached = false;
+        return {};
       }
       case 'Target.activateTarget':
         activeTargetId = params.targetId;
@@ -697,6 +708,12 @@ export async function startMockCdpServer(browserId, options = {}) {
       };
       if (delayMs > 0) setTimeout(create, delayMs);
       else create();
+      return targetId;
+    },
+    addPage(targetId, url, title = 'Mock Page') {
+      const targetInfo = { targetId, type: 'page', title, url, attached: false };
+      targets.set(targetId, targetInfo);
+      documents.set(targetId, createDocumentState(browserId, targetId, { title }));
       return targetId;
     },
     destroyTarget(targetId) {

@@ -18,6 +18,7 @@ import { getProxyPort, knownBrowsers, selectBrowser } from './browser-discovery.
 import {
   ensureCanonicalConfig,
   inspectCanonicalConfig,
+  runtimeEnvironment,
   RuntimeConfigError,
 } from './runtime-config.mjs';
 import { BROKER_VERSION } from './broker-version.mjs';
@@ -449,6 +450,13 @@ function sanitizeCapabilities(value) {
   if (typeof value.taskIsolation === 'boolean') output.taskIsolation = value.taskIsolation;
   if (typeof value.userTabsVisible === 'boolean') output.userTabsVisible = value.userTabsVisible;
   if (Number.isInteger(value.maxActiveTasks)) output.maxActiveTasks = value.maxActiveTasks;
+  if (value.tabClaim && typeof value.tabClaim === 'object' && !Array.isArray(value.tabClaim)) {
+    output.tabClaim = {};
+    if (typeof value.tabClaim.enabled === 'boolean') output.tabClaim.enabled = value.tabClaim.enabled;
+    if (typeof value.tabClaim.candidates === 'string') output.tabClaim.candidates = value.tabClaim.candidates.slice(0, 128);
+    if (typeof value.tabClaim.claim === 'string') output.tabClaim.claim = value.tabClaim.claim.slice(0, 128);
+    if (typeof value.tabClaim.release === 'string') output.tabClaim.release = value.tabClaim.release.slice(0, 128);
+  }
 
   if (value.snapshot && typeof value.snapshot === 'object' && !Array.isArray(value.snapshot)) {
     output.snapshot = {};
@@ -565,7 +573,10 @@ function makeResult({
 }
 
 function proxyLogPath(browserId, proxyPort) {
-  return path.join(os.tmpdir(), `web-access-${browserId}-${proxyPort}.log`);
+  const environment = runtimeEnvironment();
+  const logRoot = environment.testMode ? path.join(environment.testRoot, 'logs') : os.tmpdir();
+  if (environment.testMode) fs.mkdirSync(logRoot, { recursive: true });
+  return path.join(logRoot, `web-access-${browserId}-${proxyPort}.log`);
 }
 
 function startProxyDetached(browserId, proxyPort, extraEnv = {}, extraArgs = []) {
@@ -693,6 +704,7 @@ async function ensureManagedProxy(managed, opts) {
   let proxyPort;
   try {
     proxyPort = getProxyPort('edge', {
+      mode: opts.mode,
       diagnostic,
       readOnly: opts.statusOnly,
     });
@@ -901,6 +913,7 @@ async function ensureManagedBroker(opts) {
     profileMode: 'managed',
   };
   const proxyPort = getProxyPort('edge', {
+    mode: opts.mode,
     diagnostic,
     readOnly: opts.statusOnly,
   });
@@ -1042,9 +1055,8 @@ async function ensureProxy(browserId, proxyPort, { statusOnly = false } = {}) {
     const runningId = healthBrowserId(initialHealth);
     const runningLabel = initialHealth.browser?.label || runningId || 'unknown';
 
-    // Migration: a proxy left over from the old managed default occupies the
-    // canonical port. Only a proxy verified as this machine's own managed
-    // instance may be replaced, and never while it owns active tasks.
+    // Migration: a verified old managed Broker may still occupy the existing
+    // Edge port. Replace it only when it has no tasks, sessions, or owned tabs.
     if (
       initialHealth.profileMode === 'managed' &&
       initialHealth.managedProfile === true &&
@@ -1053,32 +1065,27 @@ async function ensureProxy(browserId, proxyPort, { statusOnly = false } = {}) {
       initialHealth.proxyPort === proxyPort
     ) {
       const activeTasks = Number.isInteger(initialHealth.activeTasks) ? initialHealth.activeTasks : 0;
+      const sessions = Number.isInteger(initialHealth.sessions) ? initialHealth.sessions : 0;
+      const managedTabs = Number.isInteger(initialHealth.managedTabs) ? initialHealth.managedTabs : 0;
+      const migrationReady = activeTasks === 0 && sessions === 0 && managedTabs === 0;
       if (statusOnly) {
         return makeResult({
-          status: activeTasks > 0 ? 'managed_proxy_blocks_existing_mode' : 'managed_proxy_migration_available',
+          status: migrationReady ? 'managed_proxy_migration_available' : 'managed_proxy_blocks_existing_mode',
           browser,
           proxyPort,
           health: initialHealth,
-          userActionRequired: activeTasks > 0 ? 'wait_for_active_tasks' : 'run_ensure',
+          userActionRequired: migrationReady ? 'run_ensure' : 'inspect_proxy',
           existing: true,
         });
       }
-      if (activeTasks > 0 && Number(initialHealth.sessions || 0) === 0 && Number(initialHealth.managedTabs || 0) === 0) {
-        diagnostic('proxy[edge]: 旧 managed Proxy 只有遗留 activeTasks 计数、没有 session/tab；按安全回收处理');
-        if (await stopVerifiedProxy(initialHealth, proxyPort, initialHealth.managedInstanceId)) {
-          reused = false;
-          lastHealth = null;
-          return ensureProxy(browser, proxyPort, { statusOnly });
-        }
-      }
-      if (activeTasks > 0) {
-        diagnostic(`proxy[${browserId}]: managed 模式 Proxy 仍有 ${activeTasks} 个活动任务，暂不迁移`);
+      if (!migrationReady) {
+        diagnostic(`proxy[${browserId}]: 旧 managed Broker 仍有 ${activeTasks} 个任务、${sessions} 个 session、${managedTabs} 个自有标签，暂不迁移`);
         return makeResult({
           status: 'proxy_repair_blocked_active_tasks',
           browser,
           proxyPort,
           health: initialHealth,
-          userActionRequired: 'wait_for_active_tasks',
+          userActionRequired: activeTasks > 0 ? 'wait_for_active_tasks' : 'inspect_proxy',
           existing: true,
         });
       }
@@ -1321,6 +1328,7 @@ async function resolveAndReport(override, opts = {}) {
   switch (result.kind) {
     case 'ok': {
       const proxyPort = getProxyPort(result.browser.id, {
+        mode: opts.mode,
         diagnostic,
         readOnly: opts.statusOnly,
       });
@@ -1356,6 +1364,7 @@ async function resolveAndReport(override, opts = {}) {
       let proxyPort = null;
       try {
         proxyPort = getProxyPort(expected, {
+          mode: opts.mode,
           diagnostic,
           readOnly: opts.statusOnly,
         });
@@ -1490,6 +1499,7 @@ async function main() {
     opts.browser = 'edge';
     try {
       const proxyPort = getProxyPort('edge', {
+        mode: opts.mode,
         diagnostic,
         readOnly: opts.statusOnly,
       });
@@ -1507,10 +1517,12 @@ async function main() {
   } else if (opts.all) {
     try {
       const edgePort = getProxyPort('edge', {
+        mode: opts.mode,
         diagnostic,
         readOnly: opts.statusOnly,
       });
       const chromePort = getProxyPort('chrome', {
+        mode: opts.mode,
         diagnostic,
         readOnly: opts.statusOnly,
       });

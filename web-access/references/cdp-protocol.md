@@ -4,8 +4,8 @@
 
 ## 连接与通用规则
 
-- 默认 `managed`：本技能专用的 Edge Profile，HTTP Broker 为 `http://127.0.0.1:3456`，CDP 端口为 `9222`。
-- 显式 `existing`：连接当前运行的 Edge，并从 `DevToolsActivePort` 动态发现 CDP 端口；不作为 managed 的故障回退。Chrome 仅在显式选择时使用对应 Broker。
+- 默认 `managed`：本技能专用的 Edge Profile，HTTP Broker 为 `http://127.0.0.1:3458`，CDP 端口为 `9222`。
+- 显式 `existing`：连接当前运行的 Edge，HTTP Broker 为 `http://127.0.0.1:3456`，并从 `DevToolsActivePort` 动态发现 CDP 端口；不作为 managed 的故障回退。Chrome Broker 使用 `http://127.0.0.1:3457`。
 - `web-access` 是唯一浏览器执行层；`paper-download` 通过 HTTP Broker 创建后台任务、探测访问及下载，不自行启动或修复浏览器。
 - Proxy 只绑定 `127.0.0.1`，只接受匹配端口的 `127.0.0.1`/`localhost` Host。
 - 带 `Origin` 的请求被拒绝；Proxy 不返回 CORS 许可头。
@@ -36,7 +36,8 @@
   "httpDiscovery": {"required": false},
   "controlProbe": {"passed": true, "checkedAt": "<probe-time>", "background": true},
   "activeTasks": 1,
-  "managedTabs": 2
+  "managedTabs": 2,
+  "claimedTabs": 1
 }
 ```
 
@@ -44,7 +45,7 @@
 
 ### `GET /capabilities`
 
-返回协议版本、snapshot/action/wait、`download`、`access`、iframe 能力、任务上限、Broker 版本、Profile 模式和明确不支持项。iframe 能力包含 `/frames`、只读 `/frame-text`、带可选 `frameId` 的 `/eval`、坐标 `/click-at` 及最大嵌套层数。调用方必须确认 `protocolVersion === 2`、浏览器身份为请求目标且 `profileMode` 与请求模式一致，默认是 `managed`。`brokerVersion` 表示运行中的 Broker 版本。版本与安装文件不同时，`existing` 模式按运行版本实际声明的能力工作。`managed` 模式仍要求使用该模式预期的 Broker 版本。新增接口须先核对能力声明。接口缺失时报告环境或版本缺口。
+返回协议版本、snapshot/action/wait、`download`、`access`、iframe 能力、任务上限、Broker 版本、Profile 模式和明确不支持项。`userTabsVisible` 保持为 `false`。`tabClaim.enabled` 在 `existing` 模式为 `true`，在 `managed` 模式为 `false`。iframe 能力包含 `/frames`、只读 `/frame-text`、带可选 `frameId` 的 `/eval`、坐标 `/click-at` 及最大嵌套层数。调用方必须确认 `protocolVersion === 2`、浏览器身份为请求目标且 `profileMode` 与请求模式一致，默认是 `managed`。`brokerVersion` 表示运行中的 Broker 版本。版本与安装文件不同时，`existing` 模式按运行版本实际声明的能力工作。`managed` 模式仍要求使用该模式预期的 Broker 版本。新增接口须先核对能力声明。接口缺失时报告环境或版本缺口。
 
 ## Task
 
@@ -78,7 +79,7 @@ Proxy 先阻止新操作、取消 wait、等待在途 target 操作结束，再�
 
 ### `POST /v2/tasks/{taskId}/resume`
 
-Body 为 `{}`。只有 `handoff` task 可以恢复，且至少一个自建 tab/popup 必须仍存在。响应含 `snapshotRequired: true`；所有旧 ref 都已失效。
+Body 为 `{}`。只有 `handoff` task 可以恢复，且至少一个自建或已认领的 tab/popup 必须仍存在。响应含 `snapshotRequired: true` 和仍归属该 task 的 `targetIds`；所有旧 ref 都已失效。恢复后重新读取这些页面状态，再继续原任务。没有剩余的自建或已认领页面时，返回 `409 NO_OWNED_TABS`。
 
 ### `POST /v2/tasks/{taskId}/complete`
 
@@ -86,11 +87,13 @@ Body 为 `{}`。只有 `handoff` task 可以恢复，且至少一个自建 tab/p
 {"keep":false}
 ```
 
-- `keep:false`：关闭该 task 创建的 tab 和继承的 popup。
-- `keep:true`：从 Proxy 释放这些 tab，保留给用户。
+- `keep:false`：关闭来源可证明为该 task 创建的 tab 和继承的 popup。已认领的页面及其派生 popup 只断开 session 并释放归属，页面继续打开。
+- `keep:true`：从 Proxy 释放所有该 task 的 tab，保留给用户。
 - `completed` 是终态；重复完成返回相同终态结果。
 
 `complete` 只允许在 `active` 状态调用。处于 `handoff` 时必须先 `resume`；不能用 `complete` 绕过 handoff 的页面禁读屏障。
+
+没有常驻进程或 REPL 内存的终端调用方跨命令或跨轮执行 `handoff -> resume` 时，可将 `{taskId, taskToken, targetId}` 暂存在系统 `TEMP` 下本任务独立、仅当前用户可读写的临时 JSON 文件中，并在后续调用时读取。该文件不得放入仓库或共享目录，令牌不得出现在 stdout、stderr、URL、日志、错误信息或交付文字中。任务 `complete` 或终止后立即删除文件并确认文件已消失，详见[登录与用户接管](cdp-lifecycle.md#登录与用户接管)。
 
 如果关闭或释放 tab 的 CDP 命令超时，task 仍进入终态 `completed`，请求返回 `504 UNKNOWN_RESULT`，同一幂等 key 重放仍返回同一结果。Proxy 会移除所有剩余归属；对应 tab 可能因晚到关闭结果而关闭，也可能作为用户 tab 保留，调用方不得假设其最终开关状态。
 
@@ -112,7 +115,44 @@ Body 为 `{}`。只有 `handoff` task 可以恢复，且至少一个自建 tab/p
 
 ### `GET /v2/tabs`
 
-只返回当前 task 创建的 tab 和 popup。用户已有 tab、其他 task tab 完全隐藏。
+只返回当前 task 创建或认领的 tab 和 popup。用户已有 tab、其他 task tab 完全隐藏。
+
+### `GET /v2/tabs/candidates`
+
+只在 `existing` 模式开放，并要求 active task 的 Bearer token。至少传入一个具体筛选条件：`host`、`urlPrefix`、`urlIncludes` 或 `titleIncludes`。空值、过短值和泛化的 `http`、`https`、`://`、`www.` 等条件返回 `400 FILTER_TOO_BROAD`。结果最多 20 条，只包含普通 HTTP(S) 页面；浏览器内部页、Broker/CDP 端口页、终态 opener 派生页及其他 task 的私有页面不会返回。URL 会移除 query 和 hash。每项包含 `claimable`、`busyReason` 和 `ownedByCurrentTask`。
+
+```json
+[
+  {
+    "targetId": "TARGET_ID",
+    "type": "page",
+    "title": "Publisher article",
+    "url": "https://publisher.example/article/123",
+    "claimable": true,
+    "busyReason": null,
+    "ownedByCurrentTask": false
+  }
+]
+```
+
+### `POST /v2/tabs/claim`
+
+仅 `existing` 模式可用，且需要 `Content-Type: application/json`、Bearer task token 和唯一 `Idempotency-Key`。确认目标页面后提交完整 origin；`expectedTitleIncludes` 可选，`activate` 默认 `false`。
+
+```json
+{
+  "targetId": "TARGET_ID",
+  "expectedOrigin": "https://publisher.example",
+  "expectedTitleIncludes": "Article",
+  "activate": false
+}
+```
+
+`expectedOrigin` 必填。Broker 在 attach 前及 attach 完成后都会校验目标身份，第二次校验不匹配会 detach 并返回 `409 TARGET_IDENTITY_CHANGED`。受保护页面返回 `403 TARGET_URL_FORBIDDEN`，已被另一 task 认领返回 `409 TARGET_ALREADY_CLAIMED`，其他 task 的私有页面统一返回 `404 TARGET_NOT_FOUND`。成功响应里的 URL 不含 query 或 hash。认领页和由它派生的 popup 的 `rootKind` 为 `claimed`，任何收尾流程都不得关闭它们。
+
+### `POST /v2/tabs/{targetId}/release`
+
+需要 task token、JSON body `{}` 和唯一 `Idempotency-Key`。可在页面有 dialog 或挂起 wait 时释放当前 task 归属；Proxy 取消 wait、detach session、保留页面并返回 `{ "targetId": "TARGET_ID", "released": true, "closed": false }`。
 
 ### `GET /v2/tabs/{targetId}/frames`
 
@@ -148,7 +188,7 @@ Body 为 `{}`。只有 `handoff` task 可以恢复，且至少一个自建 tab/p
 
 ### `DELETE /v2/tabs/{targetId}`
 
-关闭当前 task 自有 tab。DELETE 仍须携带 JSON content type、空 body `{}` 和 idempotency key。
+关闭来源可证明为当前 task 创建的 tab。已认领页面及其 popup 返回 `403 CLAIMED_TAB_CLOSE_FORBIDDEN`，须使用 `/release` 松手，不关闭页面。DELETE 仍须携带 JSON content type、空 body `{}` 和 idempotency key。
 
 ### `POST /v2/tabs/{targetId}/access`
 
@@ -190,13 +230,16 @@ Body 为 `{}`。只有 `handoff` task 可以恢复，且至少一个自建 tab/p
 | HTTP | Code | 处理 |
 |---|---|---|
 | 400 | `IDEMPOTENCY_KEY_REQUIRED` | 为 logical mutation 生成 key |
+| 400 | `FILTER_TOO_BROAD` | 提供具体网站主机名或页面标题线索 |
 | 401 | `UNAUTHORIZED` | token 无效、跨 Proxy 或 Proxy 已重启 |
 | 403 | `INVALID_HOST` / `ORIGIN_FORBIDDEN` | 不从网页 origin 调用 Proxy |
-| 404 | `TARGET_NOT_FOUND` | 不探测其他 task；检查自己的 tab |
+| 403 | `CLAIM_DISABLED_IN_MANAGED_MODE` / `TARGET_URL_FORBIDDEN` / `CLAIMED_TAB_CLOSE_FORBIDDEN` | 仅在 existing 模式认领普通网站页面；已认领页面通过 `/release` 松手 |
+| 404 | `TARGET_NOT_FOUND` | 不探测其他 task；检查当前 task 的页面 |
 | 400 | `INVALID_FRAME` / `INVALID_FRAME_REQUEST` | 重新 `/frames`，只使用当前页面返回的 frameId |
 | 400 | `INVALID_COORDINATES` / `COORDINATE_OUT_OF_VIEWPORT` | 检查主页面视口坐标；拒绝时没有发出点击 |
 | 408 | `WAIT_TIMEOUT` | 重新判断条件或流程 |
 | 409 | `TARGET_BUSY` | 等当前 target 操作结束 |
+| 409 | `TARGET_ALREADY_CLAIMED` / `TARGET_IDENTITY_CHANGED` | 重新筛选候选并核对页面身份 |
 | 409 | `STALE_REF` | 重新 snapshot；`details.reason:"obscured"` 表示目标被覆盖层挡住，`details.obscuredBy.extension` 说明是否为扩展弹窗 |
 | 409 | `TASK_IN_HANDOFF` | 等用户完成并 resume |
 | 409 | `TASK_TRANSITIONING` | 等当前 handoff/complete/expiry 屏障结束 |

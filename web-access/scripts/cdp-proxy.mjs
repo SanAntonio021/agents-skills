@@ -37,7 +37,7 @@ let CONFIGURED_BROWSER;
 let PORT;
 try {
   CONFIGURED_BROWSER = BROWSER_OVERRIDE || readConfig().WEB_ACCESS_BROWSER;
-  PORT = getProxyPort(CONFIGURED_BROWSER, { includeLegacyCdpPort: true });
+  PORT = getProxyPort(CONFIGURED_BROWSER, { mode: PROFILE_MODE, includeLegacyCdpPort: true });
 } catch (error) {
   const code = error instanceof RuntimeConfigError ? error.code : 'config_error';
   console.error(`[CDP Proxy] ${code}: ${error.message}`);
@@ -120,6 +120,7 @@ const lifecycle = new Map();
 const startupIdempotency = new Map();
 const lateCommandHandlers = new Map();
 const terminalOpeners = new Map();
+const claimingTargets = new Map();
 
 class ApiError extends Error {
   constructor(status, code, message, details = undefined) {
@@ -260,6 +261,7 @@ function clearLogicalOwnership() {
   lifecycle.clear();
   startupIdempotency.clear();
   terminalOpeners.clear();
+  claimingTargets.clear();
   sessions.clear();
   sessionTargets.clear();
   initializedSessions.clear();
@@ -592,11 +594,16 @@ function recordTabHost(entry, rawUrl) {
   if (entry.hosts.length > 30) entry.hosts.splice(0, entry.hosts.length - 30);
 }
 
-function ownTab(task, targetId, kind, openerId = null, info = {}) {
+function ownTab(task, targetId, kind, openerId = null, info = {}, options = {}) {
+  const openerOwner = openerId ? tabOwners.get(openerId) : null;
+  const origin = options.origin || (kind === 'claimed' ? 'claimed' : kind === 'created' ? 'created' : 'popup');
+  const rootKind = options.rootKind || openerOwner?.rootKind || (kind === 'claimed' ? 'claimed' : kind === 'created' ? 'created' : null);
   const entry = {
     taskId: task.id,
     targetId,
     kind,
+    origin,
+    rootKind,
     openerId,
     createdAt: Date.now(),
     lastAccessed: Date.now(),
@@ -605,8 +612,8 @@ function ownTab(task, targetId, kind, openerId = null, info = {}) {
     url: info.url || 'about:blank',
     // Hosts this tab has visited, oldest first. Used to verify that a SAML
     // consent page was reached from a listed service provider.
-    hosts: [...(openerId ? tabOwners.get(openerId)?.hosts || [] : [])],
-    samlRequests: [...(openerId ? tabOwners.get(openerId)?.samlRequests || [] : [])],
+    hosts: [...(openerOwner?.hosts || [])],
+    samlRequests: [...(openerOwner?.samlRequests || [])],
   };
   recordTabHost(entry, entry.url);
   tabOwners.set(targetId, entry);
@@ -615,19 +622,57 @@ function ownTab(task, targetId, kind, openerId = null, info = {}) {
   return entry;
 }
 
-function rememberTerminalOpener(targetId, taskId) {
+function rememberTerminalOpener(targetId, taskId, rootKind) {
+  if (rootKind !== 'created') return false;
   terminalOpeners.set(targetId, {
     taskId,
     closeDescendants: true,
     expiresAt: Date.now() + TERMINAL_RETENTION,
   });
+  return true;
 }
 
-async function closeLateTaskTarget(info, taskId) {
+function isClaimedOwner(owner) {
+  return owner?.kind === 'claimed' || owner?.origin === 'claimed' || owner?.rootKind === 'claimed';
+}
+
+function isReliablyClosableCreatedOwner(owner) {
+  return owner?.rootKind === 'created' && ['created', 'popup'].includes(owner.kind);
+}
+
+async function closeOwnedTarget(targetId, { taskId = null, strict = false, rememberDescendants = false } = {}) {
+  const owner = tabOwners.get(targetId);
+  if (!owner) return { closed: false, released: false };
+  if (taskId && owner.taskId !== taskId) {
+    throw new Error('Refusing to close a target owned by another task.');
+  }
+  if (!isReliablyClosableCreatedOwner(owner) || isClaimedOwner(owner)) {
+    await detachAndReleaseTab(targetId, { strict });
+    return { closed: false, released: true };
+  }
+  if (rememberDescendants) rememberTerminalOpener(targetId, owner.taskId, owner.rootKind);
+  const result = await sendCDP('Target.closeTarget', { targetId });
+  removeOwnedTab(targetId);
+  return { closed: result.success !== false, released: false };
+}
+
+async function closeLateTaskTarget(info, taskId, rootKind = 'created') {
   if (!info?.targetId) return;
-  rememberTerminalOpener(info.targetId, taskId);
-  try { await sendCDP('Target.closeTarget', { targetId: info.targetId }); }
-  catch (error) { console.error('[CDP Proxy] Failed to close a late task popup:', error.message); }
+  const task = tasks.get(taskId);
+  if (!task) return;
+  const existing = tabOwners.get(info.targetId);
+  if (existing && (existing.taskId !== taskId || isClaimedOwner(existing))) return;
+  if (!existing) {
+    ownTab(task, info.targetId, info.openerId ? 'popup' : 'created', info.openerId, info, {
+      origin: rootKind,
+      rootKind,
+    });
+  }
+  try {
+    await closeOwnedTarget(info.targetId, { taskId, rememberDescendants: rootKind === 'created' });
+  } catch (error) {
+    console.error('[CDP Proxy] Failed to close a late task target:', error.message);
+  }
 }
 
 async function handlePopupCreated(info) {
@@ -639,10 +684,12 @@ async function handlePopupCreated(info) {
     await withTaskMutex(task, async () => {
       if (tabOwners.has(info.targetId)) return;
       if (task.state === 'completed') {
-        if (task.completion?.keep === false) await closeLateTaskTarget(info, task.id);
+        if (openerOwner.rootKind === 'created' && task.completion?.keep === false) {
+          await closeLateTaskTarget(info, task.id, openerOwner.rootKind);
+        }
         return;
       }
-      if (task.state === 'expired') return;
+      if (task.state === 'expired' || task.transitioning === 'completed') return;
       ownTab(task, info.targetId, 'popup', info.openerId, info);
     });
     return;
@@ -653,7 +700,7 @@ async function handlePopupCreated(info) {
     terminalOpeners.delete(info.openerId);
     return;
   }
-  if (terminal.closeDescendants) await closeLateTaskTarget(info, terminal.taskId);
+  if (terminal.closeDescendants) await closeLateTaskTarget(info, terminal.taskId, 'created');
 }
 
 async function reconcileTaskPopups(task) {
@@ -962,6 +1009,12 @@ function capabilities() {
     brokerVersion: REPORTED_BROKER_VERSION,
     profileMode: PROFILE_MODE,
     taskIsolation: true,
+    tabClaim: {
+      enabled: PROFILE_MODE === 'existing',
+      candidates: 'GET /v2/tabs/candidates',
+      claim: 'POST /v2/tabs/claim',
+      release: 'POST /v2/tabs/{targetId}/release',
+    },
     access: {
       endpoint: 'POST /v2/tabs/{targetId}/access',
       savedLoginSubmission: true,
@@ -1010,6 +1063,12 @@ function requestedBrowserInfo() {
   };
 }
 
+function claimedTabCount() {
+  let count = 0;
+  for (const owner of tabOwners.values()) if (isClaimedOwner(owner)) count++;
+  return count;
+}
+
 async function targetInfo(targetId) {
   try {
     const result = await sendCDP('Target.getTargetInfo', { targetId });
@@ -1038,7 +1097,7 @@ async function listTaskTabs(task) {
         targetId,
         type: info.type || 'page',
         title: info.title || '',
-        url: info.url || '',
+        url: isClaimedOwner(owner) ? sanitizedPageUrl(info.url) : (info.url || ''),
         kind: owner.kind,
         openerId: owner.openerId,
       });
@@ -1582,7 +1641,13 @@ async function taskResume(task) {
       if (await targetInfo(targetId)) remaining.push(targetId);
       else removeOwnedTab(targetId);
     }
-    if (!remaining.length) throw new ApiError(409, 'NO_OWNED_TABS', 'No task-created tab remains open.');
+    if (!remaining.length) {
+      throw new ApiError(
+        409,
+        'NO_OWNED_TABS',
+        'No task-owned created or claimed tab or popup remains open to resume.',
+      );
+    }
     for (const targetId of remaining) invalidateTarget(targetId);
     task.state = 'active';
     task.stateSince = Date.now();
@@ -1612,11 +1677,13 @@ async function taskComplete(task, keep) {
           await detachAndReleaseTab(targetId, { strict: true });
           released++;
         } else {
-          rememberTerminalOpener(targetId, task.id);
-          try { await sendCDP('Target.closeTarget', { targetId }); }
-          catch (error) { if (error instanceof CdpTimeoutError) throw error; }
-          removeOwnedTab(targetId);
-          closed++;
+          const result = await closeOwnedTarget(targetId, {
+            taskId: task.id,
+            strict: true,
+            rememberDescendants: true,
+          });
+          if (result.closed) closed++;
+          if (result.released) released++;
         }
       }
       task.state = 'completed';
@@ -1627,7 +1694,10 @@ async function taskComplete(task, keep) {
     } catch (error) {
       if (error instanceof CdpTimeoutError) {
         const retained = [...task.tabs];
-        for (const targetId of retained) removeOwnedTab(targetId);
+        for (const targetId of retained) {
+          try { await detachAndReleaseTab(targetId); } catch {}
+          released++;
+        }
         task.state = 'completed';
         task.stateSince = Date.now();
         task.terminalAt = Date.now();
@@ -1674,9 +1744,264 @@ function downloadFailure(code, message, details) {
 function isProtectedDownloadUrl(raw) {
   try {
     const url = new URL(raw);
-    return ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname) &&
-      [String(PORT), String(chromePort)].includes(url.port);
+    return isProtectedLocalPage(url);
   } catch { return true; }
+}
+
+function protectedProxyPorts() {
+  return new Set([
+    3456,
+    3457,
+    3458,
+    PORT,
+    chromePort,
+    getProxyPort('edge', { mode: 'existing' }),
+    getProxyPort('edge', { mode: 'managed' }),
+    getProxyPort('chrome', { mode: 'existing' }),
+    9222,
+    9229,
+    9333,
+  ].filter((port) => Number.isInteger(port) && port > 0));
+}
+
+function isProtectedLocalPage(url) {
+  const hostname = url.hostname.toLowerCase();
+  if (!['127.0.0.1', 'localhost', '[::1]'].includes(hostname)) return false;
+  const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
+  return protectedProxyPorts().has(port);
+}
+
+function sanitizedPageUrl(rawUrl) {
+  const url = new URL(rawUrl);
+  url.username = '';
+  url.password = '';
+  url.search = '';
+  url.hash = '';
+  return url.href;
+}
+
+function parseClaimFilters(searchParams) {
+  const filters = {};
+  const keys = ['host', 'urlPrefix', 'urlIncludes', 'titleIncludes'];
+  for (const key of keys) {
+    const values = searchParams.getAll(key);
+    if (!values.length) continue;
+    if (values.length !== 1) throw new ApiError(400, 'FILTER_TOO_BROAD', `${key} must be provided once.`);
+    const value = values[0].trim();
+    const lower = value.toLowerCase();
+    const generic = new Set(['http', 'https', '://', 'www.', 'http://', 'https://', 'http://www.', 'https://www.']);
+    if (!value || value.length < 3 || value.length > 512 || generic.has(lower)) {
+      throw new ApiError(400, 'FILTER_TOO_BROAD', `${key} must be a specific non-empty value.`);
+    }
+    if (key === 'host') {
+      if (value.includes('/') || value.includes(':') || /\s/.test(value)) {
+        throw new ApiError(400, 'FILTER_TOO_BROAD', 'host must be a hostname.');
+      }
+      let hostname;
+      try { hostname = new URL(`https://${value}`).hostname.toLowerCase(); }
+      catch { throw new ApiError(400, 'FILTER_TOO_BROAD', 'host must be a hostname.'); }
+      if (!hostname || hostname.length < 4 || hostname !== value.toLowerCase().replace(/\.$/, '')) {
+        throw new ApiError(400, 'FILTER_TOO_BROAD', 'host must be a specific hostname.');
+      }
+      filters.host = hostname;
+      continue;
+    }
+    if (lower.includes('://') && !/^https?:\/\/.{4,}/i.test(value)) {
+      throw new ApiError(400, 'FILTER_TOO_BROAD', `${key} must identify a specific site or page.`);
+    }
+    filters[key] = value;
+  }
+  if (!Object.keys(filters).length) {
+    throw new ApiError(400, 'FILTER_TOO_BROAD', 'At least one specific filter is required.');
+  }
+  return filters;
+}
+
+function matchesClaimFilters(info, filters, parsedUrl) {
+  if (filters.host && parsedUrl.hostname.toLowerCase() !== filters.host &&
+      !parsedUrl.hostname.toLowerCase().endsWith(`.${filters.host}`)) return false;
+  if (filters.urlPrefix && !info.url.startsWith(filters.urlPrefix)) return false;
+  if (filters.urlIncludes && !info.url.toLowerCase().includes(filters.urlIncludes.toLowerCase())) return false;
+  if (filters.titleIncludes && !String(info.title || '').toLowerCase().includes(filters.titleIncludes.toLowerCase())) return false;
+  return true;
+}
+
+function isHiddenFromTabClaim(info, task) {
+  if (terminalOpeners.has(info.targetId) || (info.openerId && terminalOpeners.has(info.openerId))) return true;
+  const owner = tabOwners.get(info.targetId);
+  if (owner && owner.taskId !== task.id) return true;
+  return Boolean(info.openerId && tabOwners.has(info.openerId));
+}
+
+function requireClaimTargetAvailable(info, task) {
+  if (!info) return;
+  if (terminalOpeners.has(info.targetId) || (info.openerId && terminalOpeners.has(info.openerId))) {
+    throw new ApiError(404, 'TARGET_NOT_FOUND', 'Target was not found.');
+  }
+  const owner = tabOwners.get(info.targetId);
+  if (owner && owner.taskId !== task.id) {
+    if (isClaimedOwner(owner)) throw new ApiError(409, 'TARGET_ALREADY_CLAIMED', 'Target is already claimed.');
+    throw new ApiError(404, 'TARGET_NOT_FOUND', 'Target was not found.');
+  }
+  if (owner) throw new ApiError(409, 'TARGET_ALREADY_OWNED', 'Target already belongs to this task.');
+  if (info.openerId && tabOwners.has(info.openerId)) {
+    const openerOwner = tabOwners.get(info.openerId);
+    if (openerOwner.taskId !== task.id) throw new ApiError(404, 'TARGET_NOT_FOUND', 'Target was not found.');
+    throw new ApiError(409, 'TARGET_ALREADY_OWNED', 'Target was opened by a tab that already belongs to this task.');
+  }
+}
+
+async function listTabCandidates(task, searchParams) {
+  requireActive(task);
+  const filters = parseClaimFilters(searchParams);
+  task.lastActivity = Date.now();
+  const result = await sendCDP('Target.getTargets');
+  const targetInfos = Array.isArray(result.targetInfos) ? result.targetInfos : [];
+  const candidates = [];
+  for (const info of targetInfos) {
+    if (!info?.targetId || info.type !== 'page') continue;
+    let url;
+    try { url = new URL(info.url); } catch { continue; }
+    if (!['http:', 'https:'].includes(url.protocol) || isProtectedLocalPage(url)) continue;
+    if (isHiddenFromTabClaim(info, task)) continue;
+    const owner = tabOwners.get(info.targetId);
+    if (!matchesClaimFilters(info, filters, url)) continue;
+    const ownedByCurrentTask = owner?.taskId === task.id;
+    const claimInProgress = claimingTargets.has(info.targetId);
+    const targetBusy = targetLocks.has(info.targetId);
+    const busyReason = ownedByCurrentTask
+      ? 'owned_by_current_task'
+      : claimInProgress
+        ? 'being_claimed'
+        : targetBusy
+          ? 'target_busy'
+          : null;
+    candidates.push({
+      targetId: info.targetId,
+      type: 'page',
+      title: String(info.title || '').slice(0, 512),
+      url: sanitizedPageUrl(info.url),
+      claimable: !ownedByCurrentTask && !claimInProgress && !targetBusy,
+      busyReason,
+      ownedByCurrentTask,
+    });
+    if (candidates.length >= 20) break;
+  }
+  return candidates;
+}
+
+function validateExpectedOrigin(value) {
+  if (typeof value !== 'string' || !value.trim()) {
+    throw new ApiError(400, 'EXPECTED_ORIGIN_REQUIRED', 'expectedOrigin is required.');
+  }
+  let url;
+  try { url = new URL(value); } catch { throw new ApiError(400, 'INVALID_EXPECTED_ORIGIN', 'expectedOrigin must be an HTTP or HTTPS origin.'); }
+  if (!['http:', 'https:'].includes(url.protocol) || url.origin !== value || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+    throw new ApiError(400, 'INVALID_EXPECTED_ORIGIN', 'expectedOrigin must be a bare HTTP or HTTPS origin.');
+  }
+  return url.origin;
+}
+
+function validateClaimTargetInfo(info, expectedOrigin, expectedTitleIncludes, { identityChanged = false } = {}) {
+  const changed = () => new ApiError(409, 'TARGET_IDENTITY_CHANGED', 'Target identity changed during claim.');
+  if (!info) throw identityChanged ? changed() : new ApiError(404, 'TARGET_NOT_FOUND', 'Target was not found.');
+  let url;
+  try { url = new URL(info.url); } catch {
+    if (identityChanged) throw changed();
+    throw new ApiError(403, 'TARGET_URL_FORBIDDEN', 'Only ordinary HTTP and HTTPS pages can be claimed.');
+  }
+  if (info.type !== 'page' || !['http:', 'https:'].includes(url.protocol) || isProtectedLocalPage(url)) {
+    if (identityChanged) throw changed();
+    throw new ApiError(403, 'TARGET_URL_FORBIDDEN', 'Only ordinary HTTP and HTTPS pages can be claimed.');
+  }
+  if (url.origin !== expectedOrigin ||
+      (expectedTitleIncludes && !String(info.title || '').includes(expectedTitleIncludes))) {
+    throw changed();
+  }
+  return url;
+}
+
+async function claimTab(task, body) {
+  return withTaskMutex(task, async () => {
+    requireActive(task);
+    if (PROFILE_MODE !== 'existing') {
+      throw new ApiError(403, 'CLAIM_DISABLED_IN_MANAGED_MODE', 'Tab claiming is available only in existing browser mode.');
+    }
+    const targetId = typeof body.targetId === 'string' ? body.targetId.trim() : '';
+    if (!targetId) throw new ApiError(400, 'TARGET_REQUIRED', 'targetId is required.');
+    const expectedOrigin = validateExpectedOrigin(body.expectedOrigin);
+    let expectedTitleIncludes = null;
+    if (body.expectedTitleIncludes !== undefined) {
+      const value = typeof body.expectedTitleIncludes === 'string' ? body.expectedTitleIncludes.trim() : '';
+      if (!value || value.length < 3 || value.length > 256) {
+        throw new ApiError(400, 'FILTER_TOO_BROAD', 'expectedTitleIncludes must be a specific non-empty value.');
+      }
+      expectedTitleIncludes = value;
+    }
+    if (body.activate !== undefined && typeof body.activate !== 'boolean') {
+      throw new ApiError(400, 'INVALID_ACTIVATE', 'activate must be a boolean.');
+    }
+
+    const owner = tabOwners.get(targetId);
+    if (owner) {
+      if (owner.taskId !== task.id) {
+        if (isClaimedOwner(owner)) throw new ApiError(409, 'TARGET_ALREADY_CLAIMED', 'Target is already claimed.');
+        throw new ApiError(404, 'TARGET_NOT_FOUND', 'Target was not found.');
+      }
+      if (isClaimedOwner(owner)) {
+        const info = await targetInfo(targetId);
+        const url = validateClaimTargetInfo(info, expectedOrigin, expectedTitleIncludes);
+        return {
+          targetId,
+          kind: owner.kind,
+          origin: url.origin,
+          url: sanitizedPageUrl(info.url),
+          title: String(info.title || '').slice(0, 512),
+          claimed: true,
+        };
+      }
+      throw new ApiError(409, 'TARGET_ALREADY_OWNED', 'Target already belongs to this task.');
+    }
+    const claimingTaskId = claimingTargets.get(targetId);
+    if (claimingTaskId && claimingTaskId !== task.id) {
+      throw new ApiError(409, 'TARGET_ALREADY_CLAIMED', 'Target is already being claimed.');
+    }
+    const lockedTaskId = targetLocks.get(targetId);
+    if (lockedTaskId && lockedTaskId !== task.id) {
+      throw new ApiError(409, 'TARGET_ALREADY_CLAIMED', 'Target is busy in another task.');
+    }
+    claimingTargets.set(targetId, task.id);
+    let sessionAttached = false;
+    try {
+      const initialInfo = await targetInfo(targetId);
+      requireClaimTargetAvailable(initialInfo, task);
+      validateClaimTargetInfo(initialInfo, expectedOrigin, expectedTitleIncludes);
+      const sessionId = await ensureSession(targetId);
+      sessionAttached = Boolean(sessionId);
+      const confirmedInfo = await targetInfo(targetId);
+      requireClaimTargetAvailable(confirmedInfo, task);
+      const confirmedUrl = validateClaimTargetInfo(confirmedInfo, expectedOrigin, expectedTitleIncludes, { identityChanged: true });
+      if (body.activate === true) await sendCDP('Target.activateTarget', { targetId });
+      const entry = ownTab(task, targetId, 'claimed', null, confirmedInfo, {
+        origin: 'claimed',
+        rootKind: 'claimed',
+      });
+      task.lastActivity = Date.now();
+      return {
+        targetId,
+        kind: entry.kind,
+        origin: confirmedUrl.origin,
+        url: sanitizedPageUrl(confirmedInfo.url),
+        title: String(confirmedInfo.title || '').slice(0, 512),
+        claimed: true,
+      };
+    } catch (error) {
+      if (sessionAttached && !tabOwners.has(targetId)) await detachAndReleaseTab(targetId).catch(() => {});
+      throw error;
+    } finally {
+      if (claimingTargets.get(targetId) === task.id) claimingTargets.delete(targetId);
+    }
+  });
 }
 
 async function downloadViaPage(task, targetId, body) {
@@ -2085,6 +2410,7 @@ async function handleRoute(req, parsed, rawBody) {
       brokerVersion: REPORTED_BROKER_VERSION,
       sessions: sessions.size,
       managedTabs: tabOwners.size,
+      claimedTabs: claimedTabCount(),
       activeTasks: activeTaskCount(),
       chromePort,
       controlProbe,
@@ -2178,6 +2504,31 @@ async function handleRoute(req, parsed, rawBody) {
     return jsonResponse(200, await listTaskTabs(task));
   }
 
+  if (pathname === '/v2/tabs/candidates' && req.method === 'GET') {
+    const task = authenticate(req);
+    if (PROFILE_MODE !== 'existing') {
+      throw new ApiError(403, 'CLAIM_DISABLED_IN_MANAGED_MODE', 'Tab claiming is available only in existing browser mode.');
+    }
+    return jsonResponse(200, await listTabCandidates(task, parsed.searchParams));
+  }
+
+  if (pathname === '/v2/tabs/claim' && req.method === 'POST') {
+    const task = authenticate(req);
+    const body = parseJsonBody(rawBody);
+    return jsonResponse(200, await claimTab(task, body));
+  }
+
+  const releaseMatch = /^\/v2\/tabs\/([^/]+)\/release$/.exec(pathname);
+  if (releaseMatch && req.method === 'POST') {
+    const task = authenticate(req);
+    const targetId = decodeURIComponent(releaseMatch[1]);
+    assertOwned(task, targetId);
+    cancelTargetWaits(task, targetId, 'released');
+    await detachAndReleaseTab(targetId);
+    task.lastActivity = Date.now();
+    return jsonResponse(200, { targetId, released: true, closed: false });
+  }
+
   const tabMatch = /^\/v2\/tabs\/([^/]+)(?:\/(snapshot|action|wait|dialog|navigate|back|eval|click|click-at|set-files|setFiles|scroll|screenshot|frames|frame-text|download|access))?$/.exec(pathname);
   if (!tabMatch) throw new ApiError(404, 'NOT_FOUND', 'Endpoint was not found.');
   const targetId = decodeURIComponent(tabMatch[1]);
@@ -2198,8 +2549,10 @@ async function handleRoute(req, parsed, rawBody) {
         targetId,
         type: info.type,
         title: info.title,
-        url: info.url,
+        url: isClaimedOwner(tabOwners.get(targetId)) ? sanitizedPageUrl(info.url) : info.url,
         kind: tabOwners.get(targetId)?.kind,
+        origin: tabOwners.get(targetId)?.origin,
+        rootKind: tabOwners.get(targetId)?.rootKind,
         generation: tabOwners.get(targetId)?.generation || 0,
         dialog: dialogs.get(targetId) || null,
       });
@@ -2207,11 +2560,14 @@ async function handleRoute(req, parsed, rawBody) {
   }
 
   if (!operation && req.method === 'DELETE') {
+    const owner = assertOwned(task, targetId);
+    if (isClaimedOwner(owner)) {
+      throw new ApiError(403, 'CLAIMED_TAB_CLOSE_FORBIDDEN', 'Claimed tabs and their popups cannot be closed by the Broker.');
+    }
     const release = acquireTarget(task, targetId);
     try {
-      const result = await sendCDP('Target.closeTarget', { targetId });
-      removeOwnedTab(targetId);
-      return jsonResponse(200, { targetId, closed: result.success !== false });
+      const result = await closeOwnedTarget(targetId, { taskId: task.id });
+      return jsonResponse(200, { targetId, closed: result.closed, released: result.released });
     } finally { release(); }
   }
 
@@ -2476,8 +2832,7 @@ async function cleanupState() {
       const release = tryAcquireIdleTarget(task, targetId, now);
       if (!release) continue;
       try {
-        const result = await sendCDP('Target.closeTarget', { targetId });
-        if (result.success !== false) removeOwnedTab(targetId);
+        await closeOwnedTarget(targetId, { taskId: task.id });
       } catch {}
       finally { release(); }
     }

@@ -33,7 +33,7 @@
 
 ### 已吸收
 
-- 吸收上游 v2.6.0 的联网策略、CDP 跨站 iframe 文本读取、tab 管理和站点经验机制；以已接受的 `d173a75978ceb2c63fa0b27f7408cd2bf7fe4310` 为行为参考，补充 iframe 隔离表达式执行和页面坐标点击，同时保留显式 existing 模式连接本地 Windows Edge、DevToolsActivePort 动态发现、Proxy 3456、后台 task/tab 隔离和回归测试架构；Windows 默认使用 managed 独立 Profile 与端口 9222。
+- 吸收上游 v2.6.0 的联网策略、CDP 跨站 iframe 文本读取、tab 管理和站点经验机制；以已接受的 `d173a75978ceb2c63fa0b27f7408cd2bf7fe4310` 为行为参考，补充 iframe 隔离表达式执行和页面坐标点击，同时保留显式 existing 模式连接本地 Windows Edge、DevToolsActivePort 动态发现、Broker 3456、后台 task/tab 隔离和回归测试架构；Windows 默认使用 managed 独立 Profile、CDP 端口 9222 和 Broker 3458。
 
 ### 明确不吸收
 

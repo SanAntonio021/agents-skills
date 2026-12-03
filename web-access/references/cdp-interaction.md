@@ -20,6 +20,12 @@ snapshot/ref 不足时使用 CSS `/click`，必要时才用 `/eval`。结构化�
 
 当前标签网址读取失败时，按[技能入口的失败处理](../SKILL.md#失败处理)判断是否可用可信完整网址重新开页；明确安全停止不能这样恢复。新页创建或导航回执只证明请求已接收，仍须等待并从页面回读实际 URL、标题和业务对象，再重新 snapshot。`about:blank`、登录页、意外 origin 或对象不符都不算到达目标；登录按既有流程处理，未知写入先核对实际结果。
 
+## 复用已有标签页
+
+只有用户明确要求复用当前 Edge 中已打开的页面时，才在 `existing` 模式使用 `GET /v2/tabs/candidates`。先以用户提供的网站主机名或页面标题构造具体筛选条件；未提供时先询问一项，不宽泛扫描全部页面。核对候选标题和已脱敏 URL 后，再用准确 `targetId` 与 `expectedOrigin` 调用 `/v2/tabs/claim`。claim 页面在 attach 后会再次核验 origin，身份变化时请求失败并释放 session。
+
+已认领页面可正常 `handoff -> resume -> complete`。完成时只释放 task 归属并 detach，不关闭页面；`POST /v2/tabs/{targetId}/release` 可提前松手，同样不关闭页面。其派生 popup 继承认领根，收尾时也只释放。
+
 折叠内容可能已在 DOM 中，也可能尚未加载，按实际状态判断。懒加载时按需滚动再读取。snapshot/ref 不支持跨域 OOPIF；iframe 内容与受限交互按 [内容提取参考](cdp-content.md#iframe-内容与受限交互) 在隔离上下文或页面坐标路由中处理。同源 Shadow DOM/iframe 必要时可用 CSS 或带 `frameId` 的 `/eval`，不宣称可穿越所有 frame。
 
 ## AX snapshot/ref

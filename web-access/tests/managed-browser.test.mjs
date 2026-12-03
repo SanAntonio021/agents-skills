@@ -23,6 +23,7 @@ import {
 import {
   canonicalConfigPath,
   ensureCanonicalConfig,
+  getProxyPort,
   inspectCanonicalConfig,
 } from '../scripts/runtime-config.mjs';
 import { BROKER_VERSION } from '../scripts/broker-version.mjs';
@@ -210,6 +211,7 @@ test('canonical config migration preserves existing keys and adds managed mode',
     assert.equal(result.config.WEB_ACCESS_BROWSER_MODE, 'managed');
     const updated = fs.readFileSync(configPath, 'utf8');
     assert.match(updated, /^WEB_ACCESS_BROWSER_MODE=managed$/m);
+    assert.match(updated, /^WEB_ACCESS_EDGE_MANAGED_PORT=3458$/m);
     assert.match(updated, /^CUSTOM_SETTING=keep-me$/m);
   } finally {
     for (const [name, value] of Object.entries(previous)) {
@@ -267,7 +269,12 @@ test('read-only config inspection honors default and explicit existing modes', (
     fs.writeFileSync(configPath, explicitExisting, 'utf8');
     const configured = inspectCanonicalConfig();
     assert.equal(configured.config.WEB_ACCESS_BROWSER_MODE, 'existing');
+    assert.equal(configured.config.WEB_ACCESS_EDGE_MANAGED_PORT, '3458');
     assert.equal(fs.readFileSync(configPath, 'utf8'), explicitExisting);
+
+    const migrated = ensureCanonicalConfig();
+    assert.equal(migrated.config.WEB_ACCESS_BROWSER_MODE, 'existing');
+    assert.match(fs.readFileSync(configPath, 'utf8'), /^WEB_ACCESS_EDGE_MANAGED_PORT=3458$/m);
   } finally {
     for (const [name, value] of Object.entries(previous)) {
       const envName = {
@@ -277,6 +284,48 @@ test('read-only config inspection honors default and explicit existing modes', (
       }[name];
       if (value === undefined) delete process.env[envName];
       else process.env[envName] = value;
+    }
+    fs.rmSync(testRoot, { recursive: true, force: true });
+  }
+});
+
+test('Edge Proxy ports follow managed and existing modes with isolated test overrides', () => {
+  const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'web-access-port-modes-'));
+  const localAppData = path.join(testRoot, 'LocalAppData');
+  fs.mkdirSync(localAppData, { recursive: true });
+  const previous = {
+    testMode: process.env.WEB_ACCESS_TEST_MODE,
+    testRoot: process.env.WEB_ACCESS_TEST_ROOT,
+    localAppData: process.env.LOCALAPPDATA,
+    edgeExistingPort: process.env.WEB_ACCESS_EDGE_PORT,
+    edgeManagedPort: process.env.WEB_ACCESS_EDGE_MANAGED_PORT,
+  };
+  try {
+    process.env.WEB_ACCESS_TEST_MODE = '1';
+    process.env.WEB_ACCESS_TEST_ROOT = testRoot;
+    process.env.LOCALAPPDATA = localAppData;
+    delete process.env.WEB_ACCESS_EDGE_PORT;
+    delete process.env.WEB_ACCESS_EDGE_MANAGED_PORT;
+    assert.equal(getProxyPort('edge', { mode: 'existing' }), 3456);
+    assert.equal(getProxyPort('edge', { mode: 'managed' }), 3458);
+    assert.equal(getProxyPort('chrome', { mode: 'managed' }), 3457);
+
+    process.env.WEB_ACCESS_EDGE_PORT = '35656';
+    process.env.WEB_ACCESS_EDGE_MANAGED_PORT = '35658';
+    assert.equal(getProxyPort('edge', { mode: 'existing' }), 35656);
+    assert.equal(getProxyPort('edge', { mode: 'managed' }), 35658);
+  } finally {
+    const names = {
+      testMode: 'WEB_ACCESS_TEST_MODE',
+      testRoot: 'WEB_ACCESS_TEST_ROOT',
+      localAppData: 'LOCALAPPDATA',
+      edgeExistingPort: 'WEB_ACCESS_EDGE_PORT',
+      edgeManagedPort: 'WEB_ACCESS_EDGE_MANAGED_PORT',
+    };
+    for (const [key, value] of Object.entries(previous)) {
+      const name = names[key];
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
     }
     fs.rmSync(testRoot, { recursive: true, force: true });
   }

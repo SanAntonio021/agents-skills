@@ -119,11 +119,11 @@ curl -s -X POST "http://127.0.0.1:3456/v2/tabs/ID/action" \
 
 ## 旧 Proxy 处理
 
-所有生产副本统一读取 `%LOCALAPPDATA%\web-access\config.env`。Windows 默认 `managed`，使用专用 Edge Profile 与 Broker `3456`；明确要求复用当前 Edge 时才选择 `existing`，并从 `DevToolsActivePort` 动态发现 CDP 端口。`existing` 不作为 managed 的故障回退；不复制 Profile，不读取或导出 Cookie、密码库或认证令牌。不要让源码副本、CC Switch 副本或不同 Agent 目录各自创建生产 Broker。Broker 生产端口保持统一；临时端口仅供系统临时目录隔离根下显式 `WEB_ACCESS_TEST_MODE=1` 的测试。
+所有生产副本统一读取 `%LOCALAPPDATA%\web-access\config.env`。Windows 默认 `managed`，使用专用 Edge Profile 与 Broker `3458`；明确要求复用当前 Edge 时才选择 `existing`，使用 Broker `3456` 并从 `DevToolsActivePort` 动态发现 CDP 端口。Chrome Broker 使用 `3457`。`existing` 不作为 managed 的故障回退；不复制 Profile，不读取或导出 Cookie、密码库或认证令牌。不要让源码副本、CC Switch 副本或不同 Agent 目录各自创建生产 Broker。Broker 生产端口保持统一；临时端口仅供系统临时目录隔离根下显式 `WEB_ACCESS_TEST_MODE=1` 的测试。
 
 启动过程先绑定 Proxy 端口，再连接浏览器 CDP。并发启动只有端口胜者能连接浏览器；收到 `EADDRINUSE` 的进程最多等待现有监听者就绪，并严格核验协议版本、浏览器、Proxy 端口、CDP 端口和 task 隔离能力。核验通过后退出，让调用方复用现有 Proxy；核验失败则失败关闭，不停止占用者、不改用备用端口。
 
-同一 Edge 进程与 `3456` 上的正式 Proxy 都保持存活时，只应存在一条正式 Proxy 到该 Edge CDP 的连接，通常只需授权一次。反复出现“允许对此浏览器实例进行远程调试”时，优先排查第二个 Proxy 端口或进程；关闭浏览器、停止正式 Proxy、迁移旧 Proxy 或连接断开后重建，下一次连接仍可能再次提示。
+同一 Edge 进程与 `3456` 上的 existing-mode Proxy 都保持存活时，只应存在一条正式 Proxy 到该 Edge CDP 的连接，通常只需授权一次；managed Edge 使用独立 Profile 与 `3458` 上的 managed-mode Proxy。反复出现“允许对此浏览器实例进行远程调试”时，优先排查第二个 Proxy 端口或进程；关闭浏览器、停止正式 Proxy、迁移旧 Proxy 或连接断开后重建，下一次连接仍可能再次提示。
 
 迁移只由 `web-access` 前检负责。旧 managed 默认遗留的 Proxy 占用正式端口时，只有 `/health`、进程命令行和实例 ID 能证明归属、且无活动 task，才在已有授权内更换该 Proxy；不为切模式关闭对应浏览器。协议/版本不符、归属不明或有活动 task 时保留状态并报告，不终止未知进程或换备用端口。`paper-download` 只消费前检结果，不实现启动、探测或修复。
 

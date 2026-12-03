@@ -45,7 +45,7 @@ description: 获取、复用或导入论文 PDF 到 Zotero，先查已有条目�
 
 Windows 机构模块支持 Python 3.10+、Node.js 22+、IEEE Xplore 和 Optica Publishing Group，依赖同仓库的 `web-access`。Python 环境位于 `%LOCALAPPDATA%\PaperDownload\venv`；短生命周期 Broker task token 保存在 Windows 凭据管理器，不是出版社认证令牌。模块只保留出版物识别、身份/PDF/版本验证与既有 CLI，入库使用 `zotero-workspace-library`，请求格式见其接口契约。
 
-默认前检 `check-deps.mjs --browser edge --json`，由 `web-access` 准备 managed Edge Profile 并连接 HTTP Broker（通常 `127.0.0.1:3456`）。每个任务新建后台 tab，不操作用户日常 Edge；收尾只关闭自有页，不停止 Broker 或 Edge。只有明确要求复用当前 Edge 时才传 `--mode existing` 或设置 `PAPER_DOWNLOAD_BROWSER_MODE=existing`，该模式不会作为 managed 的故障回退。模块不启动、探测修复或另接浏览器，不复制 Profile 或登录数据。HTTP `/json/version` 404 不等于 CDP 失败，控制判定和恢复交给 `web-access`。
+默认前检 `check-deps.mjs --browser edge --json`，由 `web-access` 准备 managed Edge Profile 并连接 HTTP Broker `127.0.0.1:3458`。只有明确要求复用当前 Edge 时才传 `--mode existing` 或设置 `PAPER_DOWNLOAD_BROWSER_MODE=existing`，其 Broker 为 `127.0.0.1:3456`，不会作为 managed 的故障回退。机构模块每个任务新建后台 tab，不扫描或认领用户页面，也不操作用户日常 Edge；如用户明确要求使用已开页面，先确认网站主机名或页面标题，再由 `web-access` 按窄条件筛选并核实页面。收尾只关闭来源可证明为模块创建的页面，不关闭已认领页面；不停止 Broker 或 Edge。模块不启动、探测修复或另接浏览器，不复制 Profile 或登录数据。HTTP `/json/version` 404 不等于 CDP 失败，控制判定和恢复交给 `web-access`。
 
 同一 `--session` 一次只允许一个命令运行；并发调用返回会话占用，不并行操作同一页面。
 

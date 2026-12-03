@@ -64,8 +64,9 @@ Exit code 0 means completion, 2 means unfinished, and 1 means an input or depend
 ## Browser execution contract
 
 The default is the dedicated managed Edge profile, separate from the daily
-Edge session. Its CDP port is `9222`, and the Edge HTTP Broker normally uses
-`127.0.0.1:3456`. The default preflight command is:
+Edge session. Its CDP port is `9222`, and the Edge HTTP Broker uses
+`127.0.0.1:3458`. Explicit `existing` mode uses the daily Edge and Broker
+`127.0.0.1:3456`. Chrome uses Broker `127.0.0.1:3457`. The default preflight command is:
 
 ```powershell
 node <web-access>\scripts\check-deps.mjs --browser edge --json
@@ -78,9 +79,12 @@ currently running daily Edge, whose CDP endpoint is discovered from
 unavailable: `web-access` verifies the WebSocket and background-tab control.
 This module never launches, repairs or reconnects a browser itself.
 
-Each session has its own Broker task, token and new background tab. Do not
-navigate, close or adopt user-owned tabs. `complete` closes only task-owned pages;
-it does not stop the Broker or Edge. For `UNKNOWN_RESULT` during tab creation,
+Each session has its own Broker task, token and new background tab. This module
+does not search for or claim user-owned tabs. If the user explicitly asks to use
+an already-open article, first confirm its publisher host or page title and let
+`web-access` select and verify it. `complete` closes pages created by the module;
+any page claimed through `web-access` is released without being closed. It does
+not stop the Broker or Edge. For `UNKNOWN_RESULT` during tab creation,
 inspect the same task's owned tabs before retrying; do not create a second task
 to guess whether the first operation succeeded.
 

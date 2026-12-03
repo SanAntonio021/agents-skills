@@ -8,15 +8,17 @@ const DEFAULTS = Object.freeze({
   // Use existing only when a task explicitly needs the daily Edge session.
   WEB_ACCESS_BROWSER_MODE: 'managed',
   WEB_ACCESS_EDGE_PORT: '3456',
+  WEB_ACCESS_EDGE_MANAGED_PORT: '3458',
   WEB_ACCESS_CHROME_PORT: '3457',
 });
 
 const DEFAULT_CONFIG = `# web-access canonical user configuration\n` +
-  `# Production copies all read this file. Edge and Chrome ports must stay distinct.\n` +
+  `# Production copies all read this file. Edge existing, Edge managed, and Chrome ports must stay distinct.\n` +
   `WEB_ACCESS_BROWSER=${DEFAULTS.WEB_ACCESS_BROWSER}\n` +
   `# managed uses a dedicated Edge profile; existing uses the daily browser debug toggle.\n` +
   `WEB_ACCESS_BROWSER_MODE=${DEFAULTS.WEB_ACCESS_BROWSER_MODE}\n` +
   `WEB_ACCESS_EDGE_PORT=${DEFAULTS.WEB_ACCESS_EDGE_PORT}\n` +
+  `WEB_ACCESS_EDGE_MANAGED_PORT=${DEFAULTS.WEB_ACCESS_EDGE_MANAGED_PORT}\n` +
   `WEB_ACCESS_CHROME_PORT=${DEFAULTS.WEB_ACCESS_CHROME_PORT}\n`;
 
 const warned = new Set();
@@ -133,29 +135,50 @@ function validateConfig(config, configPath) {
     );
   }
   const edgePort = parsePort(config.WEB_ACCESS_EDGE_PORT, 'WEB_ACCESS_EDGE_PORT');
+  const edgeManagedPort = parsePort(
+    config.WEB_ACCESS_EDGE_MANAGED_PORT || DEFAULTS.WEB_ACCESS_EDGE_MANAGED_PORT,
+    'WEB_ACCESS_EDGE_MANAGED_PORT',
+  );
   const chromePort = parsePort(config.WEB_ACCESS_CHROME_PORT, 'WEB_ACCESS_CHROME_PORT');
-  if (edgePort === chromePort) {
-    throw new RuntimeConfigError('config_invalid', `Edge and Chrome Proxy ports must differ; both are ${edgePort}.`);
+  if (new Set([edgePort, edgeManagedPort, chromePort]).size !== 3) {
+    throw new RuntimeConfigError('config_invalid', 'Edge existing, Edge managed, and Chrome Proxy ports must differ.');
   }
-  if (edgePort !== Number(DEFAULTS.WEB_ACCESS_EDGE_PORT) || chromePort !== Number(DEFAULTS.WEB_ACCESS_CHROME_PORT)) {
+  if (
+    edgePort !== Number(DEFAULTS.WEB_ACCESS_EDGE_PORT) ||
+    edgeManagedPort !== Number(DEFAULTS.WEB_ACCESS_EDGE_MANAGED_PORT) ||
+    chromePort !== Number(DEFAULTS.WEB_ACCESS_CHROME_PORT)
+  ) {
     throw new RuntimeConfigError(
       'config_invalid',
-      `Production Proxy ports are fixed at Edge ${DEFAULTS.WEB_ACCESS_EDGE_PORT} and Chrome ${DEFAULTS.WEB_ACCESS_CHROME_PORT}; ${configPath} differs.`,
+      `Production Proxy ports are fixed at Edge existing ${DEFAULTS.WEB_ACCESS_EDGE_PORT}, Edge managed ${DEFAULTS.WEB_ACCESS_EDGE_MANAGED_PORT}, and Chrome ${DEFAULTS.WEB_ACCESS_CHROME_PORT}; ${configPath} differs.`,
     );
   }
   return {
     WEB_ACCESS_BROWSER: browser,
     WEB_ACCESS_BROWSER_MODE: browserMode,
     WEB_ACCESS_EDGE_PORT: String(edgePort),
+    WEB_ACCESS_EDGE_MANAGED_PORT: String(edgeManagedPort),
     WEB_ACCESS_CHROME_PORT: String(chromePort),
   };
 }
 
 function upgradeConfigContent(content) {
-  if (/^\s*WEB_ACCESS_BROWSER_MODE\s*=/m.test(content)) return content;
+  const additions = [];
+  if (!/^\s*WEB_ACCESS_BROWSER_MODE\s*=/m.test(content)) {
+    additions.push(
+      '# managed uses a dedicated Edge profile; existing uses the daily browser debug toggle.',
+      `WEB_ACCESS_BROWSER_MODE=${DEFAULTS.WEB_ACCESS_BROWSER_MODE}`,
+    );
+  }
+  if (!/^\s*WEB_ACCESS_EDGE_MANAGED_PORT\s*=/m.test(content)) {
+    additions.push(
+      '# Edge managed uses a separate Broker port from Edge existing.',
+      `WEB_ACCESS_EDGE_MANAGED_PORT=${DEFAULTS.WEB_ACCESS_EDGE_MANAGED_PORT}`,
+    );
+  }
+  if (!additions.length) return content;
   const prefix = content.endsWith('\n') ? content : `${content}\n`;
-  return `${prefix}\n# managed uses a dedicated Edge profile; existing uses the daily browser debug toggle.\n` +
-    `WEB_ACCESS_BROWSER_MODE=${DEFAULTS.WEB_ACCESS_BROWSER_MODE}\n`;
+  return `${prefix}\n${additions.join('\n')}\n`;
 }
 
 function writeConfigAtomically(configPath, content) {
@@ -240,6 +263,7 @@ function warnOnce(message, diagnostic) {
 export function getProxyPort(
   browserId,
   {
+    mode = null,
     includeLegacyCdpPort = false,
     diagnostic = null,
     readOnly = false,
@@ -248,7 +272,13 @@ export function getProxyPort(
   const { config, environment } = readOnly
     ? inspectCanonicalConfig(diagnostic)
     : ensureCanonicalConfig(diagnostic);
-  const key = `WEB_ACCESS_${browserId.toUpperCase().replaceAll('-', '_')}_PORT`;
+  const selectedMode = mode || config.WEB_ACCESS_BROWSER_MODE || DEFAULTS.WEB_ACCESS_BROWSER_MODE;
+  if (!['managed', 'existing'].includes(selectedMode)) {
+    throw new RuntimeConfigError('config_invalid', 'Proxy mode must be managed or existing.');
+  }
+  const key = browserId === 'edge' && selectedMode === 'managed'
+    ? 'WEB_ACCESS_EDGE_MANAGED_PORT'
+    : `WEB_ACCESS_${browserId.toUpperCase().replaceAll('-', '_')}_PORT`;
   if (!Object.hasOwn(config, key)) {
     throw new RuntimeConfigError('config_invalid', `Browser ${browserId} has no canonical Proxy port.`);
   }

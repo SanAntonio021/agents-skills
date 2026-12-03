@@ -23,11 +23,11 @@ node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser edge --mode existing
 
 所有生产副本读取 `%LOCALAPPDATA%\web-access\config.env`，缺失时由普通启动路径原子创建；`--status-only` 不创建或迁移配置。Windows 默认模式为 `managed`；设置 `WEB_ACCESS_BROWSER_MODE=existing` 或传入 `--mode existing` 可显式复用日常 Edge。
 
-`managed` 使用 `%LOCALAPPDATA%\web-access\managed-edge-profile` 的独立实例和 CDP 端口 `9222`；`existing` 使用当前 Edge 与 Proxy `3456`，端口从 `DevToolsActivePort` 动态读取。每个任务都在后台创建自有 tab，不修改日常 Edge 页面；任务完成只关闭自有 tab/popup。
+`managed` 使用 `%LOCALAPPDATA%\web-access\managed-edge-profile` 的独立实例、CDP 端口 `9222` 和 Broker `3458`；`existing` 使用当前 Edge、Broker `3456`，CDP 端口从 `DevToolsActivePort` 动态读取。Chrome Broker 使用 `3457`。每个任务默认在后台创建自有 tab，不修改日常 Edge 页面。只有用户明确要求使用已开的页面时，才按网站主机名或标题筛选并核对后认领；缺少这类线索时先询问。来源可证明为本 task 创建的页面和 popup 可在收尾时关闭；认领页面及其派生 popup 只能释放和断开 session。
 
 若运行宿主会在单条普通命令退出时回收整个子进程树（如 Windows Job Object 会使 `check-deps.mjs` 后台派生的 Broker 随命令退出而终止），切勿在后续每条命令开头反复运行 `check-deps.mjs` 重建代理——在 `existing` 模式下每次重连都会触发 Edge 再次弹出“允许远程调试”确认框。此时若确认 `http://127.0.0.1:3456/health` 未留存，应通过宿主支持的常驻后台进程入口单独运行 `node "<web-access技能目录>/scripts/cdp-proxy.mjs" --browser edge --broker-profile-mode existing` 保活，待 `/health` 就绪后再执行一次 `check-deps.mjs --browser edge --mode existing --json` 核验 `ready:true` 与控制探针，整轮后续操作直接复用该常驻 Broker；简单只读核查也可合并到单次命令中完成，避免多次建连。
 
-正常页面操作不加全局锁。默认多个对话共享 managed Edge、CDP 连接和 Proxy，但各自创建独立 task/token/tab；任务不会触碰日常 Edge。显式 existing 模式下多个对话共享当前 Edge 的连接与登录态，各自创建独立 task/token/tab。若当前任务的旧目标 tab 无法可靠读取，可按技能正文用可信完整网址新建后台 tab；新页核实成功后，当前 task 可清理自有旧 tab。CDP 不允许当前 task 关闭其他 task 或用户 tab；非本 task 的旧页只有宿主另有获准的精确句柄关闭接口时才处理，不能用原始 CDP 绕过；不具备该能力时保留旧页。
+正常页面操作不加全局锁。默认多个对话共享 managed Edge、CDP 连接和 Proxy，但各自创建独立 task/token/tab；任务不会触碰日常 Edge。显式 existing 模式下多个对话共享当前 Edge 的连接与登录态，各自创建独立 task/token/tab。若用户明确要求复用已有页面，按网站主机名或标题筛选候选并核实；没有这类线索时先询问，不宽泛扫描。当前 task 的已创建页面无法可靠读取时，可按技能正文用可信完整网址新建后台 tab；新页核实成功后，只清理来源可证明为本 task 创建的旧页。认领页面及其派生 popup 在 `complete keep:false` 或任务删除时只释放，不关闭。
 
 `check-deps` 只有在 Broker、浏览器身份和真实后台 task/tab 控制探针都通过后才返回 `ready:true`。任务创建使用 `background:true`，不主动激活或抢占用户当前页面。
 
@@ -49,9 +49,9 @@ Proxy 或 Edge 重启会清空 task、token、归属、session 和 ref；浏览�
 
 多个目标独立且分工有益时可交给子 Agent，说明所需结果、材料和约束，并要求加载 `web-access`；不为简单单页任务强行分工。每个对话或子 Agent 创建独立 task，只使用其 token、自有 tab 和 popup；受管 Edge 与长期 Proxy 复用同一 CDP 连接，任务之间不共享 token，跨浏览器 token 不通用。单个 Proxy 最多同时保留 32 个非终态 task。
 
-任务完成或终止前，先记录并核实用户可重新打开的结果与验收链接，再调用 [complete](cdp-protocol.md#post-v2taskstaskidcomplete)，使用 `keep:false` 关闭自有 tab 和 popup；仅用户明确要求保留时用 `keep:true`。核对关闭回执，超时或未知结果按协议如实报告，不能把 task 已终结当作全部页面已关闭。
+任务完成或终止前，先记录并核实用户可重新打开的结果与验收链接，再调用 [complete](cdp-protocol.md#post-v2taskstaskidcomplete)。`keep:false` 关闭来源可证明为本 task 创建的 tab 和 popup，并释放认领页及其派生 popup；认领页始终保留在浏览器。仅用户明确要求保留全部自建页面时用 `keep:true`。核对关闭与释放回执，超时或未知结果按协议如实报告，不能把 task 已终结当作全部页面已关闭。
 
-handoff 状态先按用户接管流程恢复，不能用 complete 绕开屏障。active task 30 分钟无操作、handoff 30 分钟未恢复都会过期并把尚存 tab 释放给用户。保留长期 Proxy、受管 Edge 和用户原有页面，不把停止 Proxy 或关闭用户浏览器作为收尾步骤。
+handoff 状态先按用户接管流程恢复，不能用 complete 绕开屏障。`resume` 会继续同一 task 下仍存在的自建或认领页面；恢复后先重新观察页面。active task 30 分钟无操作、handoff 30 分钟未恢复都会过期并把尚存 tab 释放给用户。保留长期 Proxy、受管 Edge 和用户原有页面，不把停止 Proxy 或关闭用户浏览器作为收尾步骤。
 
 ## 登录与用户接管
 
@@ -60,6 +60,8 @@ handoff 状态先按用户接管流程恢复，不能用 complete 绕开屏障�
 机构下载按 [paper-download 的公开机构访问模块](../../paper-download/references/publisher-download-playbook.md#公开机构访问模块) 执行；登录由 Broker `/access` 完成，不向模型返回字段值。浏览器原生账号下拉框不在 DOM 中、CDP 也碰不到，这时由下面的本机凭据助手接手，不改用 Computer Use；模型和通用网页脚本不读取密码框值、密码管理器内容或导出凭据。
 
 任何自动登录路径在提交前都核对 HTTPS origin、路径、字段归属、同源表单目标与唯一可见登录控件；未知执行结果先查原任务状态，不清提交标记、不盲重填或重复提交。需要系统解锁、MFA、扫码、短信/动态口令、账号歧义或变化的 SSO 发布范围时才交接；邮箱验证码在已有且获授权的邮箱页面或邮件连接器可访问时由 web-access 读取并提交一次。
+
+终端调用方没有常驻进程或 REPL 内存，且需要跨命令或跨轮完成 `handoff -> resume` 时，可将 `{taskId, taskToken, targetId}` 暂存在系统 `TEMP` 下本任务独立、仅当前用户可读写的临时 JSON 文件中。后续调用从该文件读取状态。令牌不得写入仓库或共享目录，也不得出现在 stdout、stderr、URL、日志、错误信息或交付文字中。任务 `complete` 或终止后立即删除该文件，并回读确认文件已消失。
 
 ### 本机凭据助手
 

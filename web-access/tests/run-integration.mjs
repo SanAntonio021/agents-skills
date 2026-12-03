@@ -214,6 +214,23 @@ function tokenBytes(token) {
   catch { return 0; }
 }
 
+function verifyTemporaryTreeIsUnlinked(root) {
+  const pending = [root];
+  while (pending.length) {
+    const current = pending.pop();
+    const stats = fs.lstatSync(current);
+    if (stats.isSymbolicLink() || (stats.attributes & 0x400)) {
+      throw new Error('Temporary test directory contains a reparse point');
+    }
+    if (stats.isFile() && stats.nlink > 1) {
+      throw new Error('Temporary test directory contains a hard-linked file');
+    }
+    if (stats.isDirectory()) {
+      for (const entry of fs.readdirSync(current)) pending.push(path.join(current, entry));
+    }
+  }
+}
+
 async function createTask(base, key = nextKey('task')) {
   const result = await postJson(base, '/v2/tasks', {}, { key });
   assertStatus(result, 200, 201);
@@ -227,6 +244,20 @@ async function createTab(base, task, url, key = nextKey('tab')) {
   assertStatus(result, 200, 201);
   assert.equal(typeof result.body.targetId, 'string');
   return { targetId: result.body.targetId, key, response: result };
+}
+
+async function claimTab(base, task, targetId, expectedOrigin, options = {}, key = nextKey('claim')) {
+  return postJson(base, '/v2/tabs/claim', {
+    targetId,
+    expectedOrigin,
+    ...options,
+  }, { token: task.taskToken, key });
+}
+
+function addMockPage(mock, targetId, url, title = 'Mock Page', extra = {}) {
+  const target = { targetId, type: 'page', title, url, attached: false, ...extra };
+  mock.targets.set(targetId, target);
+  return target;
 }
 
 function tabsFrom(body) {
@@ -303,21 +334,30 @@ function rawHostRequest(port, host) {
 
 async function startIsolatedProxy(mock, extraEnv = {}) {
   const proxyPort = await freePort();
+  const profileMode = extraEnv.WEB_ACCESS_PROFILE_MODE || 'existing';
+  const managedInstanceId = extraEnv.WEB_ACCESS_MANAGED_INSTANCE_ID || `isolated-managed-${proxyPort}`;
   const isolatedTestRoot = path.join(tempRoot, `isolated-${proxyPort}`);
   const isolatedLocalAppData = path.join(isolatedTestRoot, 'LocalAppData');
   fs.mkdirSync(isolatedTestRoot, { recursive: true });
   writeDevToolsPort(isolatedLocalAppData, 'edge', mock.port);
+  const edgeExistingPort = profileMode === 'existing' ? proxyPort : await freePort();
+  const edgeManagedPort = profileMode === 'managed' ? proxyPort : await freePort();
   const env = {
     ...process.env,
     WEB_ACCESS_TEST_MODE: '1',
     WEB_ACCESS_TEST_ROOT: isolatedTestRoot,
     LOCALAPPDATA: isolatedLocalAppData,
+    WEB_ACCESS_PROFILE_MODE: profileMode,
+    WEB_ACCESS_MANAGED_INSTANCE_ID: managedInstanceId,
     CDP_PROXY_PORT: String(proxyPort),
-    WEB_ACCESS_EDGE_PORT: String(proxyPort),
+    WEB_ACCESS_EDGE_PORT: String(edgeExistingPort),
+    WEB_ACCESS_EDGE_MANAGED_PORT: String(edgeManagedPort),
     WEB_ACCESS_CHROME_PORT: String(await freePort()),
     ...extraEnv,
   };
-  const child = spawnNode([proxyScript, '--browser', 'edge'], env);
+  const args = [proxyScript, '--browser', 'edge'];
+  if (profileMode === 'managed') args.push('--broker-profile-mode', 'managed', '--managed-instance-id', managedInstanceId);
+  const child = spawnNode(args, env);
   await waitForHealth(proxyPort);
   await waitUntil(async () => (await getHealth(proxyPort))?.connected, 'isolated proxy CDP connection');
   return { child, port: proxyPort, base: `http://127.0.0.1:${proxyPort}`, env };
@@ -380,7 +420,9 @@ const baseEnv = {
   WEB_ACCESS_TEST_MODE: '1',
   WEB_ACCESS_TEST_ROOT: tempRoot,
   LOCALAPPDATA: localAppData,
+  WEB_ACCESS_PROFILE_MODE: 'existing',
   WEB_ACCESS_EDGE_PORT: String(edgeProxyPort),
+  WEB_ACCESS_EDGE_MANAGED_PORT: String(await freePort()),
   WEB_ACCESS_CHROME_PORT: String(chromeProxyPort),
   CDP_PROXY_PORT: String(edgeProxyPort),
   CDP_TAB_IDLE_TIMEOUT: '300000',
@@ -404,7 +446,7 @@ try {
     fs.mkdirSync(path.dirname(legacyConfig), { recursive: true });
     fs.writeFileSync(legacyConfig, 'WEB_ACCESS_BROWSER=edge\nWEB_ACCESS_EDGE_PORT=10056\nWEB_ACCESS_CHROME_PORT=10057\n');
     const script = `import { canonicalConfigPath, getProxyPort } from ${JSON.stringify(runtimeConfigUrl)}; ` +
-      `console.log(JSON.stringify({ port: getProxyPort('edge'), configPath: canonicalConfigPath() }));`;
+      `console.log(JSON.stringify({ port: getProxyPort('edge', { mode: 'existing' }), configPath: canonicalConfigPath() }));`;
     const child = spawnNode(
       ['--input-type=module', '--eval', script],
       productionEnv(productionLocalAppData, { WEB_ACCESS_EDGE_PORT: '3456' }),
@@ -416,6 +458,7 @@ try {
     assert.equal(result.configPath, path.join(productionLocalAppData, 'web-access', 'config.env'));
     const canonical = fs.readFileSync(result.configPath, 'utf8');
     assert.match(canonical, /WEB_ACCESS_EDGE_PORT=3456/);
+    assert.match(canonical, /WEB_ACCESS_EDGE_MANAGED_PORT=3458/);
     assert.match(canonical, /WEB_ACCESS_CHROME_PORT=3457/);
     assert.match(fs.readFileSync(legacyConfig, 'utf8'), /10056/);
     return { port: result.port, legacyIgnored: true, canonicalCreated: true };
@@ -541,6 +584,121 @@ try {
       return { requestOrder: ['/health', '/capabilities'], capabilities: validCapabilities, reused: true };
     } finally {
       await new Promise((resolve) => stub.close(resolve));
+    }
+  });
+
+  await runTest('check-deps-whitelists-tab-claim-capabilities-when-present', async () => {
+    const proxyPort = await freePort();
+    const expectedHealth = { ...capabilityHealth, proxyPort };
+    const tabClaim = {
+      enabled: true,
+      candidates: 'GET /v2/tabs/candidates',
+      claim: 'POST /v2/tabs/claim',
+      release: 'POST /v2/tabs/{targetId}/release',
+      secret: 'must-not-pass-through',
+    };
+    const stub = await startProxyStub(proxyPort, expectedHealth, {
+      body: { ...validCapabilities, tabClaim, unknown: 'must-not-pass-through' },
+    });
+    try {
+      const env = { ...baseEnv, CDP_PROXY_PORT: String(proxyPort), WEB_ACCESS_EDGE_PORT: String(proxyPort) };
+      const child = spawnNode([checkDepsScript, '--browser', 'edge', '--mode', 'existing', '--no-probe', '--json'], env);
+      const code = await waitForExit(child, 10000);
+      assert.equal(code, 0, `${child.stdoutText}\n${child.stderrText}`);
+      const report = JSON.parse(child.stdoutText);
+      assert.deepEqual(report.results?.[0]?.capabilities?.tabClaim, {
+        enabled: true,
+        candidates: 'GET /v2/tabs/candidates',
+        claim: 'POST /v2/tabs/claim',
+        release: 'POST /v2/tabs/{targetId}/release',
+      });
+      assert.ok(!child.stdoutText.includes('must-not-pass-through'));
+      assert.equal(report.results?.[0]?.capabilities?.userTabsVisible, false);
+      return { tabClaimWhitelisted: true, unknownFieldsRemoved: true, userTabsVisible: false };
+    } finally {
+      await new Promise((resolve) => stub.close(resolve));
+    }
+  });
+
+  await runTest('managed-and-existing-brokers-run-on-independent-ports', async () => {
+    const mock = await startMockCdpServer('edge');
+    let existing = null;
+    let managed = null;
+    try {
+      existing = await startIsolatedProxy(mock, { WEB_ACCESS_PROFILE_MODE: 'existing' });
+      managed = await startIsolatedProxy(mock, { WEB_ACCESS_PROFILE_MODE: 'managed' });
+      const [existingHealth, managedHealth] = await Promise.all([
+        waitForHealth(existing.port),
+        waitForHealth(managed.port),
+      ]);
+      assert.notEqual(existing.port, managed.port);
+      assert.equal(existingHealth.profileMode, 'existing');
+      assert.equal(managedHealth.profileMode, 'managed');
+      assert.equal(existingHealth.proxyPort, existing.port);
+      assert.equal(managedHealth.proxyPort, managed.port);
+      const managedCapabilities = await getJson(managed.base, '/capabilities');
+      assert.equal(managedCapabilities.body.userTabsVisible, false);
+      assert.equal(managedCapabilities.body.tabClaim.enabled, false);
+      const task = await createTask(managed.base);
+      const candidates = await getJson(managed.base, '/v2/tabs/candidates?host=user-existing.test', task.taskToken);
+      assertError(candidates, 403, 'CLAIM_DISABLED_IN_MANAGED_MODE');
+      return { existingPort: existing.port, managedPort: managed.port, simultaneous: true, managedClaimDisabled: true };
+    } finally {
+      if (managed) await stopIsolatedProxy(managed);
+      if (existing) await stopIsolatedProxy(existing);
+      await mock.close();
+    }
+  });
+
+  await runTest('existing-mode-safely-migrates-verified-old-managed-broker', async () => {
+    const mock = await startMockCdpServer('edge');
+    const oldManaged = await startIsolatedProxy(mock, { WEB_ACCESS_PROFILE_MODE: 'managed' });
+    try {
+      const oldHealth = await getHealth(oldManaged.port);
+      assert.equal(oldHealth.profileMode, 'managed');
+      assert.equal(oldHealth.proxyPort, oldManaged.port);
+      assert.equal(oldHealth.activeTasks, 0);
+      assert.equal(oldHealth.sessions, 0);
+      assert.equal(oldHealth.managedTabs, 0);
+
+      const env = {
+        ...baseEnv,
+        CDP_PROXY_PORT: String(oldManaged.port),
+        WEB_ACCESS_EDGE_PORT: String(oldManaged.port),
+      };
+      const statusCheck = spawnNode([
+        checkDepsScript,
+        '--browser', 'edge',
+        '--mode', 'existing',
+        '--status-only',
+        '--no-probe',
+        '--json',
+      ], env);
+      await waitForExit(statusCheck, 10000);
+      const statusReport = JSON.parse(statusCheck.stdoutText);
+      assert.equal(statusReport.results?.[0]?.status, 'managed_proxy_migration_available');
+      assert.equal((await getHealth(oldManaged.port)).pid, oldHealth.pid, 'status-only must leave the old Broker running');
+
+      const migration = spawnNode([
+        checkDepsScript,
+        '--browser', 'edge',
+        '--mode', 'existing',
+        '--no-probe',
+        '--json',
+      ], env);
+      assert.equal(await waitForExit(migration, 30000), 0, `${migration.stdoutText}\n${migration.stderrText}`);
+      const report = JSON.parse(migration.stdoutText);
+      const migratedHealth = await waitUntil(async () => {
+        const health = await getHealth(oldManaged.port);
+        return health?.profileMode === 'existing' ? health : null;
+      }, 'existing Broker after safe migration');
+      assert.equal(report.results?.[0]?.status, 'ready');
+      assert.equal(migratedHealth.proxyPort, oldManaged.port);
+      assert.notEqual(migratedHealth.pid, oldHealth.pid);
+      return { statusOnlyPreservedOldBroker: true, verifiedManagedBrokerReplaced: true, newMode: 'existing' };
+    } finally {
+      await stopIsolatedProxy(oldManaged);
+      await mock.close();
     }
   });
 
@@ -744,6 +902,182 @@ try {
     return { tokenBytes: tokenBytes(first.taskToken), replayedTask: first.taskId, replayedTarget: tab.targetId };
   });
 
+  await runTest('tab-candidates-apply-narrow-filters-hide-private-tabs-and-redact-urls', async () => {
+    const target = edgeMock.targets.get('edge-user-target');
+    target.title = 'Existing Publisher Article';
+    target.url = 'https://user-existing.test/article/path?session-secret=private#section';
+    const task = await createTask(edgeBase);
+    const otherTask = await createTask(edgeBase);
+    const privateTab = await createTab(edgeBase, otherTask, 'https://user-existing.test/private-task-page');
+    const ownedTab = await createTab(edgeBase, task, 'https://user-existing.test/current-task-page');
+    const unaccountedPopupId = 'unaccounted-popup-of-other-task';
+    addMockPage(edgeMock, unaccountedPopupId, 'https://user-existing.test/private-popup', 'Private popup', {
+      openerId: privateTab.targetId,
+    });
+    addMockPage(edgeMock, 'internal-chrome-page', 'chrome://settings/', 'Settings');
+    addMockPage(edgeMock, 'internal-broker-page', `http://127.0.0.1:${edgeProxyPort}/health`, 'Broker health');
+    addMockPage(edgeMock, 'internal-old-edge-port', 'http://127.0.0.1:3456/health', 'Legacy Broker health');
+    addMockPage(edgeMock, 'internal-managed-edge-port', 'http://127.0.0.1:3458/health', 'Managed Broker health');
+
+    const candidates = await getJson(edgeBase, '/v2/tabs/candidates?host=user-existing.test', task.taskToken);
+    assert.equal(candidates.status, 200, JSON.stringify(candidates.body));
+    const userCandidate = candidates.body.find((item) => item.targetId === 'edge-user-target');
+    assert.ok(userCandidate, JSON.stringify(candidates.body));
+    assert.equal(userCandidate.claimable, true);
+    assert.equal(userCandidate.busyReason, null);
+    assert.equal(userCandidate.ownedByCurrentTask, false);
+    assert.equal(userCandidate.url, 'https://user-existing.test/article/path');
+    assert.ok(!JSON.stringify(candidates.body).includes('session-secret'));
+    assert.ok(!candidates.body.some((item) => item.targetId === privateTab.targetId));
+    assert.ok(!candidates.body.some((item) => item.targetId === unaccountedPopupId));
+    assert.ok(!candidates.body.some((item) => item.targetId.startsWith('internal-')));
+    const owned = candidates.body.find((item) => item.targetId === ownedTab.targetId);
+    assert.equal(owned?.claimable, false);
+    assert.equal(owned?.busyReason, 'owned_by_current_task');
+    assert.equal(owned?.ownedByCurrentTask, true);
+
+    const privatePopupClaim = await claimTab(edgeBase, task, unaccountedPopupId, 'https://user-existing.test');
+    assertError(privatePopupClaim, 404, 'TARGET_NOT_FOUND');
+
+    const completedOtherTask = await taskTransition(edgeBase, otherTask, 'complete', { keep: false });
+    assert.equal(completedOtherTask.status, 200, JSON.stringify(completedOtherTask.body));
+    const terminalPopupId = 'unaccounted-popup-of-terminal-task';
+    addMockPage(edgeMock, terminalPopupId, 'https://user-existing.test/late-popup', 'Late private popup', {
+      openerId: privateTab.targetId,
+    });
+    const afterCompletion = await getJson(edgeBase, '/v2/tabs/candidates?host=user-existing.test', task.taskToken);
+    assert.equal(afterCompletion.status, 200, JSON.stringify(afterCompletion.body));
+    assert.ok(!afterCompletion.body.some((item) => item.targetId === terminalPopupId));
+    const terminalPopupClaim = await claimTab(edgeBase, task, terminalPopupId, 'https://user-existing.test');
+    assertError(terminalPopupClaim, 404, 'TARGET_NOT_FOUND');
+
+    for (const query of ['', '?host=', '?urlIncludes=ht', '?titleIncludes=https']) {
+      const result = await getJson(edgeBase, `/v2/tabs/candidates${query}`, task.taskToken);
+      assertError(result, 400, 'FILTER_TOO_BROAD');
+    }
+    return {
+      candidateRedacted: true,
+      privatePagesHidden: true,
+      unaccountedPopupHidden: true,
+      terminalOpenerPopupHidden: true,
+      protectedPagesHidden: true,
+      broadFiltersRejected: true,
+    };
+  });
+
+  await runTest('claim-requires-origin-redacts-url-and-prevents-cross-task-races', async () => {
+    const targetId = 'claim-race-target';
+    const rawUrl = 'https://claim.example.test/article?secret=query-value#private-fragment';
+    addMockPage(edgeMock, targetId, rawUrl, 'Claimable article');
+    addMockPage(edgeMock, 'claim-internal-protocol', 'chrome://settings/', 'Internal settings');
+    for (const [internalId, port] of [
+      ['claim-internal-existing-broker', 3456],
+      ['claim-internal-chrome-broker', 3457],
+      ['claim-internal-managed-broker', 3458],
+      ['claim-internal-cdp', edgeMock.port],
+    ]) {
+      addMockPage(edgeMock, internalId, `http://127.0.0.1:${port}/health`, 'Broker health');
+    }
+    const taskA = await createTask(edgeBase);
+    const taskB = await createTask(edgeBase);
+    const missingOrigin = await postJson(edgeBase, '/v2/tabs/claim', { targetId }, {
+      token: taskA.taskToken,
+      key: nextKey('claim-missing-origin'),
+    });
+    assertError(missingOrigin, 400, 'EXPECTED_ORIGIN_REQUIRED');
+    const protocolPage = await claimTab(edgeBase, taskA, 'claim-internal-protocol', 'https://settings.example.test');
+    assertError(protocolPage, 403, 'TARGET_URL_FORBIDDEN');
+    for (const targetId of [
+      'claim-internal-existing-broker',
+      'claim-internal-chrome-broker',
+      'claim-internal-managed-broker',
+      'claim-internal-cdp',
+    ]) {
+      const protectedPage = await claimTab(edgeBase, taskA, targetId, 'http://127.0.0.1');
+      assertError(protectedPage, 403, 'TARGET_URL_FORBIDDEN');
+    }
+    const changedIdentity = await claimTab(edgeBase, taskA, targetId, 'https://other.example.test');
+    assertError(changedIdentity, 409, 'TARGET_IDENTITY_CHANGED');
+
+    const [claimA, claimB] = await Promise.all([
+      claimTab(edgeBase, taskA, targetId, 'https://claim.example.test'),
+      claimTab(edgeBase, taskB, targetId, 'https://claim.example.test'),
+    ]);
+    const claims = [claimA, claimB];
+    const winnerIndex = claims.findIndex((result) => result.status === 200);
+    assert.notEqual(winnerIndex, -1, JSON.stringify(claims.map((result) => result.body)));
+    const loser = claims[1 - winnerIndex];
+    assertError(loser, 409, 'TARGET_ALREADY_CLAIMED');
+    const winner = winnerIndex === 0 ? taskA : taskB;
+    const loserTask = winner === taskA ? taskB : taskA;
+    const claimed = claims[winnerIndex];
+    assert.equal(claimed.body.kind, 'claimed');
+    assert.equal(claimed.body.origin, 'https://claim.example.test');
+    assert.equal(claimed.body.url, 'https://claim.example.test/article');
+    assert.ok(!JSON.stringify(claimed.body).includes('secret=query-value'));
+    assert.ok(!JSON.stringify(claimed.body).includes('private-fragment'));
+    const state = await getJson(edgeBase, `/v2/tabs/${encodeURIComponent(targetId)}`, winner.taskToken);
+    assert.equal(state.body.kind, 'claimed');
+    assert.equal(state.body.origin, 'claimed');
+    assert.equal(state.body.rootKind, 'claimed');
+    assert.equal(state.body.url, 'https://claim.example.test/article');
+    const privateRead = await getJson(edgeBase, `/v2/tabs/${encodeURIComponent(targetId)}`, loserTask.taskToken);
+    assertError(privateRead, 404, 'TARGET_NOT_FOUND');
+    const secondClaim = await claimTab(edgeBase, loserTask, targetId, 'https://claim.example.test');
+    assertError(secondClaim, 409, 'TARGET_ALREADY_CLAIMED');
+    const deleteAttempt = await request(`${edgeBase}/v2/tabs/${encodeURIComponent(targetId)}`, {
+      method: 'DELETE',
+      headers: jsonHeaders({ token: winner.taskToken, key: nextKey('claimed-delete') }),
+      body: '{}',
+    });
+    assertError(deleteAttempt, 403, 'CLAIMED_TAB_CLOSE_FORBIDDEN');
+    assert.ok(edgeMock.targets.has(targetId), 'claimed page DELETE must preserve the browser page');
+
+    const release = await postJson(edgeBase, `/v2/tabs/${encodeURIComponent(targetId)}/release`, {}, {
+      token: winner.taskToken,
+      key: nextKey('claimed-release'),
+    });
+    assert.equal(release.status, 200, JSON.stringify(release.body));
+    assert.deepEqual(release.body, { targetId, released: true, closed: false });
+    assert.ok(edgeMock.targets.has(targetId));
+    assert.equal(edgeMock.sessionForTarget(targetId), null);
+    return { winner: winner.taskId, concurrentLoserCode: 'TARGET_ALREADY_CLAIMED', redacted: true, releaseDidNotClose: true };
+  });
+
+  await runTest('claim-rechecks-origin-after-session-attach-and-detaches-on-change', async () => {
+    let mock = null;
+    let reads = 0;
+    const targetId = 'claim-toctou-target';
+    mock = await startMockCdpServer('edge', {
+      afterGetTargetInfo: (info, requestedId) => {
+        if (requestedId !== targetId || !info) return;
+        reads++;
+        if (reads === 1) mock.targets.get(targetId).url = 'https://changed-origin.example.test/article';
+      },
+    });
+    mock.addPage(targetId, 'https://expected-origin.example.test/article', 'TOCTOU page');
+    const instance = await startIsolatedProxy(mock);
+    try {
+      const task = await createTask(instance.base);
+      const before = mock.commands.length;
+      const claim = await claimTab(instance.base, task, targetId, 'https://expected-origin.example.test');
+      assertError(claim, 409, 'TARGET_IDENTITY_CHANGED');
+      const commands = mock.commands.slice(before);
+      const attach = commands.findIndex((command) => command.method === 'Target.attachToTarget' && command.params.targetId === targetId);
+      const detach = commands.findIndex((command) => command.method === 'Target.detachFromTarget');
+      assert.ok(attach >= 0 && detach > attach, JSON.stringify(commands.map(({ method }) => method)));
+      const tabs = await getJson(instance.base, '/v2/tabs', task.taskToken);
+      assert.deepEqual(tabs.body, []);
+      assert.ok(mock.targets.has(targetId));
+      assert.equal(mock.sessionForTarget(targetId), null);
+      assert.equal(mock.commands.some((command) => command.method === 'Target.closeTarget' && command.params.targetId === targetId), false);
+      return { secondOriginCheck: true, detachedAfterMismatch: true, pagePreserved: true };
+    } finally {
+      await stopIsolatedProxy(instance);
+      await mock.close();
+    }
+  });
+
   await runTest('created-tab-attaches-and-initializes-before-requested-navigation', async () => {
     const task = await createTask(edgeBase);
     const url = 'https://example.test/create-order';
@@ -765,6 +1099,7 @@ try {
   });
 
   await runTest('task-tab-isolation-popup-and-browser-scope', async () => {
+    const connectionsBefore = edgeMock.totalConnections;
     const taskA = await createTask(edgeBase);
     const taskB = await createTask(edgeBase);
     const [tabA, tabB] = await Promise.all([
@@ -790,8 +1125,8 @@ try {
     }, 'popup 继承 task');
     assert.ok(popupTabs.some((tab) => tab.targetId === popupId));
     assert.ok(!(await listTabs(edgeBase, taskB)).some((tab) => tab.targetId === popupId));
-    assert.equal(edgeMock.totalConnections, 1, '同一 Proxy 应只建立一个 CDP WebSocket');
-    return { taskATabs: popupTabs.map((tab) => tab.targetId), taskBTabs: [tabB.targetId], cdpWebSockets: edgeMock.totalConnections };
+    assert.equal(edgeMock.totalConnections, connectionsBefore, '任务隔离操作不得重建既有 CDP WebSocket');
+    return { taskATabs: popupTabs.map((tab) => tab.targetId), taskBTabs: [tabB.targetId], cdpWebSocketsReused: true };
   });
 
   await runTest('popup-lineage-reconciles-and-late-popups-follow-complete-policy', async () => {
@@ -811,6 +1146,248 @@ try {
     assert.equal(lateComplete.status, 200, JSON.stringify(lateComplete.body));
     await waitUntil(() => !edgeMock.targets.has(lateParent) && !edgeMock.targets.has(lateChild), '终态墓碑关闭晚到 popup', 3000);
     return { reconciledNested: true, lateNestedClosed: true };
+  });
+
+  await runTest('claimed-tab-popups-survive-delete-and-handoff-resume-complete', async () => {
+    const target = edgeMock.targets.get('edge-user-target');
+    target.title = 'Claimed article for handoff';
+    target.url = 'https://handoff-claim.example.test/article?private=query#section';
+    const task = await createTask(edgeBase);
+    const claim = await claimTab(edgeBase, task, target.targetId, 'https://handoff-claim.example.test');
+    assert.equal(claim.status, 200, JSON.stringify(claim.body));
+    const rootState = await getJson(edgeBase, `/v2/tabs/${encodeURIComponent(target.targetId)}`, task.taskToken);
+    assert.equal(rootState.body.kind, 'claimed');
+    assert.equal(rootState.body.rootKind, 'claimed');
+
+    const popupId = edgeMock.createPopup(target.targetId, 'https://handoff-claim.example.test/popup?private=popup');
+    await waitUntil(async () => {
+      const tabs = await listTabs(edgeBase, task);
+      return tabs.some((tab) => tab.targetId === popupId) ? tabs : null;
+    }, 'claimed popup adoption');
+    const popupState = await getJson(edgeBase, `/v2/tabs/${encodeURIComponent(popupId)}`, task.taskToken);
+    assert.equal(popupState.body.kind, 'popup');
+    assert.equal(popupState.body.rootKind, 'claimed');
+    for (const targetId of [target.targetId, popupId]) {
+      const deleted = await request(`${edgeBase}/v2/tabs/${encodeURIComponent(targetId)}`, {
+        method: 'DELETE',
+        headers: jsonHeaders({ token: task.taskToken, key: nextKey('claimed-popup-delete') }),
+        body: '{}',
+      });
+      assertError(deleted, 403, 'CLAIMED_TAB_CLOSE_FORBIDDEN');
+    }
+
+    const handoff = await taskTransition(edgeBase, task, 'handoff', { targetId: target.targetId });
+    assert.equal(handoff.status, 200, JSON.stringify(handoff.body));
+    const resume = await taskTransition(edgeBase, task, 'resume');
+    assert.equal(resume.status, 200, JSON.stringify(resume.body));
+    assert.ok(resume.body.targetIds.includes(target.targetId));
+    assert.ok(resume.body.targetIds.includes(popupId));
+    const before = edgeMock.commands.length;
+    const complete = await taskTransition(edgeBase, task, 'complete', { keep: false });
+    assert.equal(complete.status, 200, JSON.stringify(complete.body));
+    assert.equal(complete.body.closed, 0);
+    assert.equal(complete.body.released, 2);
+    assert.ok(edgeMock.targets.has(target.targetId));
+    assert.ok(edgeMock.targets.has(popupId));
+    assert.equal(edgeMock.commands.slice(before).filter((command) =>
+      command.method === 'Target.closeTarget' && [target.targetId, popupId].includes(command.params.targetId)).length, 0);
+    assert.equal(edgeMock.sessionForTarget(target.targetId), null);
+    assert.equal(edgeMock.sessionForTarget(popupId), null);
+    return { handoffResumeComplete: true, claimedTabsReleased: 2, claimedPagesClosed: 0 };
+  });
+
+  await runTest('claimed-popup-created-during-complete-lock-is-never-closed', async () => {
+    const delays = {};
+    const raceMock = await startMockCdpServer('edge', { commandDelays: delays });
+    const raceProxy = await startIsolatedProxy(raceMock);
+    try {
+      const target = raceMock.targets.get('edge-user-target');
+      target.url = 'https://complete-race.example.test/article';
+      const task = await createTask(raceProxy.base);
+      const claim = await claimTab(raceProxy.base, task, target.targetId, 'https://complete-race.example.test');
+      assert.equal(claim.status, 200, JSON.stringify(claim.body));
+
+      delays['Target.getTargets'] = 500;
+      const before = raceMock.commands.filter((command) => command.method === 'Target.getTargets').length;
+      const completion = taskTransition(raceProxy.base, task, 'complete', { keep: false });
+      await waitUntil(() => raceMock.commands.filter((command) => command.method === 'Target.getTargets').length > before,
+        'complete popup reconciliation');
+      const popupId = raceMock.createPopup(target.targetId, 'https://complete-race.example.test/popup');
+      const complete = await completion;
+      assert.equal(complete.status, 200, JSON.stringify(complete.body));
+      assert.equal(complete.body.closed, 0);
+      assert.equal(complete.body.released, 1);
+      await delay(100);
+      assert.ok(raceMock.targets.has(target.targetId));
+      assert.ok(raceMock.targets.has(popupId));
+      assert.equal(raceMock.commands.some((command) =>
+        command.method === 'Target.closeTarget' && [target.targetId, popupId].includes(command.params.targetId)), false);
+      return { completionLockRace: true, claimedRootPreserved: true, latePopupPreserved: true };
+    } finally {
+      await stopIsolatedProxy(raceProxy);
+      await raceMock.close();
+    }
+  });
+
+  await runTest('resume-explains-when-no-created-or-claimed-page-remains', async () => {
+    const task = await createTask(edgeBase);
+    const tab = await createTab(edgeBase, task, 'https://example.test/resume-release');
+    const handoff = await taskTransition(edgeBase, task, 'handoff', { targetId: tab.targetId });
+    assert.equal(handoff.status, 200, JSON.stringify(handoff.body));
+    const release = await postJson(edgeBase, `/v2/tabs/${encodeURIComponent(tab.targetId)}/release`, {}, {
+      token: task.taskToken,
+      key: nextKey('resume-release'),
+    });
+    assert.deepEqual(release.body, { targetId: tab.targetId, released: true, closed: false });
+    const resume = await taskTransition(edgeBase, task, 'resume');
+    assertError(resume, 409, 'NO_OWNED_TABS');
+    assert.equal(
+      resume.body.message,
+      'No task-owned created or claimed tab or popup remains open to resume.',
+    );
+    return { releasedDuringHandoff: true, resumeMessageClear: true };
+  });
+
+  await runTest('cross-process-handoff-resume-keeps-token-in-private-temp-state', async () => {
+    const mock = await startMockCdpServer('edge');
+    const instance = await startIsolatedProxy(mock);
+    const stateDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'web-access-task-state-'));
+    const statePath = path.join(stateDirectory, 'task-state.json');
+    const workerScript = `
+import fs from 'node:fs';
+import crypto from 'node:crypto';
+
+const [phase, base, statePath] = process.argv.slice(1);
+
+function requireState(condition) {
+  if (!condition) throw new Error('cross-process task state phase failed');
+}
+
+async function post(pathname, body, taskToken = null) {
+  const headers = {
+    'Content-Type': 'application/json',
+    'Idempotency-Key': crypto.randomUUID(),
+  };
+  if (taskToken) headers.Authorization = 'Bearer ' + taskToken;
+  const response = await fetch(base + pathname, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+  let responseBody = {};
+  try { responseBody = await response.json(); }
+  catch {}
+  return { status: response.status, body: responseBody };
+}
+
+async function main() {
+  if (phase === 'create-handoff') {
+    const createdTask = await post('/v2/tasks', {});
+    requireState([200, 201].includes(createdTask.status));
+    requireState(typeof createdTask.body.taskId === 'string');
+    requireState(typeof createdTask.body.taskToken === 'string');
+    const createdTab = await post('/v2/tabs', {
+      url: 'https://cross-process-handoff.example.test/session',
+    }, createdTask.body.taskToken);
+    requireState([200, 201].includes(createdTab.status));
+    requireState(typeof createdTab.body.targetId === 'string');
+    fs.writeFileSync(statePath, JSON.stringify({
+      taskId: createdTask.body.taskId,
+      taskToken: createdTask.body.taskToken,
+      targetId: createdTab.body.targetId,
+    }), { flag: 'wx', mode: 0o600 });
+    const handoff = await post(
+      '/v2/tasks/' + encodeURIComponent(createdTask.body.taskId) + '/handoff',
+      { targetId: createdTab.body.targetId },
+      createdTask.body.taskToken,
+    );
+    requireState(handoff.status === 200 && handoff.body.state === 'handoff');
+    return;
+  }
+
+  if (phase === 'resume-complete') {
+    const task = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    requireState(Object.keys(task).sort().join(',') === 'targetId,taskId,taskToken');
+    const resumed = await post(
+      '/v2/tasks/' + encodeURIComponent(task.taskId) + '/resume',
+      {},
+      task.taskToken,
+    );
+    requireState(resumed.status === 200 && resumed.body.snapshotRequired === true);
+    requireState(resumed.body.targetIds.includes(task.targetId));
+    const completed = await post(
+      '/v2/tasks/' + encodeURIComponent(task.taskId) + '/complete',
+      { keep: false },
+      task.taskToken,
+    );
+    requireState(completed.status === 200 && completed.body.state === 'completed');
+    fs.unlinkSync(statePath);
+    requireState(!fs.existsSync(statePath));
+    return;
+  }
+
+  requireState(false);
+}
+
+main().catch(() => {
+  process.stderr.write('cross-process task state phase failed');
+  process.exitCode = 1;
+});
+`;
+
+    const runPhase = async (phase) => {
+      const child = spawnNode(
+        ['--input-type=module', '--eval', workerScript, phase, instance.base, statePath],
+        { ...process.env },
+      );
+      const code = await waitForExit(child, 15000);
+      if (code !== 0) throw new Error('cross-process task state phase failed');
+      if (child.stdoutText !== '' || child.stderrText !== '') {
+        throw new Error('cross-process task state phase wrote output');
+      }
+    };
+
+    try {
+      await runPhase('create-handoff');
+      if (!fs.existsSync(statePath)) throw new Error('private task state was not created');
+      const taskState = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+      if (Object.keys(taskState).sort().join(',') !== 'targetId,taskId,taskToken') {
+        throw new Error('private task state contains unexpected fields');
+      }
+      if (tokenBytes(taskState.taskToken) !== 32) throw new Error('private task token is invalid');
+
+      await runPhase('resume-complete');
+      if (fs.existsSync(statePath)) throw new Error('private task state was not deleted');
+      if (fs.readdirSync(stateDirectory).length !== 0) throw new Error('private task state directory is not empty');
+      await waitUntil(() => !mock.targets.has(taskState.targetId), 'completed cross-process task tab closed');
+      if (!mock.targets.has('edge-user-target')) throw new Error('unrelated mock page was removed');
+      return { independentProcesses: 2, lifecycle: 'create-handoff-resume-complete', tokenOutput: false, stateDeleted: true, unrelatedPagePreserved: true };
+    } finally {
+      await stopIsolatedProxy(instance);
+      await mock.close();
+      if (fs.existsSync(stateDirectory)) {
+        const directoryStats = fs.lstatSync(stateDirectory);
+        if (directoryStats.isSymbolicLink() || (directoryStats.attributes & 0x400)) {
+          throw new Error('private task state directory became a reparse point');
+        }
+        const entries = fs.readdirSync(stateDirectory);
+        if (entries.some((entry) => entry !== path.basename(statePath))) {
+          throw new Error('private task state directory contains unexpected files');
+        }
+        if (fs.existsSync(statePath)) {
+          const stateStats = fs.lstatSync(statePath);
+          if (!stateStats.isFile() || stateStats.isSymbolicLink() || (stateStats.attributes & 0x400) || stateStats.nlink > 1) {
+            throw new Error('private task state file is linked or has an unexpected type');
+          }
+          fs.unlinkSync(statePath);
+        }
+        if (fs.readdirSync(stateDirectory).length !== 0) {
+          throw new Error('private task state directory is not empty after file cleanup');
+        }
+        fs.rmdirSync(stateDirectory);
+      }
+      if (fs.existsSync(stateDirectory)) throw new Error('private task state directory was not removed');
+    }
   });
 
   await runTest('handoff-resume-complete-and-wait-cancellation', async () => {
@@ -964,6 +1541,67 @@ try {
     assertError(cancelled, 409, 'WAIT_CANCELLED');
     assert.ok(Date.now() - waitStarted < 3000, 'target 销毁应定向取消 wait');
     return { conditions: ['selector', 'text', 'url', 'domcontentloaded', 'load'], ambiguousRejected: true, targetRemovalCancelled: true };
+  });
+
+  await runTest('claimed-release-works-through-dialogs-and-pending-waits', async () => {
+    const task = await createTask(edgeBase);
+    const dialogId = edgeMock.addPage('claimed-release-dialog', 'https://release.example.test/dialog', 'Dialog page');
+    const dialogClaim = await claimTab(edgeBase, task, dialogId, 'https://release.example.test');
+    assert.equal(dialogClaim.status, 200, JSON.stringify(dialogClaim.body));
+    edgeMock.openDialog(dialogId, { type: 'confirm', message: 'Leave this open?' });
+    const dialogRelease = await postJson(edgeBase, `/v2/tabs/${encodeURIComponent(dialogId)}/release`, {}, {
+      token: task.taskToken,
+      key: nextKey('release-dialog'),
+    });
+    assert.deepEqual(dialogRelease.body, { targetId: dialogId, released: true, closed: false });
+    assert.ok(edgeMock.targets.has(dialogId));
+    assert.equal(edgeMock.sessionForTarget(dialogId), null);
+
+    const pendingId = edgeMock.addPage('claimed-release-pending', 'https://release.example.test/pending', 'Pending page');
+    const pendingClaim = await claimTab(edgeBase, task, pendingId, 'https://release.example.test');
+    assert.equal(pendingClaim.status, 200, JSON.stringify(pendingClaim.body));
+    const pendingWait = postJson(edgeBase, `/v2/tabs/${encodeURIComponent(pendingId)}/wait`, {
+      text: 'never-appears',
+      timeoutMs: 30000,
+    }, { token: task.taskToken, key: nextKey('release-pending-wait'), timeoutMs: 35000 });
+    await delay(100);
+    const pendingRelease = await postJson(edgeBase, `/v2/tabs/${encodeURIComponent(pendingId)}/release`, {}, {
+      token: task.taskToken,
+      key: nextKey('release-pending'),
+    });
+    assert.deepEqual(pendingRelease.body, { targetId: pendingId, released: true, closed: false });
+    const cancelledWait = await pendingWait;
+    assertError(cancelledWait, 409, 'WAIT_CANCELLED');
+    assert.ok(edgeMock.targets.has(pendingId));
+    assert.equal(edgeMock.sessionForTarget(pendingId), null);
+    assert.equal(edgeMock.commands.some((command) =>
+      command.method === 'Target.closeTarget' && [dialogId, pendingId].includes(command.params.targetId)), false);
+    return { dialogRelease: true, pendingWaitCancelled: true, pagesPreserved: true, sessionsDetached: true };
+  });
+
+  await runTest('claimed-tab-idle-timeout-detaches-without-closing', async () => {
+    const idleMock = await startMockCdpServer('edge');
+    const idleProxy = await startIsolatedProxy(idleMock, {
+      CDP_TAB_IDLE_TIMEOUT: '700',
+      CDP_TASK_ACTIVE_TIMEOUT: '60000',
+      CDP_TASK_HANDOFF_TIMEOUT: '60000',
+    });
+    try {
+      const target = idleMock.targets.get('edge-user-target');
+      target.url = 'https://idle-claim.example.test/article';
+      const task = await createTask(idleProxy.base);
+      const claim = await claimTab(idleProxy.base, task, target.targetId, 'https://idle-claim.example.test');
+      assert.equal(claim.status, 200, JSON.stringify(claim.body));
+      await waitUntil(() => idleMock.sessionForTarget(target.targetId) === null, 'claimed idle target release', 5000);
+      assert.ok(idleMock.targets.has(target.targetId));
+      assert.equal(idleMock.sessionForTarget(target.targetId), null);
+      assert.equal(idleMock.commands.some((command) =>
+        command.method === 'Target.closeTarget' && command.params.targetId === target.targetId), false);
+      return { timedOutClaimReleased: true, pageClosed: false };
+    } finally {
+      await stopIsolatedProxy(idleProxy);
+      await idleMock.close();
+    }
   });
 
   await runTest('dialog-default-deny-explicit-resolution-and-ref-invalidation', async () => {
@@ -2076,7 +2714,9 @@ try {
   for (const child of [...ownedChildren]) await stopChild(child);
   await edgeMock.close();
   await chromeMock.close();
+  verifyTemporaryTreeIsUnlinked(tempRoot);
   fs.rmSync(tempRoot, { recursive: true, force: true });
+  if (fs.existsSync(tempRoot)) throw new Error('Temporary integration directory was not removed');
 }
 
 const report = {

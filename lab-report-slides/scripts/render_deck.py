@@ -304,6 +304,8 @@ def validate_deck(deck: dict[str, Any], source_dir: Path) -> list[dict[str, Any]
     for index, raw in enumerate(deck["slides"]):
         slide = dict(raw)
         project_title(slide)
+        if slide.get("speaker_notes") is not None and not isinstance(slide["speaker_notes"], str):
+            raise ValueError("speaker_notes must be a string")
         if "overview_items" in slide:
             items = slide["overview_items"]
             if slide.get("type") != "overview" or slide.get("blocks") or slide.get("body"):
@@ -472,7 +474,10 @@ def make_pptx(deck, slides, output_path, *, template_test=False):
             add_table(slide, table, table_area, font, fonts.get("table", 16))
         boxes = image_boxes(len(pictures), image_area, content.get("layout"))
         slide.notes_slide.notes_text_frame.text = "\n".join(filter(None, [
-            str(deck.get("footer") or deck.get("date") or ""), str(content.get("status") or "")]))
+            str(deck.get("footer") or deck.get("date") or ""),
+            str(content.get("status") or ""),
+            str(content.get("speaker_notes") or "").strip(),
+        ]))
         for block, box in zip(pictures, boxes):
             path = Path(block["path"])
             source_hash = hashlib.sha256(path.read_bytes()).hexdigest()
@@ -782,6 +787,13 @@ def render_outputs(deck, slides, deck_path, output_dir, requested_stem, stem, *,
         for item in [slide, *(block for block in slide.get("blocks", []) if block.get("type") == "table")]
         if item.get("source")
     ]
+    speaker_notes = [
+        {"slide": index, "notes": str(slide["speaker_notes"]).strip()}
+        for index, slide in enumerate(slides, 1)
+        if isinstance(slide.get("speaker_notes"), str) and slide["speaker_notes"].strip()
+    ]
+    if speaker_notes:
+        manifest["speaker_notes"] = speaker_notes
     # Read template metadata inside generation so failures still get a stage receipt.
     def generate():
         manifest["template"] = _template_record(deck)

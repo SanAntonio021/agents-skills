@@ -418,6 +418,33 @@ class RenderDeckTests(unittest.TestCase):
             self.assertTrue(raster.startswith(b"\x89PNG"))
             self.assertEqual(original, source.read_bytes())
 
+    def test_optional_speaker_notes_append_to_notes_and_manifest(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            deck = root / "deck.json"
+            deck.write_text(json.dumps({
+                "date": "2026-12-02",
+                "allow_text_only": True,
+                "slides": [
+                    {"title": "常规页", "body": "无备注页保持旧行为。"},
+                    {"title": "带备注页", "body": "仅保留核心结果与必要条件。",
+                     "speaker_notes": "坏点剔除：9 点未上电未计入；终端 B 对调双工口。"},
+                ],
+            }), encoding="utf-8")
+            result = render_deck.render(deck, root / "out", "daily", daily_report=True)
+            presentation = Presentation(result["files"]["pptx"])
+            self.assertEqual(presentation.slides[0].notes_slide.notes_text_frame.text, "2026-12-02")
+            self.assertEqual(
+                presentation.slides[1].notes_slide.notes_text_frame.text,
+                "2026-12-02\n坏点剔除：9 点未上电未计入；终端 B 对调双工口。",
+            )
+            self.assertEqual(
+                result["speaker_notes"],
+                [{"slide": 2, "notes": "坏点剔除：9 点未上电未计入；终端 B 对调双工口。"}],
+            )
+        with self.assertRaisesRegex(ValueError, "speaker_notes must be a string"):
+            render_deck.validate_deck({"allow_text_only": True, "slides": [{"title": "错类型", "body": "x", "speaker_notes": ["a"]}]}, Path.cwd())
+
 
 if __name__ == "__main__":
     unittest.main()

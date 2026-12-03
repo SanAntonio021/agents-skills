@@ -38,7 +38,7 @@ compatibility: Windows PowerShell 5.1+, Git for Windows; execution supports loca
 
 项目器件资料入口：项目有自产器件资料或需与外部手册不同的项目文件时，沿用现有目录结构；不为满足 Zotero 归档而新建空的 `器件资料/`，也不把外部手册长期复制到该目录。目录设计可参考 [material-layout.md](references/material-layout.md)。
 
-飞书边界：飞书“太赫兹器件选型”Base 继续维护器件参数、选型、报价、供货和采购状态，只收录进入比较、准备采购或已采用的器件，不要求覆盖所有查阅资料。飞书中需要关联外部手册时引用其 Zotero 条目，不要求项目本地 PDF 副本。本技能只检查并提示对应关系，不直接创建或修改飞书 Base；结构变更走 `lark-base` 或飞书维护对话。
+飞书边界：现行飞书器件/物料管理 Base 的选型表继续维护器件参数、选型、报价、供货和采购状态，只收录进入比较、准备采购或已采用的器件，不要求覆盖所有查阅资料。飞书中需要关联外部手册时引用其 Zotero 条目，不要求项目本地 PDF 副本。本技能只检查并提示对应关系，不直接创建或修改飞书 Base；结构变更走 `lark-base` 或飞书维护对话。
 
 目录映射：`merge` 默认把来源相对路径直接映射到目标，显式 `mapping_rules` 可按前缀替换。`group` 固定映射为 `<target_root>/<target_name>/<relative_path>`，保持项目内部结构，不接受 `mapping_rules`，也不自动平铺项目内容。已存在目标参与盘点；先展示可读目录树，复用已经明确的目录决定，`mapping_rules` 和整合清单随计划锁定。
 

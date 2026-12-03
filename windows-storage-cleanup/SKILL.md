@@ -6,7 +6,7 @@ description: >
   Use whenever the user says a Windows drive is full, asks what can be deleted, wants C/D drive cleanup,
   mentions WizTree or large files, asks whether local/cloud duplicates are safe to remove, or needs pagefile
   space advice. Also use for adding an SSD, migrating a Windows data drive, swapping drive letters,
-  or expanding C after migration, and for cleaning task-generated temporary or test artifacts.
+  or expanding C after migration, and for cleaning task-generated temporary or test artifacts beyond small, exclusively created TEMP subdirectories handled by the global rule.
   Trigger even when the user only asks to review or assess feasibility.
 ---
 
@@ -23,6 +23,8 @@ description: >
 只读扫描只读取容量、目录大小、文件元数据和已有材料；不调用应用 `cleanup prepare`、`purge`、`vacuum` 或 `history-prune`，不移动文件、卸载软件或修改设置。明确要求应用历史审查时，按下方专项入口处理。
 
 任务自产临时样本指本任务在系统临时目录等项目之外的位置自己造的试验样本，清场按 [临时测试清场](references/execution-tool.md#temporary-test-cleanup) 执行；先保存必要证据，再自动处理本轮准确范围，测试失败也要清场。项目目录里的 `checks/` 自检批次和历史遗留的旧 `过程文件/` 不属于这一类，按用户授权范围或显式收尾时由 `chat-notes` 处理。已有测试程序使用自身清场入口，额外样本复用通用执行工具（兼容 Windows PowerShell 5.1 `powershell.exe` 与 PowerShell 7 `pwsh`），不临时拼接递归强删命令。待回收的已批准旧沙箱或构建目录若内部含有指向外部运行环境的目录联接／符号链接（如 `node_modules` 联接或测试符号链接），必须在核实后使用清单项的 `unlinkChildReparsePoints: true` 先对子级重解析点本身安全解除链接、再回收外层目录，严禁递归进入外部目标或对根目录本身为重解析点的路径直接删除。清场被拒绝或文件变化时保留现场并报告，不能把测试通过写成清场成功。
+
+日常任务的直接删除例外仅适用于系统 `TEMP` 下本轮独占自建的小型普通脚本、缓存、预览或中间副本子目录，且本任务写入已结束、无历史资料、保留项、外来变化或进程占用，交付内容、待汇报结论和必要核验依据已在正式文件或待发送答复中齐备，后续不再依赖该目录。将 `%TEMP%` 和目标规范化为绝对路径，用带尾部分隔符的路径确认目标严格位于 `%TEMP%\` 下；用 PowerShell 原生属性单次核查 `%TEMP%` 下目标各级子路径及全部成员均无 `ReparsePoint` 且 `LinkType` 为空（零重解析点、零硬链接，无需调用 Win32 API 枚举别名，也不上溯 `%TEMP%` 以上祖先路径）。仅对准确目录执行一次 PowerShell 原生删除并读回确认目标已消失。含任何链接、多用例测试区、混有保留项或历史目录及大型载荷仍使用受控清单；删除前发现占用或文件变化，或执行时遇策略拒绝，立即停手保留现场，不得转调执行工具绕过拒绝。
 
 ## 工作流程
 
@@ -73,6 +75,8 @@ description: >
 - **页面文件**：[页面文件检查](references/windows-and-wiztree.md#pagefile-inspection)，作为系统配置处理，保留实时配置、内存提交及崩溃转储判断。
 
 执行状态、清单与执行回执放在系统临时目录中互不嵌套的独立子目录（非同步本地路径）。`Verify` 只复核本批源路径和本批回收条目的完成态，不返回无关回收站条目检查；必须先落盘核对 `Execute`/`Resume` 输出的退出码、`outcome`、逐项状态及 `unrelatedRecycleChanges` 为空，再通过独立 `Verify`，两项均通过并保存必要结果摘要后才清理临时目录，避免丢失 `partial` 异常现场，也不在项目内建 `过程文件/`。
+
+临时清单与状态目录仅在上述回执检查、独立 `Verify` 和必要摘要均完成，且符合全局规则的小型独占 `TEMP` 子目录条件时才直接原生删除；出现 `partial`、拒删或变化现场时保留。
 
 ### 5. 核验与交付
 

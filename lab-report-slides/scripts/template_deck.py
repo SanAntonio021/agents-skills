@@ -463,6 +463,20 @@ def make_template_pptx(deck, slides, output_path, template_spec_path: Path, *, t
     with ZipFile(buffer, "w", ZIP_DEFLATED) as archive:
         for name, data in final_parts.items():
             archive.writestr(name, data)
+    notes_by_index = [
+        (idx, str(content.get("speaker_notes") or "").strip())
+        for idx, content in enumerate(slides)
+        if isinstance(content.get("speaker_notes"), str) and content["speaker_notes"].strip()
+    ]
+    if notes_by_index:
+        from pptx import Presentation
+        buffer.seek(0)
+        prs = Presentation(buffer)
+        for idx, note_text in notes_by_index:
+            prs.slides[idx].notes_slide.notes_text_frame.text = note_text
+        updated = io.BytesIO()
+        prs.save(updated)
+        buffer = updated
     with output_path.open("xb") as destination:
         destination.write(buffer.getvalue())
     return assets

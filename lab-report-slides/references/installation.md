@@ -15,7 +15,7 @@
 
 ## 2. Windows 安装步骤
 
-1. **安装技能**：从同一提交的 `SanAntonio021/agents-skills`（`main`）通过受支持技能管理器或 `skill-installer` 安装上述技能目录到启动用户实际主目录（不把整个仓库装成技能，不改远端/WSL 谎称 Windows 已装）。
+1. **安装技能**：从同一提交的 `SanAntonio021/agents-skills`（`main`）通过受支持技能管理器或 `skill-installer` 安装上述技能目录到启动用户实际主目录（不把整个仓库装成技能，不改远端/WSL 谎称 Windows 已装）。使用 CC Switch 时，添加仓库 `SanAntonio021/agents-skills`、分支 `main`，勾选 `lab-report-slides`、`pptx`、`style-vocab` 三项默认技能并启用对应客户端（组会或显式 PDF/HTML 另选 `libreoffice-runner`）；若管理器只能跟随分支、不能固定提交，安装后须逐项核对实际文件与目标提交一致，不一致不得宣称完成该版本安装。
 2. **安装 Python 依赖并自检**：
    ```powershell
    python -m pip install -r requirements.txt

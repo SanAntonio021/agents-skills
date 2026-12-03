@@ -285,6 +285,33 @@ class TemplateDeckTests(unittest.TestCase):
         self.assertEqual(sum(s.shape_type == 13 for s in shapes), 0)
         self.assertTrue(any(s.has_text_frame and s.text == "1. First action\n2. Second action" for s in shapes))
 
+    def test_speaker_notes_written_in_template_mode_and_match_manifest(self):
+        from unittest.mock import patch
+        self.spec_path.write_text(json.dumps(self.spec), encoding="utf-8")
+        deck = copy.deepcopy(self.deck)
+        deck["template_spec"] = str(self.spec_path)
+        deck["slides"][0]["speaker_notes"] = "坏点剔除：9 点未上电；终端 B 对调双工口。"
+        deck_path = self.root / "deck_with_notes.json"
+        deck_path.write_text(json.dumps(deck, ensure_ascii=False), encoding="utf-8")
+        def fake_export(pptx, pdf, pages, **kwargs):
+            pdf.write_bytes(b"pdf")
+            for page in pages:
+                Image.new("RGB", (1200, 800), "white").save(page)
+            kwargs["stage_callback"]("libreoffice", "passed", {})
+            kwargs["stage_callback"]("png", "passed", {})
+        with patch.object(render_deck, "export_pptx", side_effect=fake_export):
+            result = render_deck.render(deck_path, self.root / "out", "tpl_notes", template_test=True)
+        pptx_path = Path(result["files"]["pptx"])
+        with zipfile.ZipFile(pptx_path) as package:
+            for name in package.namelist():
+                if name.endswith(".xml"):
+                    self.assertNotIn(b"OLD_PRIVATE", package.read(name), name)
+        prs = Presentation(pptx_path)
+        actual_note = prs.slides[0].notes_slide.notes_text_frame.text
+        self.assertEqual(actual_note, "坏点剔除：9 点未上电；终端 B 对调双工口。")
+        self.assertEqual(result["speaker_notes"], [{"slide": 1, "notes": actual_note}])
+        self.assertEqual(self.digest(self.source), self.source_hash)
+
 
 if __name__ == "__main__":
     unittest.main()

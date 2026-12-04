@@ -99,7 +99,10 @@ class WritingQualityV2Tests(unittest.TestCase):
             "expert_reply",
             "final_audit",
             "technical_scheme",
+            "spec_sheet",
+            "technical_exchange",
             "system_description",
+            "patent_disclosure",
             "test_result_analysis",
             "evidence_report",
             "decision_report",
@@ -113,6 +116,23 @@ class WritingQualityV2Tests(unittest.TestCase):
         }
         for token in tokens:
             self.assertIn(token, router)
+
+    def test_spec_sheet_routes_to_the_technical_reference(self):
+        router = (ROUTER_ROOT / "SKILL.md").read_text(encoding="utf-8")
+        technical_row = next(
+            line for line in router.splitlines() if line.startswith("| `technical` |")
+        )
+        self.assertIn("`spec_sheet`", technical_row)
+        self.assertIn("../technical-writing/SKILL.md", technical_row)
+        self.assertIn("../technical-writing/SKILL.md#spec_sheet", router)
+
+        technical_root = REPO_ROOT / "technical-writing"
+        technical = (technical_root / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("## `spec_sheet`", technical)
+        relative = "references/spec-sheet.md"
+        self.assertIn(f"]({relative})", technical)
+        self.assertIn(f"]({relative}#audit_only)", technical)
+        self.assertTrue((technical_root / relative).is_file())
 
     def test_smell_catalog_has_conditions_exceptions_blocks_and_actions(self):
         catalog = (

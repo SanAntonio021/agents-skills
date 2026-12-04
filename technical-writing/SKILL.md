@@ -1,6 +1,6 @@
 ---
 name: technical-writing
-description: 中文技术方案、会前技术交流稿、系统说明、专利技术交底书和结果分析的写作、重构与审校，也负责独立的实验设计、比较方法、结果解释及工程指标可行性判断。Use when 用户要说明系统怎么构成、方案怎么实现、指标能否做到、专利构思如何交底、会议要讨论什么、接口和参数是什么、比较是否公平、结果能支持什么结论，或要求技术文档删套话、保护公式与状态；可执行实验方案与现场记录转入 lab-notebook。支持 technical_scheme、technical_exchange、system_description、patent_disclosure、test_result_analysis 五种模式。
+description: 中文技术方案、对外器件与分系统指标单、会前技术交流稿、系统说明、专利技术交底书和结果分析的写作、重构与审校，也负责独立的实验设计、比较方法、结果解释及工程指标可行性判断。Use when 用户要给设计方或承制方写定制、外协加工或采购验收指标，或说明内部系统和接口、讨论方案取舍、交底专利、判断指标或分析结果。可执行实验方案与现场记录转入 lab-notebook。支持 technical_scheme、spec_sheet、technical_exchange、system_description、patent_disclosure、test_result_analysis 六种模式。
 ---
 
 # 技术文档写作
@@ -10,12 +10,14 @@ description: 中文技术方案、会前技术交流稿、系统说明、专利�
 从 [writing-router](../writing-router/SKILL.md) 接收：
 
 - `document_type=technical`
-- `mode=technical_scheme|technical_exchange|system_description|patent_disclosure|test_result_analysis`
+- `mode=technical_scheme|spec_sheet|technical_exchange|system_description|patent_disclosure|test_result_analysis`
 - `edit_scope`、`language`、`loaded_refs`
 
 制定、修改或续写可执行实验方案，以及组织现场操作单或回填实验记录时，直接读取 [lab-notebook](../lab-notebook/SKILL.md#开始与写入)，由其作为本轮主技能。保留当前范围、已确认内容和授权，不重复进入本技能的通用方案结构。独立技术问答仍按下一段直接回答。
 
 仅判断技术指标是否可行时，按需读取[指标可行性判断](references/metric-feasibility.md)。独立讨论实验设计、比较方法或结果解释时，按需读取[工程科研检查](references/engineering-validation.md)，直接回答当前问题，不触发写稿、建账本、改项目或连接仪器。论文中的方法与结论审查交给 `paper-review`，复用同一份专业参考。
+
+给外部设计方或承制方的器件、分系统定制、外协加工及采购验收指标单进入 `spec_sheet`。内部跨分系统总体方案和链路预算推导进入 `technical_scheme`。会前供参会者比较多项方案并作取舍的材料进入 `technical_exchange`。
 
 需要处理正文时，建立或沿用写作上下文，读取[文稿协作](../writing-router/references/collaborative-writing.md)，按范围和例外选择处理方式，并将实际路径记入 `loaded_refs`；同任务已读且方式未变时沿用。
 
@@ -63,6 +65,16 @@ description: 中文技术方案、会前技术交流稿、系统说明、专利�
 - 系统总览先放系统指标表，再放总体系统框图，说明各分系统如何连接。
 - 各分系统先放本部分指标表，再放本部分框图和设计说明。
 - 具体验收步骤统一放在测试章节。
+
+## `spec_sheet`
+
+读取[对外器件与分系统指标单](references/spec-sheet.md)。两节固定为「一、技术指标」和「二、交付物」。技术指标用「指标项 | 要求 | 备注」三列表，复测条件留在表内。交付物只列「评审」和「验收」两条。按外部端口流向决定是否配图，按独立验收通道决定是否拆表。
+
+每项指标在每个适用工况下只留一套合格判据，并由承制方在自身外部端口用常规仪器独立测量。严禁写入整机链路余量、预算内部分摊、上下游内部芯片型号、价格或内部总体方案链接。缺关键复测条件时暂停该项定稿并指出缺口。
+
+结构已经固定，起草时直接对齐指标行和外部端口关系。用户已给全参数时直接起草，写入沿用已有授权。同一对接方、同一对象原位更新单一主稿。本地 Markdown 按版本保护写回，Word 按 Markdown 到 DOCX 交接契约交付。
+
+飞书建档前按私有维护仓的目录说明和 `layout.json` 定位所属课题或系统目录，核对父目录继承权限并显式传入父目录标识。发现未获授权的外部可见权限时暂停该落点写入。新建或复制后回读归属、链接分享、继承协作者和外部访问状态。开放外部访问须有对具体对象和范围的明确授权。
 
 ## `technical_exchange`
 
@@ -118,8 +130,9 @@ description: 中文技术方案、会前技术交流稿、系统说明、专利�
 - 采用 `technical_exchange` 时，是否遗漏真实方案分支，或把已经确定的约束重复写成讨论项；
 - 采用 `technical_exchange` 时，责任、测试和方案说明是否分散重复，导致读者需要跨节拼接同一件事。
 - 采用 `patent_disclosure` 时，是否混淆目的与技术特征、扩展超出已有技术支持、固化了非必要实施细节，或将未核实的专利性与效果写成已确认结论。
+- 采用 `spec_sheet` 时，按[专项审查](references/spec-sheet.md#audit_only)核对骨架、判据、复测条件、端口和交付物。缺少关键复测条件归为待核实事项。
 
-状态升级、公式漂移、跨节参数矛盾、虚构测试数据直接判 `fail`。
+状态升级、公式漂移、跨节参数矛盾、虚构测试数据直接判 `fail`。采用 `spec_sheet` 时，暴露内部设计或敏感信息（含内部总体方案链接、整机余量、预算内部分摊、上下游内部芯片型号和价格），或把承制方无法从自身外部端口独立测量的系统内部分配指标写入对外表，直接判 `fail`。
 
 ## 文件边界
 
@@ -135,4 +148,5 @@ Markdown 正文按 [Markdown 正文写法](../writing-router/references/markdown
 - 没有为完整感补造模块、步骤或结论；
 - 采用 `technical_exchange` 时，讨论项能在会上形成明确选择，另行工作均有具体动作和结果；
 - 采用 `patent_disclosure` 时，拟保护对象、必要技术关系和实施方式清楚，扩展方案有技术支持，附图与正文对应，待核实事项未冒充结论；
+- 采用 `spec_sheet` 时，两节和三列表符合约定，判据唯一且能独立复测，评审与验收资料覆盖表内要求。涉及框图、落位或权限时，按专项参考核对实际交付物和回读结果。缺关键复测条件的指标保留待核实状态。
 - `loaded_refs` 与实际读取一致。

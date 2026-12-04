@@ -290,7 +290,7 @@ class TemplateDeckTests(unittest.TestCase):
         self.spec_path.write_text(json.dumps(self.spec), encoding="utf-8")
         deck = copy.deepcopy(self.deck)
         deck["template_spec"] = str(self.spec_path)
-        deck["slides"][0]["speaker_notes"] = "坏点剔除：9 点未上电；终端 B 对调双工口。"
+        deck["slides"][0]["speaker_notes"] = "异常剔除：首组预热样本未计入；通道 2 串联固定衰减器。"
         deck_path = self.root / "deck_with_notes.json"
         deck_path.write_text(json.dumps(deck, ensure_ascii=False), encoding="utf-8")
         def fake_export(pptx, pdf, pages, **kwargs):
@@ -308,9 +308,177 @@ class TemplateDeckTests(unittest.TestCase):
                     self.assertNotIn(b"OLD_PRIVATE", package.read(name), name)
         prs = Presentation(pptx_path)
         actual_note = prs.slides[0].notes_slide.notes_text_frame.text
-        self.assertEqual(actual_note, "坏点剔除：9 点未上电；终端 B 对调双工口。")
+        self.assertEqual(actual_note, "异常剔除：首组预热样本未计入；通道 2 串联固定衰减器。")
         self.assertEqual(result["speaker_notes"], [{"slide": 1, "notes": actual_note}])
         self.assertEqual(self.digest(self.source), self.source_hash)
+
+    def test_validate_only_checks_template_slots_inherited_sizes_and_rejects_builtin_archetypes(self):
+        # 1. Clear run-level font sizes on summary & body so they inherit 18 pt from presentation defaultTextStyle
+        prs = Presentation(self.source)
+        slots = self.spec["layouts"]["result"]["slots"]
+        for role in ("summary", "body"):
+            shp = next(s for s in prs.slides[0].shapes if s.shape_id == slots[role])
+            shp.text_frame.paragraphs[0].runs[0].font.size = None
+        prs.save(self.source)
+        self.spec_path.write_text(json.dumps(self.spec), encoding="utf-8")
+
+        valid_deck = copy.deepcopy(self.deck)
+        valid_deck["template_spec"] = str(self.spec_path)
+        valid_deck["slides"][0]["summary"] = "继承默认十八磅字号通过预检。"
+        valid_deck["slides"][0]["blocks"][0]["text"] = "等输入功率下完成两通道对比。"
+        valid_path = self.root / "tpl_valid.json"
+        valid_path.write_text(json.dumps(valid_deck, ensure_ascii=False), encoding="utf-8")
+        ok_res = render_deck.validate_deck_cli(valid_path, daily_report=True, template_test=True)
+        self.assertTrue(ok_res["ok"], ok_res)
+
+        # 2. Built-in archetype on template_spec is explicitly rejected
+        bad_arch = copy.deepcopy(valid_deck)
+        bad_arch["slides"][0]["archetype"] = "figure"
+        bad_arch_path = self.root / "tpl_bad_arch.json"
+        bad_arch_path.write_text(json.dumps(bad_arch, ensure_ascii=False), encoding="utf-8")
+        arch_res = render_deck.validate_deck_cli(bad_arch_path, daily_report=True, template_test=True)
+        self.assertFalse(arch_res["ok"])
+        self.assertEqual(arch_res["errors"][0]["rule"], "template_unsupported_field")
+
+        # 3. Small body font (12 pt < 18 pt floor) in template is caught by strict precheck
+        prs_small = Presentation(self.source)
+        body_shp = next(s for s in prs_small.slides[0].shapes if s.shape_id == slots["body"])
+        body_shp.text_frame.paragraphs[0].runs[0].font.size = Pt(12)
+        prs_small.save(self.source)
+        small_res = render_deck.validate_deck_cli(valid_path, daily_report=True, template_test=True)
+        self.assertFalse(small_res["ok"])
+        self.assertIn("below 18 pt minimum", small_res["errors"][0]["message"])
+
+    def test_template_inherited_placeholder_bounds_autofit_scale_and_multiline_summary(self):
+        from lxml import etree as ET
+
+        self.spec_path.write_text(json.dumps(self.spec), encoding="utf-8")
+        slots = self.spec["layouts"]["result"]["slots"]
+        body_sid = slots["body"]
+        pic_sid = slots["images"][0]
+
+        # 1. Strip direct <a:xfrm> from slide body & picture slots and move bounds to linked slideLayout via <p:ph idx="...">
+        inherited_pptx = self.root / "inherited_bounds.pptx"
+        with zipfile.ZipFile(self.source) as zin:
+            parts = {name: zin.read(name) for name in zin.namelist()}
+        slide_rels = template_deck.relationships(parts, "ppt/slides/slide1.xml")
+        layout_rel = next(r for r in slide_rels if r.get("Type", "").endswith("/slideLayout"))
+        layout_part = template_deck.target("ppt/slides/slide1.xml", layout_rel)
+        slide_root = ET.fromstring(parts["ppt/slides/slide1.xml"])
+        layout_root = ET.fromstring(parts[layout_part])
+        layout_tree = layout_root.find("p:cSld/p:spTree", template_deck.NS)
+
+        for sid, ph_idx, ph_type in ((body_sid, "42", "body"), (pic_sid, "43", "pic")):
+            for shp in slide_root.find("p:cSld/p:spTree", template_deck.NS):
+                if template_deck.shape_id(shp) == sid:
+                    box = template_deck.bounds(shp)
+                    sp_pr = shp.find("p:spPr", template_deck.NS)
+                    xfrm = sp_pr.find("a:xfrm", template_deck.NS)
+                    sp_pr.remove(xfrm)
+                    nv_pr = shp.find("p:nvSpPr/p:nvPr", template_deck.NS)
+                    if nv_pr is None:
+                        nv_pr = shp.find("p:nvPicPr/p:nvPr", template_deck.NS)
+                    ET.SubElement(nv_pr, f"{{{template_deck.NS['p']}}}ph", idx=ph_idx, type=ph_type)
+                    layout_ph = ET.SubElement(layout_tree, f"{{{template_deck.NS['p']}}}sp")
+                    nv_sp = ET.SubElement(layout_ph, f"{{{template_deck.NS['p']}}}nvSpPr")
+                    ET.SubElement(nv_sp, f"{{{template_deck.NS['p']}}}cNvPr", id=str(900 + int(ph_idx)), name=f"PH {ph_idx}")
+                    ET.SubElement(nv_sp, f"{{{template_deck.NS['p']}}}cNvSpPr")
+                    l_nv_pr = ET.SubElement(nv_sp, f"{{{template_deck.NS['p']}}}nvPr")
+                    ET.SubElement(l_nv_pr, f"{{{template_deck.NS['p']}}}ph", idx=ph_idx, type=ph_type)
+                    l_sp_pr = ET.SubElement(layout_ph, f"{{{template_deck.NS['p']}}}spPr")
+                    l_xfrm = ET.SubElement(l_sp_pr, f"{{{template_deck.NS['a']}}}xfrm")
+                    ET.SubElement(l_xfrm, f"{{{template_deck.NS['a']}}}off", x=str(box[0]), y=str(box[1]))
+                    ET.SubElement(l_xfrm, f"{{{template_deck.NS['a']}}}ext", cx=str(box[2]), cy=str(box[3]))
+        parts["ppt/slides/slide1.xml"] = ET.tostring(slide_root, encoding="UTF-8", xml_declaration=True)
+        parts[layout_part] = ET.tostring(layout_root, encoding="UTF-8", xml_declaration=True)
+        with zipfile.ZipFile(inherited_pptx, "w") as zout:
+            for name, data in parts.items():
+                zout.writestr(name, data)
+
+        inh_spec = copy.deepcopy(self.spec)
+        inh_spec["template_path"] = str(inherited_pptx)
+        inh_spec_path = self.root / "inh_spec.json"
+        inh_spec_path.write_text(json.dumps(inh_spec), encoding="utf-8")
+        inh_deck = copy.deepcopy(self.deck)
+        inh_deck["template_spec"] = str(inh_spec_path)
+        inh_deck_path = self.root / "inh_deck.json"
+        inh_deck_path.write_text(json.dumps(inh_deck, ensure_ascii=False), encoding="utf-8")
+
+        inh_res = render_deck.validate_deck_cli(inh_deck_path, daily_report=True, template_test=True)
+        self.assertTrue(inh_res["ok"], inh_res)
+        inh_out = self.root / "inh_generated.pptx"
+        template_deck.make_template_pptx(inh_deck, render_deck.validate_deck(inh_deck, self.root), inh_out, inh_spec_path, template_test=True, strict_density=True)
+        self.assertTrue(inh_out.is_file())
+
+        # 2. 18 pt nominal body with normAutofit fontScale=50000 (9 pt effective) and wide insets is rejected
+        autofit_pptx = self.root / "autofit.pptx"
+        slide_root2 = ET.fromstring(parts["ppt/slides/slide1.xml"])
+        for shp in slide_root2.find("p:cSld/p:spTree", template_deck.NS):
+            if template_deck.shape_id(shp) == body_sid:
+                r_pr = shp.find("p:txBody/a:p/a:r/a:rPr", template_deck.NS)
+                r_pr.set("sz", "1800")
+                body_pr = shp.find("p:txBody/a:bodyPr", template_deck.NS)
+                body_pr.set("lIns", "914400")
+                body_pr.set("rIns", "914400")
+                ET.SubElement(body_pr, f"{{{template_deck.NS['a']}}}normAutofit", fontScale="50000")
+        parts["ppt/slides/slide1.xml"] = ET.tostring(slide_root2, encoding="UTF-8", xml_declaration=True)
+        with zipfile.ZipFile(autofit_pptx, "w") as zout:
+            for name, data in parts.items():
+                zout.writestr(name, data)
+        inh_spec["template_path"] = str(autofit_pptx)
+        inh_spec_path.write_text(json.dumps(inh_spec), encoding="utf-8")
+        af_res = render_deck.validate_deck_cli(inh_deck_path, daily_report=True, template_test=True)
+        self.assertFalse(af_res["ok"])
+        self.assertIn("below 18 pt minimum", af_res["errors"][0]["message"])
+
+        # 3. Multiline template summary, padded 4-line caption ("\nA\nB\n"), and project title relying on stripped normAutofit are rejected
+        multi_sum = copy.deepcopy(self.deck)
+        multi_sum["template_spec"] = str(self.spec_path)
+        multi_sum["slides"][0]["summary"] = "第一行\n第二行\n第三行"
+        multi_sum_path = self.root / "tpl_multi_sum.json"
+        multi_sum_path.write_text(json.dumps(multi_sum, ensure_ascii=False), encoding="utf-8")
+        ms_res = render_deck.validate_deck_cli(multi_sum_path, daily_report=True, template_test=True)
+        self.assertFalse(ms_res["ok"])
+        self.assertEqual(ms_res["errors"][0]["rule"], "summary_overflow")
+
+        pad_cap = copy.deepcopy(self.deck)
+        pad_cap["template_spec"] = str(self.spec_path)
+        pad_cap["slides"][0]["blocks"][1]["caption"] = "\n第一行\n第二行\n"
+        pad_cap_path = self.root / "tpl_pad_cap.json"
+        pad_cap_path.write_text(json.dumps(pad_cap, ensure_ascii=False), encoding="utf-8")
+        pc_res = render_deck.validate_deck_cli(pad_cap_path, daily_report=True, template_test=True)
+        self.assertFalse(pc_res["ok"])
+        self.assertIn("caption overflows", pc_res["errors"][0]["message"])
+
+        title_sid = slots["title"]
+        title_af_pptx = self.root / "title_autofit.pptx"
+        with zipfile.ZipFile(self.source) as zin:
+            t_parts = {name: zin.read(name) for name in zin.namelist()}
+        t_root = ET.fromstring(t_parts["ppt/slides/slide1.xml"])
+        for shp in t_root.find("p:cSld/p:spTree", template_deck.NS):
+            if template_deck.shape_id(shp) == title_sid:
+                shp.find("p:txBody/a:p/a:r/a:rPr", template_deck.NS).set("sz", "3600")
+                ext = shp.find("p:spPr/a:xfrm/a:ext", template_deck.NS)
+                ext.set("cx", str(int(Inches(4.2))))
+                b_pr = shp.find("p:txBody/a:bodyPr", template_deck.NS)
+                ET.SubElement(b_pr, f"{{{template_deck.NS['a']}}}normAutofit", fontScale="50000")
+        t_parts["ppt/slides/slide1.xml"] = ET.tostring(t_root, encoding="UTF-8", xml_declaration=True)
+        with zipfile.ZipFile(title_af_pptx, "w") as zout:
+            for name, data in t_parts.items():
+                zout.writestr(name, data)
+        t_spec = copy.deepcopy(self.spec)
+        t_spec["template_path"] = str(title_af_pptx)
+        t_spec_path = self.root / "t_spec.json"
+        t_spec_path.write_text(json.dumps(t_spec), encoding="utf-8")
+        t_deck = copy.deepcopy(self.deck)
+        t_deck["template_spec"] = str(t_spec_path)
+        t_deck["slides"][0]["project"] = "宽带相控阵收发项目"
+        t_deck["slides"][0]["title"] = "八通道射频直采评估与本振杂散验证"
+        t_deck_path = self.root / "t_deck.json"
+        t_deck_path.write_text(json.dumps(t_deck, ensure_ascii=False), encoding="utf-8")
+        t_res = render_deck.validate_deck_cli(t_deck_path, daily_report=True, template_test=True)
+        self.assertFalse(t_res["ok"])
+        self.assertIn("project/topic title overflows", t_res["errors"][0]["message"])
 
 
 if __name__ == "__main__":

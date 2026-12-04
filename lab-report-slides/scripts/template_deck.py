@@ -277,14 +277,193 @@ def prune(parts):
     return result
 
 
-def make_template_pptx(deck, slides, output_path, template_spec_path: Path, *, template_test=False) -> list:
-    from render_deck import project_title, raster_bytes, slide_text_rows
+def validate_template_deck(deck, slides, template_spec_path: Path, *, template_test=False, strict_density=False) -> None:
+    from render_deck import (
+        caption_fits,
+        project_title,
+        project_title_fits,
+        single_line_fits,
+        slide_text_rows,
+        text_size,
+        topic_font_size,
+    )
+    from template_acceptance import (
+        effective_body_pr_metrics,
+        effective_shape_bounds,
+        effective_shape_font_size,
+        require_acceptance,
+    )
+
+    spec = json.loads(Path(template_spec_path).read_text(encoding="utf-8-sig"))
+    if not template_test:
+        require_acceptance(spec, template_spec_path)
+    source = Path(spec["template_path"]).expanduser()
+    source = source.resolve() if source.is_absolute() else (Path(template_spec_path).resolve().parent / source).resolve()
+    if not source.is_file():
+        raise ValueError(f"Missing template file: {source}")
+    with ZipFile(io.BytesIO(source.read_bytes())) as archive:
+        parts = {name: archive.read(name) for name in archive.namelist()}
+    presentation, ordered = slide_parts(parts)
+    size_node = presentation.find("p:sldSz", NS)
+    page_width, page_height = int(size_node.get("cx")), int(size_node.get("cy"))
+    for index, content in enumerate(slides, 1):
+        key = content.get("template_layout") or ("next_steps" if content.get("type") == "next_steps" else "result")
+        if content.get("type") == "next_steps" and "next_steps" not in spec.get("layouts", {}):
+            raise ValueError("Template spec requires an explicit next_steps layout")
+        if key not in spec.get("layouts", {}):
+            raise ValueError(f"No template layout configured: {key}")
+        layout = spec["layouts"][key]
+        page = layout["slide"]
+        if not isinstance(page, int) or isinstance(page, bool) or not 1 <= page <= len(ordered):
+            raise ValueError(f"Invalid template slide number: {page}")
+        old_part = ordered[page - 1]
+        root = xml(parts[old_part])
+        clean_xml(root)
+        tree = root.find("p:cSld/p:spTree", NS)
+        shapes = {shape_id(s): s for s in tree if shape_id(s) is not None}
+        slots = layout.get("slots", {})
+        if set(slots) - {"title", "date", "summary", "body", "images", "captions"}:
+            raise ValueError("Unknown template slot name")
+        image_ids, caption_ids = slots.get("images", []), slots.get("captions", [])
+        mapped = [v for k, v in slots.items() if k not in {"images", "captions"}] + image_ids + caption_ids
+        if len(mapped) != len(set(mapped)):
+            raise ValueError("Each template slot must use a distinct shape ID")
+        kept = set(layout.get("keep_shape_ids", [])) | set(mapped)
+        if kept - shapes.keys():
+            raise ValueError(f"Template references missing top-level shape IDs: {sorted(kept - shapes.keys())}")
+        for sid in mapped:
+            if shapes[sid].tag == f"{{{NS['p']}}}grpSp":
+                raise ValueError("Grouped shapes cannot be mapped as slots; use top-level native shapes")
+        for raw_id, override in layout.get("shape_overrides", {}).items():
+            sid = int(raw_id)
+            box = override.get("box_emu")
+            if sid not in kept or set(override) != {"box_emu"} or not isinstance(box, list) or len(box) != 4:
+                raise ValueError("shape_overrides requires a kept shape ID and box_emu [x, y, width, height]")
+            if any(not isinstance(v, int) or isinstance(v, bool) for v in box) or min(box[:2]) < 0 or min(box[2:]) <= 0 or box[0] + box[2] > page_width or box[1] + box[3] > page_height:
+                raise ValueError("shape_overrides box_emu must be positive and within the template page")
+            shape = shapes[sid]
+            if shape.tag not in {f"{{{NS['p']}}}sp", f"{{{NS['p']}}}pic"}:
+                raise ValueError("shape_overrides only supports native text and picture shapes")
+            transform = shape.find("p:spPr/a:xfrm", NS)
+            if transform is None or transform.find("a:off", NS) is None or transform.find("a:ext", NS) is None:
+                raise ValueError("shape_overrides requires native position and dimensions")
+            off, ext = transform.find("a:off", NS), transform.find("a:ext", NS)
+            for attr, val in zip(("x", "y"), box[:2]):
+                off.set(attr, str(val))
+            for attr, val in zip(("cx", "cy"), box[2:]):
+                ext.set(attr, str(val))
+        rows, _ = slide_text_rows(content)
+        texts = {"title": str(content.get("title") or ""), "date": str(content.get("date") or deck.get("date") or ""),
+                 "summary": str(content.get("summary") or content.get("subtitle") or ""),
+                 "body": "\n".join(row[0] for row in rows)}
+        for name, value in texts.items():
+            if name in slots:
+                shape = shapes[slots[name]]
+                if shape.tag != f"{{{NS['p']}}}sp" or shape.find("p:txBody", NS) is None:
+                    raise ValueError("Text slots must refer to top-level native text shapes")
+                if name == "summary" and any(c in value for c in "\r\n\v\f\u2028\u2029"):
+                    raise ValueError(f"Slide {index}: summary strip must stay on a single line without line breaks")
+                title_parts = project_title(content) if name == "title" else None
+                if title_parts:
+                    paragraph = shape.find("p:txBody/a:p", NS)
+                    run = paragraph.find("a:r", NS) if paragraph is not None else None
+                    props = run.find("a:rPr", NS) if run is not None else None
+                    sz = props.get("sz") if props is not None else None
+                    if sz is None and paragraph is not None:
+                        default = paragraph.find("a:pPr/a:defRPr", NS)
+                        sz = default.get("sz") if default is not None else None
+                    if sz is None:
+                        raise ValueError("Set an explicit title font size in the local template copy before adding a project/topic title")
+                    topic_font_size(int(sz) / 100)
+            elif value and name in {"summary", "body", "title"}:
+                raise ValueError(f"Template layout {key} has no {name} slot for supplied content")
+        pictures = [b for b in content["blocks"] if b["type"] == "image"]
+        if len(pictures) > len(image_ids):
+            raise ValueError(f"Template layout {key} has {len(image_ids)} image slots, but {len(pictures)} images were supplied")
+        if len(caption_ids) > len(image_ids):
+            raise ValueError("Caption slots cannot outnumber image slots")
+        for position, sid in enumerate(image_ids):
+            shape = shapes[sid]
+            if shape.tag != f"{{{NS['p']}}}pic":
+                raise ValueError("Image slots require top-level native picture shapes")
+            if position < len(pictures):
+                box = bounds(shape) or effective_shape_bounds(parts, old_part, shape)
+                if box is None or min(box[2:]) <= 0:
+                    raise ValueError("Picture slot must have an explicit positive bounding box")
+                if pictures[position].get("caption") and position >= len(caption_ids):
+                    raise ValueError("An image caption was supplied without a corresponding caption slot")
+                if position < len(caption_ids):
+                    cap_shape = shapes[caption_ids[position]]
+                    if cap_shape.tag != f"{{{NS['p']}}}sp" or cap_shape.find("p:txBody", NS) is None:
+                        raise ValueError("Text slots must refer to top-level native text shapes")
+        slide_strict = bool(strict_density or content.get("strict_density"))
+        if slide_strict:
+            def resolve_slot_geometry(slot_sid, role_name):
+                slot_shape = shapes[slot_sid]
+                slot_box = effective_shape_bounds(parts, old_part, slot_shape)
+                if slot_box is None or min(slot_box[2:]) <= 0:
+                    raise ValueError(f"Slide {index}: template slot '{role_name}' must have a positive bounding box")
+                raw_sz = effective_shape_font_size(parts, old_part, slot_shape, role=role_name)
+                if raw_sz is None:
+                    raise ValueError(
+                        f"Slide {index}: cannot determine font size for template slot '{role_name}'; "
+                        "set an explicit font size in the local template copy or run template_deck.py prepare"
+                    )
+                pad_x_in, pad_y_in, font_scale = effective_body_pr_metrics(parts, old_part, slot_shape)
+                usable_w = max(0.05, slot_box[2] / 914400.0 - pad_x_in)
+                usable_h = max(0.05, slot_box[3] / 914400.0 - pad_y_in)
+                nominal_pt = raw_sz / 100.0
+                effective_pt = nominal_pt * font_scale
+                return usable_w, usable_h, effective_pt, nominal_pt
+
+            if "title" in slots and texts["title"]:
+                w_in, h_in, title_pt, nominal_title_pt = resolve_slot_geometry(slots["title"], "title")
+                title_parts = project_title(content)
+                if title_parts:
+                    # replace_project_title writes unscaled nominal_title_pt and strips normAutofit/wrap.
+                    if nominal_title_pt < 24:
+                        raise ValueError(f"Slide {index}: project/topic template title size ({nominal_title_pt:g} pt) is below 24 pt")
+                    if (
+                        not project_title_fits(*title_parts, nominal_title_pt, w_in, capacity_factor=0.9)
+                        or (nominal_title_pt * 1.25) / 72.0 > h_in
+                    ):
+                        raise ValueError(f"Slide {index}: project/topic title overflows template title slot width")
+                else:
+                    if title_pt < 20:
+                        raise ValueError(f"Slide {index}: template title font size ({title_pt:g} pt) is below 20 pt")
+                    text_size([(texts["title"], True)], w_in, h_in, title_pt, capacity_factor=0.9, minimum=title_pt)
+            if "summary" in slots and texts["summary"]:
+                w_in, h_in, summary_pt, _ = resolve_slot_geometry(slots["summary"], "summary")
+                if summary_pt < 17.5:
+                    raise ValueError(f"Slide {index}: template summary font size ({summary_pt:g} pt) is below 17.5 pt minimum")
+                if not single_line_fits(texts["summary"], w_in, h_in, summary_pt, capacity_factor=0.9):
+                    raise ValueError(f"Slide {index}: summary strip exceeds single-line capacity in template slot")
+            is_detail = content.get("type") not in {"overview", "next_steps"}
+            if "body" in slots and rows:
+                w_in, h_in, body_pt, _ = resolve_slot_geometry(slots["body"], "body")
+                if is_detail and deck.get("allow_text_only") is not True and body_pt < 18:
+                    raise ValueError(f"Slide {index}: template body font size ({body_pt:g} pt) is below 18 pt minimum")
+                spacing = 18 if content.get("type") == "overview" else 8
+                text_size(rows, w_in, h_in, body_pt, spacing, capacity_factor=0.9, minimum=body_pt)
+            for position, block in enumerate(pictures):
+                raw_cap = str(block.get("caption") or "")
+                if raw_cap.strip() and position < len(caption_ids):
+                    w_in, h_in, cap_pt, _ = resolve_slot_geometry(caption_ids[position], "caption")
+                    if cap_pt < 14:
+                        raise ValueError(f"Slide {index}: template caption font size ({cap_pt:g} pt) is below 14 pt minimum")
+                    if not caption_fits(raw_cap, w_in, h_in, cap_pt, capacity_factor=0.9):
+                        raise ValueError(f"Slide {index}: caption overflows template caption slot")
+
+
+def make_template_pptx(deck, slides, output_path, template_spec_path: Path, *, template_test=False, strict_density=False) -> list:
+    from render_deck import _caption_segments, project_title, raster_bytes, slide_text_rows
 
     output_path = Path(output_path)
     if output_path.exists():
         raise FileExistsError(output_path)
+    validate_template_deck(deck, slides, template_spec_path, template_test=template_test, strict_density=strict_density)
     spec = json.loads(Path(template_spec_path).read_text(encoding="utf-8-sig"))
-    from template_acceptance import add_test_marker, require_acceptance
+    from template_acceptance import add_test_marker, effective_shape_bounds, require_acceptance
     if not template_test:
         require_acceptance(spec, template_spec_path)
     source = Path(spec["template_path"]).expanduser()
@@ -412,20 +591,32 @@ def make_template_pptx(deck, slides, output_path, template_spec_path: Path, *, t
                 if ET.QName(child).localname in {"srcRect", "tile", "stretch"}:
                     fill.remove(child)
             ET.SubElement(ET.SubElement(fill, f"{{{NS['a']}}}stretch"), f"{{{NS['a']}}}fillRect")
-            box = bounds(shape)
+            box = bounds(shape) or effective_shape_bounds(parts, old_part, shape)
             if box is None or min(box[2:]) <= 0:
                 raise ValueError("Picture slot must have an explicit positive bounding box")
             with Image.open(io.BytesIO(raster)) as image:
                 scale = min(box[2] / image.width, box[3] / image.height)
                 width, height = round(image.width * scale), round(image.height * scale)
-            transform = shape.find("p:spPr/a:xfrm", NS)
-            off, ext = transform.find("a:off", NS), transform.find("a:ext", NS)
+            sp_pr = shape.find("p:spPr", NS)
+            if sp_pr is None:
+                sp_pr = ET.SubElement(shape, f"{{{NS['p']}}}spPr")
+            transform = sp_pr.find("a:xfrm", NS)
+            if transform is None:
+                transform = ET.Element(f"{{{NS['a']}}}xfrm")
+                sp_pr.insert(0, transform)
+            off = transform.find("a:off", NS)
+            if off is None:
+                off = ET.SubElement(transform, f"{{{NS['a']}}}off")
+            ext = transform.find("a:ext", NS)
+            if ext is None:
+                ext = ET.SubElement(transform, f"{{{NS['a']}}}ext")
             off.set("x", str(box[0] + (box[2] - width) // 2))
             off.set("y", str(box[1] + (box[3] - height) // 2))
             ext.set("cx", str(width))
             ext.set("cy", str(height))
             if position < len(caption_ids):
-                replace_text(shapes[caption_ids[position]], str(block.get("caption") or ""))
+                cap_norm = "\n".join(_caption_segments(str(block.get("caption") or "")))
+                replace_text(shapes[caption_ids[position]], cap_norm)
             assets.append({"slide": index, "path": str(path), "sha256": source_hash,
                            "embedded_sha256": hashlib.sha256(raster).hexdigest(),
                            "caption": block.get("caption", ""), "role": block.get("role", "unverified"),

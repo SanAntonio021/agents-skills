@@ -423,27 +423,395 @@ class RenderDeckTests(unittest.TestCase):
             root = Path(temp)
             deck = root / "deck.json"
             deck.write_text(json.dumps({
-                "date": "2026-12-02",
+                "date": "2026-05-18",
                 "allow_text_only": True,
                 "slides": [
                     {"title": "常规页", "body": "无备注页保持旧行为。"},
                     {"title": "带备注页", "body": "仅保留核心结果与必要条件。",
-                     "speaker_notes": "坏点剔除：9 点未上电未计入；终端 B 对调双工口。"},
+                     "speaker_notes": "异常剔除：首组预热样本未计入；通道 2 串联固定衰减器。"},
                 ],
             }), encoding="utf-8")
             result = render_deck.render(deck, root / "out", "daily", daily_report=True)
             presentation = Presentation(result["files"]["pptx"])
-            self.assertEqual(presentation.slides[0].notes_slide.notes_text_frame.text, "2026-12-02")
+            self.assertEqual(presentation.slides[0].notes_slide.notes_text_frame.text, "2026-05-18")
             self.assertEqual(
                 presentation.slides[1].notes_slide.notes_text_frame.text,
-                "2026-12-02\n坏点剔除：9 点未上电未计入；终端 B 对调双工口。",
+                "2026-05-18\n异常剔除：首组预热样本未计入；通道 2 串联固定衰减器。",
             )
             self.assertEqual(
                 result["speaker_notes"],
-                [{"slide": 2, "notes": "坏点剔除：9 点未上电未计入；终端 B 对调双工口。"}],
+                [{"slide": 2, "notes": "异常剔除：首组预热样本未计入；通道 2 串联固定衰减器。"}],
             )
         with self.assertRaisesRegex(ValueError, "speaker_notes must be a string"):
             render_deck.validate_deck({"allow_text_only": True, "slides": [{"title": "错类型", "body": "x", "speaker_notes": ["a"]}]}, Path.cwd())
+
+    def test_proportional_table_widths_conserve_unity_and_keep_14pt_minimum(self):
+        cases = [
+            [["单列表头"], ["单列长内容验证"]],
+            [["方案名称", "余量"], ["零中频直接正交收发链路方案（含数字镜像校准与自动增益控制）" * 2, "+6.8 dB"]],
+            [["方案", "带宽", "增益"], ["宽带数字预失真实验组", "100 MHz", "21 dB"]],
+            [["测试场景说明", "A", "B", "C", "D"], ["高机动场景下波束重捕闭环仿真汇总（含随机种子统计）" * 2, "0", "1", "2", "3"]],
+            [["C1", "C2", "C3", "C4", "C5", "C6"], ["长首列描述文本测试", "1", "2", "3", "4", "5"]],
+        ]
+        for rows in cases:
+            shares = render_deck.proportional_column_shares(rows)
+            self.assertEqual(len(shares), len(rows[0]))
+            self.assertEqual(sum(shares), 1.0)
+            naive = 0.0
+            for s in shares:
+                naive += s
+            self.assertEqual(naive, 1.0)
+            if len(rows[0]) == 2:
+                self.assertGreaterEqual(min(shares), 0.12 - 1e-9)
+                self.assertLessEqual(max(shares), 0.72 + 1e-9)
+            elif 4 <= len(rows[0]) <= 5:
+                self.assertGreaterEqual(min(shares), 0.12 - 1e-9)
+                self.assertLessEqual(max(shares), 0.50 + 1e-9)
+        import random
+        rng = random.Random(42)
+        for _ in range(200):
+            ncol = rng.randint(2, 6)
+            headers = ["H" * rng.randint(1, 20) for _ in range(ncol)]
+            body = ["B" * rng.randint(1, 60) for _ in range(ncol)]
+            shares = render_deck.proportional_column_shares([headers, body])
+            naive = 0.0
+            for s in shares:
+                naive += s
+            self.assertEqual(naive, 1.0)
+        # Tall 24 pt two-line rows retain >= 0.99 in height (never truncated to 0.76 in); legacy <12 pt remains allowed
+        tall_block = {"headers": ["指标名称", "测试说明"], "rows": [["邻道抑制", "五阶记忆多项式数字预失真开启前后上邻道与下邻道功率泄漏对比说明"]]}
+        sz_tall, _, tall_heights = render_deck.plan_table(tall_block, [0, 0, 10.0, 4.0], 24, strict_density=False)
+        self.assertEqual(sz_tall, 24.0)
+        self.assertGreaterEqual(tall_heights[1], 0.98)
+        sz_legacy, _, _ = render_deck.plan_table({"headers": ["A", "B"], "rows": [["1", "2"]]}, [0, 0, 6.0, 2.0], 11, strict_density=False)
+        self.assertEqual(sz_legacy, 11.0)
+        with self.assertRaisesRegex(ValueError, "below 14 pt minimum"):
+            render_deck.plan_table({"headers": ["A", "B"], "rows": [["1", "2"]]}, [0, 0, 6.0, 2.0], 11, strict_density=True)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            deck = {
+                "strict_density": True,
+                "slides": [{
+                    "project": "宽带无线传输",
+                    "title": "双通道解调测试汇总",
+                    "summary": "两通道连续十万帧均实现零误包。",
+                    "type": "result",
+                    "archetype": "table",
+                    "blocks": [{
+                        "type": "table",
+                        "headers": ["接收通道与工作配置说明", "信号带宽", "实测 EVM", "误包数"],
+                        "rows": [
+                            ["通道 1（开启五阶记忆多项式预失真）", "100 MHz", "3.1%", "0"],
+                            ["通道 2（常规线性均衡对照）", "100 MHz", "6.4%", "0"],
+                        ],
+                        "highlight_rows": [0],
+                    }],
+                }],
+            }
+            out = root / "proportional.pptx"
+            render_deck.make_pptx(deck, render_deck.validate_deck(deck, root, daily_report=True, require_archetype=True), out, strict_density=True)
+            prs = Presentation(out)
+            tbl_shape = next(s for s in prs.slides[0].shapes if s.has_table)
+            tbl = tbl_shape.table
+            self.assertEqual(sum(col.width for col in tbl.columns), tbl_shape.width)
+            self.assertEqual(tbl_shape.width, int(render_deck.Inches(12.85)))
+            self.assertGreater(tbl.columns[0].width, tbl.columns[3].width * 1.5)
+            for r_idx in range(3):
+                for c_idx in range(4):
+                    cell = tbl.cell(r_idx, c_idx)
+                    self.assertGreaterEqual(cell.text_frame.paragraphs[0].runs[0].font.size.pt, 14)
+                    children = [el.tag.rsplit("}", 1)[-1] for el in cell._tc.tcPr]
+                    self.assertLess(children.index("lnB"), children.index("solidFill"))
+            self.assertTrue(tbl.cell(1, 0).text_frame.paragraphs[0].runs[0].font.bold)
+            self.assertFalse(tbl.cell(2, 0).text_frame.paragraphs[0].runs[0].font.bold)
+
+    def test_four_clean_archetypes_and_pure_two_column_deck_without_allow_text_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            pure_two_col = {
+                "slides": [
+                    {"type": "overview", "title": "今日工作总览", "overview_items": [{"lead": "变频架构选型", "text": "完成两套方案对比。"}]},
+                    {
+                        "project": "通信载荷项目",
+                        "title": "两套射频变频架构对比",
+                        "summary": "零中频方案减少一级中频滤波，适合紧凑板级布局。",
+                        "type": "comparison",
+                        "archetype": "two-column",
+                        "columns": [
+                            {"heading": "零中频直接正交架构", "points": ["省去中频声表滤波器与第二本振", "需在基带数字域补偿收发两端镜像"]},
+                            {"heading": "二次变频超外差架构", "points": ["镜像抑制可由射频与中频腔体分担", "板级体积与整机供电功耗较高"]},
+                        ],
+                    },
+                    {"type": "next_steps", "title": "下一步工作", "next_steps": ["开展发射通道板级联调"]},
+                ],
+            }
+            slides = render_deck.validate_deck(pure_two_col, root, daily_report=True, require_archetype=True)
+            out_two_col = root / "two_col.pptx"
+            render_deck.make_pptx(pure_two_col, slides, out_two_col, strict_density=True)
+            prs_two = Presentation(out_two_col)
+            self.assertEqual(len(prs_two.slides), 3)
+            self.assertTrue(any("零中频直接正交架构" in s.text for s in prs_two.slides[1].shapes if s.has_text_frame))
+
+            wide_img = root / "wide.png"
+            tall_img = root / "tall.png"
+            Image.new("RGB", (1000, 420), "#3B82F6").save(wide_img)
+            Image.new("RGB", (480, 420), "#10B981").save(tall_img)
+            mixed_deck = {
+                "slides": [
+                    {
+                        "project": "宽带无线传输",
+                        "title": "宽幅频谱单图零文字页",
+                        "summary": "通带内平坦度优于 1.2 dB。",
+                        "type": "result",
+                        "archetype": "figure",
+                        "blocks": [{"type": "image", "path": str(wide_img), "caption": "归一化发射频谱实测曲线\n室温与等输入功率条件"}],
+                    },
+                    {
+                        "project": "宽带无线传输",
+                        "title": "窄图配右侧条件短句页",
+                        "summary": "等输入功率下解调误差向量幅度保持稳定。",
+                        "type": "result",
+                        "archetype": "figure",
+                        "blocks": [
+                            {"type": "text", "text": "测试在室温与固定中频衰减条件下完成。\n两通道采用相同训练序列长度。"},
+                            {"type": "image", "path": str(tall_img), "caption": "接收星座图"},
+                        ],
+                    },
+                    {
+                        "project": "宽带无线传输",
+                        "title": "双图配底部简表页",
+                        "summary": "串联两级腔体后阻带抑制提升至 50 dB 以上。",
+                        "type": "result",
+                        "archetype": "dual-figure",
+                        "blocks": [
+                            {"type": "image", "path": str(wide_img), "caption": "通带插损曲线"},
+                            {"type": "image", "path": str(tall_img), "caption": "阻带抑制曲线"},
+                            {"type": "table", "headers": ["样品编号", "通带插损", "阻带抑制"], "rows": [["S1", "0.65 dB", "52 dB"], ["S2", "0.71 dB", "54 dB"]]},
+                        ],
+                    },
+                ],
+            }
+            out_mixed = root / "archetypes.pptx"
+            render_deck.make_pptx(mixed_deck, render_deck.validate_deck(mixed_deck, root, daily_report=True, require_archetype=True), out_mixed, strict_density=True)
+            prs_mix = Presentation(out_mixed)
+            self.assertEqual(len(prs_mix.slides), 3)
+            # Top 2-line explicit-newline caption gets 0.56 in height and sits above picture
+            cap_shape = next(s for s in prs_mix.slides[0].shapes if s.has_text_frame and "归一化发射频谱" in s.text)
+            pic_shape = next(s for s in prs_mix.slides[0].shapes if s.shape_type == 13)
+            self.assertEqual(len(cap_shape.text_frame.paragraphs), 2)
+            self.assertAlmostEqual(cap_shape.height / 914400, 0.56, places=2)
+            self.assertLessEqual(cap_shape.top + cap_shape.height, pic_shape.top + render_deck.Inches(0.01))
+
+    def test_colon_label_gate_allows_technical_expressions_and_isolates_legacy_scope(self):
+        allowed = [
+            "IF: -5 dBm，射频驱动输出 +5 dBm",
+            "采用 A:B 功率比完成两路合成",
+            "14:30 完成连续采样验证",
+            "上午11：30 完成低温箱复测",
+            "第2：3组抽头权重保持不变",
+            "测试流程符合 IEEE 802.11:2020 规范",
+        ]
+        for sentence in allowed:
+            with self.subTest(allowed=sentence):
+                self.assertIsNone(render_deck.has_colon_prefix_label(sentence))
+        rejected = [
+            "• 表贴降本：采用表贴封装不限进口芯片",
+            "1. 四字标签：说明文字",
+            "• 1. 四字标签：说明文字",
+            "（1）四字标签：说明文字",
+            "**1.** 四字标签：说明文字",
+            "**（1）** 四字标签：说明文字",
+            "【1】四字标签：说明文字",
+            "- (2) **发射模块**：输出功率满足要求",
+            "**MODULE_A**：说明文字",
+            "ADC2板卡：已完成上位机接口联调",
+            "**发射模块**：输出功率满足要求",
+            "【测试结论】：全频段零误码",
+            "结果表明：新方案误码性能更优",
+        ]
+        for sentence in rejected:
+            with self.subTest(rejected=sentence):
+                self.assertIsNotNone(render_deck.has_colon_prefix_label(sentence))
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            img = root / "plot.png"
+            Image.new("RGB", (400, 300), "white").save(img)
+            # Legacy Python render() without archetype keeps old freeform text working
+            legacy_deck = root / "legacy.json"
+            legacy_deck.write_text(json.dumps({
+                "slides": [{"title": "旧版兼容", "blocks": [{"type": "text", "text": "1. 说明：保持普通正文。"}, {"type": "image", "path": str(img)}]}]
+            }, ensure_ascii=False), encoding="utf-8")
+            res = render_deck.render(legacy_deck, root / "out", "legacy", daily_report=True)
+            self.assertTrue(Path(res["files"]["pptx"]).is_file())
+            # Strict archetype slide rejects colon prefix label
+            strict_bad = {
+                "slides": [{"project": "项目A", "title": "测试", "archetype": "figure",
+                            "blocks": [{"type": "text", "text": "ADC2板卡：已完成联调"}, {"type": "image", "path": str(img)}]}]
+            }
+            with self.assertRaisesRegex(ValueError, "colon prefix label"):
+                render_deck.validate_deck(strict_bad, root, daily_report=True, require_archetype=True)
+
+    def test_strict_density_and_validate_only_cli_match_daily_render_enforcement(self):
+        import contextlib
+        import io
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            img = root / "fig.png"
+            Image.new("RGB", (600, 400), "white").save(img)
+            comma_svg = root / "comma.svg"
+            comma_svg.write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0, 0, 800, 360"><rect width="800" height="360" fill="white"/></svg>',
+                encoding="utf-8",
+            )
+            corrupt_png = root / "corrupt.png"
+            corrupt_png.write_bytes(b"not-a-valid-png")
+            jpg_buf = io.BytesIO()
+            Image.new("RGB", (640, 480), "#2563EB").save(jpg_buf, format="JPEG", quality=95)
+            truncated_jpg = root / "truncated.jpg"
+            truncated_jpg.write_bytes(jpg_buf.getvalue()[: max(64, len(jpg_buf.getvalue()) // 3)])
+            bad_ns_svg = root / "bad_ns.svg"
+            bad_ns_svg.write_text(
+                '<svg xmlns="http://example.com/not-svg" viewBox="0, 0, 800, 360"><rect width="800" height="360" fill="white"/></svg>',
+                encoding="utf-8",
+            )
+
+            # Comma-separated viewBox resolves without calling raster_bytes or writing to disk; 24 pt 2-line caption gets >= 0.85 in
+            with patch.object(render_deck, "raster_bytes", side_effect=AssertionError("should not rasterize viewBox SVG")):
+                self.assertEqual(render_deck._image_dimensions(comma_svg), (800, 360))
+            _, cap_sz_24, cap_h_24, _ = render_deck._plan_caption(
+                {"caption": "上行测试条件\n下行状态说明"}, 6.0, 4.0, 24.0, strict=True, default_position="top", default_height=0.36, slide_no=1
+            )
+            self.assertEqual(cap_sz_24, 24.0)
+            self.assertGreaterEqual(cap_h_24, 0.85)
+
+            # 1. Missing archetype (including columns without archetype) rejected by BOTH --validate-only and CLI --daily-report
+            for fname, slide_obj in (
+                ("no_arch.json", {"project": "项目A", "title": "缺原型", "type": "result", "blocks": [{"type": "image", "path": str(img)}]}),
+                ("cols_no_arch.json", {"project": "项目A", "title": "双栏漏原型", "type": "comparison",
+                                       "columns": [{"heading": "方案甲", "points": ["要点一"]}, {"heading": "方案乙", "points": ["要点二"]}]}),
+            ):
+                p = root / fname
+                p.write_text(json.dumps({"slides": [slide_obj]}, ensure_ascii=False), encoding="utf-8")
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    code = render_deck.main(["--deck", str(p), "--validate-only", "--daily-report"])
+                self.assertEqual(code, 1)
+                report = json.loads(buf.getvalue())
+                self.assertFalse(report["ok"])
+                self.assertEqual(report["errors"][0]["rule"], "missing_archetype")
+            self.assertFalse((root / "out").exists())
+
+            no_arch = root / "no_arch.json"
+            buf_render = io.StringIO()
+            with contextlib.redirect_stdout(buf_render):
+                code_render = render_deck.main(["--deck", str(no_arch), "--output-dir", str(root / "out"), "--base-name", "daily", "--daily-report"])
+            self.assertEqual(code_render, 1)
+            self.assertIn("archetype", json.loads(buf_render.getvalue())["error"])
+
+            # 2. Invalid flag combinations (including empty strings) exit with code 2; missing --config returns structured JSON error
+            for bad_flags in (
+                ["--deck", str(no_arch), "--validate-only", "--output-dir", str(root)],
+                ["--deck", str(no_arch), "--validate-only", "--output-dir="],
+                ["--deck", str(no_arch), "--validate-only", "--base-name="],
+                ["--resume-manifest", "m.json", "--validate-only"],
+                ["--deck", str(no_arch), "--validate-only", "--pdf-render"],
+            ):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+                    render_deck.main(bad_flags)
+                self.assertEqual(ctx.exception.code, 2)
+
+            buf_cfg = io.StringIO()
+            with contextlib.redirect_stdout(buf_cfg):
+                cfg_code = render_deck.main(["--deck", str(no_arch), "--validate-only", "--config", str(root / "missing-cfg.json")])
+            self.assertEqual(cfg_code, 1)
+            cfg_report = json.loads(buf_cfg.getvalue())
+            self.assertFalse(cfg_report["ok"])
+            self.assertEqual(cfg_report["errors"][0]["rule"], "config")
+
+            # Auto-discovered broken lab-report.local.json without --config also returns rule="config"
+            auto_dir = root / "broken_local_cfg"
+            auto_dir.mkdir()
+            (auto_dir / "lab-report.local.json").write_text("{broken json", encoding="utf-8")
+            auto_deck = auto_dir / "deck.json"
+            auto_deck.write_text(json.dumps({"allow_text_only": True, "slides": [{"title": "T", "body": "B"}]}), encoding="utf-8")
+            buf_auto = io.StringIO()
+            with contextlib.redirect_stdout(buf_auto):
+                auto_code = render_deck.main(["--deck", str(auto_deck), "--validate-only", "--daily-report"])
+            self.assertEqual(auto_code, 1)
+            self.assertEqual(json.loads(buf_auto.getvalue())["errors"][0]["rule"], "config")
+
+            # 3. >5 columns, dual-figure 3-way pileup, 3-line/multiline caption, multiline summary, and corrupt dual-figure image rejected
+            bad_cases = [
+                (
+                    {"slides": [{"project": "P", "title": "六列表", "archetype": "table",
+                                 "blocks": [{"type": "table", "headers": ["A", "B", "C", "D", "E", "F"], "rows": [[1, 2, 3, 4, 5, 6]]}]}]},
+                    "table_columns",
+                ),
+                (
+                    {"slides": [{"project": "P", "title": "三件套混塞", "archetype": "dual-figure",
+                                 "blocks": [{"type": "image", "path": str(img)}, {"type": "image", "path": str(img)},
+                                            {"type": "table", "headers": ["A", "B"], "rows": [[1, 2]]},
+                                            {"type": "text", "text": "多余补充短句"}]}]},
+                    "archetype_blocks",
+                ),
+                (
+                    {"slides": [{"project": "P", "title": "超长双图图题", "archetype": "dual-figure",
+                                 "blocks": [{"type": "image", "path": str(img), "caption": "这是一段故意写得非常非常长以至于在双图并排六英寸宽度下必然超过两行的测试图题文字" * 2},
+                                            {"type": "image", "path": str(img), "caption": "正常图题"}]}]},
+                    "caption_overflow",
+                ),
+                (
+                    {"slides": [{"project": "P", "title": "显式三行图题", "archetype": "figure",
+                                 "blocks": [{"type": "image", "path": str(img), "caption": "第一行\n第二行\n第三行"}]}]},
+                    "caption_overflow",
+                ),
+                (
+                    {"slides": [{"project": "P", "title": "多行红条", "summary": "第一行\n第二行", "archetype": "figure",
+                                 "blocks": [{"type": "image", "path": str(img)}]}]},
+                    "summary_overflow",
+                ),
+                (
+                    {"slides": [{"project": "P", "title": "损坏图片", "archetype": "dual-figure",
+                                 "blocks": [{"type": "image", "path": str(img)}, {"type": "image", "path": str(corrupt_png)}]}]},
+                    "invalid_image",
+                ),
+                (
+                    {"slides": [{"project": "P", "title": "截断JPEG", "archetype": "dual-figure",
+                                 "blocks": [{"type": "image", "path": str(img)}, {"type": "image", "path": str(truncated_jpg)}]}]},
+                    "invalid_image",
+                ),
+                (
+                    {"slides": [{"project": "P", "title": "非法SVG命名空间", "archetype": "figure",
+                                 "blocks": [{"type": "image", "path": str(bad_ns_svg)}]}]},
+                    "invalid_image",
+                ),
+            ]
+            for idx, (payload, expected_rule) in enumerate(bad_cases):
+                path = root / f"bad_{idx}.json"
+                path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+                res = render_deck.validate_deck_cli(path, daily_report=True)
+                self.assertFalse(res["ok"], expected_rule)
+                self.assertEqual(res["errors"][0]["rule"], expected_rule)
+
+            # 4. Valid archetype deck (including comma-viewBox SVG) passes --validate-only without creating files
+            good = root / "good.json"
+            good.write_text(json.dumps({
+                "slides": [{
+                    "project": "宽带无线传输",
+                    "title": "实测频谱",
+                    "summary": "带内平坦度优于 1.2 dB。",
+                    "type": "result",
+                    "archetype": "figure",
+                    "blocks": [{"type": "text", "text": "IF: -5 dBm，上午11：30 完成复测。"}, {"type": "image", "path": str(comma_svg), "caption": "频谱曲线"}],
+                }]
+            }, ensure_ascii=False), encoding="utf-8")
+            buf_ok = io.StringIO()
+            with contextlib.redirect_stdout(buf_ok):
+                self.assertEqual(render_deck.main(["--deck", str(good), "--validate-only", "--daily-report"]), 0)
+            ok_payload = json.loads(buf_ok.getvalue())
+            self.assertTrue(ok_payload["ok"])
+            self.assertEqual(ok_payload["errors"], [])
 
 
 if __name__ == "__main__":

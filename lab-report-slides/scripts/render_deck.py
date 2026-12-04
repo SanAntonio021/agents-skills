@@ -39,11 +39,123 @@ SLIDE_WIDTH = 1600
 SLIDE_HEIGHT = 900
 FONT = "Microsoft YaHei"
 INK = "263344"
+PRIMARY_BLUE = "0B3041"
 BLUE = "4472C4"
 MUTED = "64748B"
+BORDER_LIGHT = "CBD5E1"
+BORDER_HEADER = "B4C6E7"
+HIGHLIGHT_FILL = "E8F1FB"
+ARCHETYPES = frozenset({"figure", "dual-figure", "table", "two-column"})
 PROFILE_PATH = Path(__file__).resolve().parents[1] / "references/template-profile.json"
 FONT_STEPS = (8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 32, 36, 40, 44, 48, 54, 60, 66, 72, 80, 88, 96)
 WORK_ROOT = ContextVar("lab_report_work_root", default=None)
+
+
+class DeckValidationError(ValueError):
+    def __init__(self, message: str, *, slide: int | None = None, rule: str = "validation"):
+        super().__init__(message)
+        self.slide = slide
+        self.rule = rule
+
+
+def display_width(text: str) -> int:
+    return sum(2 if unicodedata.east_asian_width(c) in {"W", "F"} else 1 for c in str(text))
+
+
+def has_colon_prefix_label(text: str) -> str | None:
+    """Detect structured short CJK prefix labels (e.g. '表贴降本：...') while sparing ratios, times, standards, and ASCII keys."""
+    cleaned = str(text).strip()
+    list_prefix_re = re.compile(
+        r"^(?:"
+        r"[•·▪▸]\s*"
+        r"|(?:[-]|(?<!\*)\*(?!\*))\s+"
+        r"|(?:\*\*)?[（(【\[]\d+[)）】\]][.、]?(?:\*\*)?(?![：:])\s*"
+        r"|(?:\*\*)?\d+(?:[.)、](?:\*\*)?|\*\*[.)、])(?![：:])\s*"
+        r")"
+    )
+    while True:
+        next_cleaned = list_prefix_re.sub("", cleaned).strip()
+        if next_cleaned == cleaned:
+            break
+        cleaned = next_cleaned
+    if not cleaned:
+        return None
+    structured = re.match(r"^(?:\*\*([^*\n]{1,14})\*\*|[【\[]([^】\]\n]{1,14})[】\]])\s*[：:]\s*\S", cleaned)
+    if structured:
+        return (structured.group(1) or structured.group(2)).strip()
+    for idx, ch in enumerate(cleaned):
+        if ch not in {"：", ":"}:
+            continue
+        if 0 < idx < len(cleaned) - 1 and cleaned[idx - 1].isdigit() and cleaned[idx + 1].isdigit():
+            continue
+        if (
+            ch == ":"
+            and 0 < idx < len(cleaned) - 1
+            and cleaned[idx - 1].isascii()
+            and cleaned[idx - 1].isalnum()
+            and cleaned[idx + 1].isascii()
+            and cleaned[idx + 1].isalnum()
+        ):
+            continue
+        tail = cleaned[idx + 1 :]
+        if not tail.strip():
+            return None
+        if ch == ":" and not (
+            tail[0].isspace()
+            or unicodedata.east_asian_width(tail[0]) in {"W", "F"}
+            or "\u4e00" <= tail[0] <= "\u9fff"
+        ):
+            continue
+        head = cleaned[:idx].strip().strip("*").strip()
+        if (
+            1 <= len(head) <= 10
+            and re.search(r"[\u4e00-\u9fff]", head)
+            and not re.search(r"[，。；！？,.;!?（）()]", head)
+        ):
+            return head
+        return None
+    return None
+
+
+def single_line_fits(text: str, width: float, height: float, size: float, *, capacity_factor: float = 1.0) -> bool:
+    raw = str(text)
+    if width <= 0 or height <= 0 or size <= 0 or any(c in raw for c in "\r\n\v\f\u2028\u2029"):
+        return False
+    # 1 CJK char = 2 display units = 1.0 * (size / 72) in; capacity_factor=0.9 reserves 10% single-line margin.
+    capacity = max(1.0, width * 72.0 / size * 2.0 * capacity_factor)
+    return display_width(raw) <= capacity and (size * 1.25) / 72.0 <= height
+
+
+def project_title_fits(project: str, topic: str, project_size: float, width: float, *, capacity_factor: float = 1.0) -> bool:
+    if width <= 0 or project_size <= 0 or any(c in str(project) + str(topic) for c in "\r\n\v\f\u2028\u2029"):
+        return False
+    sub_size = topic_font_size(project_size)
+    needed_in = (display_width(project) * project_size + display_width("   " + topic) * sub_size) / (72.0 * 2.0 * capacity_factor)
+    return needed_in <= width
+
+
+def _caption_segments(text: str) -> list[str]:
+    raw = str(text or "")
+    if not raw.strip():
+        return []
+    return [seg.strip(" \t") for seg in re.split(r"\r\n|[\r\n\v\f\u2028\u2029]", raw)]
+
+
+def _caption_line_count(text: str, width: float, size: float, *, capacity_factor: float = 0.9) -> int:
+    segments = _caption_segments(text)
+    if not segments:
+        return 0
+    capacity = max(1.0, width * 72.0 / size * 1.65 * capacity_factor)
+    return sum(max(1, math.ceil(display_width(seg) / capacity)) for seg in segments)
+
+
+def caption_fits(text: str, width: float, height: float, size: float, *, capacity_factor: float = 0.9, max_lines: int = 2) -> bool:
+    if width <= 0 or height <= 0 or size <= 0:
+        return False
+    lines = _caption_line_count(text, width, size, capacity_factor=capacity_factor)
+    if lines == 0:
+        return True
+    return lines <= max_lines and (lines * size * 1.28) / 72.0 <= height
 
 
 def topic_font_size(project_size: float) -> float:
@@ -130,26 +242,32 @@ def slide_text_rows(content):
     return rows, prefixes
 
 
-def text_size(rows: list[tuple[str, bool]], width: float, height: float, maximum: int,
-              paragraph_spacing=8) -> int:
+def text_size(rows: list[tuple[str, bool]], width: float, height: float, maximum: float,
+              paragraph_spacing=8, *, capacity_factor: float = 1.0, minimum: float = 18) -> float:
     if maximum <= 0:
         raise ValueError("Font size must be positive")
-    candidates = sorted({maximum, *(size for size in (40, 36, 32, 28, 24, 22, 20, 18) if size <= maximum)}, reverse=True)
+    standard = (40, 36, 32, 28, 26, 24, 22, 20, 19, 18, 17.5, 16, 15, 14)
+    if capacity_factor == 1.0 and minimum == 18:
+        candidates = sorted({maximum, *(size for size in (40, 36, 32, 28, 24, 22, 20, 18) if size <= maximum)}, reverse=True)
+    else:
+        candidates = sorted({maximum, *(size for size in standard if minimum <= size <= maximum)}, reverse=True)
+        candidates = [size for size in candidates if size >= minimum]
     for size in candidates:
-        capacity = max(1, width * 72 / size * 1.65)
-        lines = sum(max(1, math.ceil(sum(2 if unicodedata.east_asian_width(c) in {"W", "F"} else 1
-                                       for c in text) / capacity)) for text, _ in rows)
-        if (lines * size * 1.3 + max(0, len(rows) - 1) * paragraph_spacing) / 72 <= height:
+        capacity = max(1.0, width * 72.0 / size * 1.65 * capacity_factor)
+        lines = sum(max(1, math.ceil(display_width(text) / capacity)) for text, _ in rows)
+        if (lines * size * 1.3 + max(0, len(rows) - 1) * paragraph_spacing) / 72.0 <= height:
             return size
     raise ValueError("Slide text does not fit at a readable size; shorten it or split the slide")
 
 
 def add_text(slide, rows, x, y, width, height, size=20, color=INK, *, fit=False,
-             font=FONT, centered=False, paragraph_spacing=8, bold_prefixes=None):
+             font=FONT, centered=False, paragraph_spacing=8, bold_prefixes=None,
+             capacity_factor: float = 1.0, minimum: float = 18):
     if not rows:
         return
     if fit:
-        size = text_size(rows, width, height, size, paragraph_spacing)
+        size = text_size(rows, width, height, size, paragraph_spacing,
+                         capacity_factor=capacity_factor, minimum=minimum)
     box = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(width), Inches(height))
     frame = box.text_frame
     frame.word_wrap = True
@@ -197,44 +315,118 @@ def add_project_title(slide, project, topic, spec, size, font):
     return box
 
 
+def _svg_runtime_available() -> tuple[str | None, str]:
+    node = shutil.which("node")
+    bundled = Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/sharp"
+    sharp = os.environ.get("SHARP_MODULE") or (str(bundled) if bundled.is_dir() else "sharp")
+    return node, sharp
+
+
 def raster_bytes(path: Path) -> bytes:
     if path.suffix.lower() == ".svg":
-        node = shutil.which("node")
-        bundled = Path.home() / ".cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/sharp"
-        sharp = os.environ.get("SHARP_MODULE") or (str(bundled) if bundled.is_dir() else "sharp")
+        node, sharp = _svg_runtime_available()
         if not node:
             raise ValueError("SVG input requires the existing Node.js/sharp runtime or a PNG export")
-        with tempfile.TemporaryDirectory(prefix="lab-svg-", dir=WORK_ROOT.get()) as temporary:
-            output = Path(temporary) / "image.png"
-            completed = subprocess.run(
-                [node, "-e", "require(process.argv[1])(process.argv[2],{density:180}).png().toFile(process.argv[3]).catch(e=>{console.error(e.message);process.exit(1)})",
-                 sharp, str(path), str(output)], capture_output=True, text=True, encoding="utf-8", timeout=45,
-            )
-            if completed.returncode or not output.is_file():
-                raise ValueError(f"Cannot render SVG image: {path.name}")
-            return output.read_bytes()
+        completed = subprocess.run(
+            [
+                node,
+                "-e",
+                "require(process.argv[1])(process.argv[2],{density:180}).png().toBuffer().then(b=>process.stdout.write(b)).catch(e=>{console.error(e.message);process.exit(1)})",
+                sharp,
+                str(path),
+            ],
+            capture_output=True,
+            timeout=45,
+        )
+        if completed.returncode or not completed.stdout.startswith(b"\x89PNG"):
+            raise ValueError(f"Cannot render SVG image: {path.name}")
+        return completed.stdout
     with Image.open(path) as image:
         image.seek(0)
+        image.load()
         image.thumbnail((3200, 3200), Image.Resampling.LANCZOS)
         buffer = io.BytesIO()
         image.convert("RGBA" if "A" in image.getbands() else "RGB").save(buffer, format="PNG")
         return buffer.getvalue()
 
 
-def add_image(slide, block, data, x, y, width, height, caption_size=18, caption_space=0.4, font=FONT):
-    caption = str(block.get("caption") or "")
-    caption_height = caption_space if caption else 0
-    image_height = height - caption_height
+def _parse_svg_length(raw_value: str | None) -> float | None:
+    if not raw_value:
+        return None
+    match = re.match(r"^\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*(?:px|pt)?\s*$", raw_value, re.IGNORECASE)
+    if not match:
+        return None
+    value = float(match.group(1))
+    return value if math.isfinite(value) and value > 0 else None
+
+
+def _image_dimensions(path: Path, *, verify_svg_render: bool = False) -> tuple[int, int]:
+    if path.suffix.lower() == ".svg":
+        import xml.etree.ElementTree as XmlET
+        try:
+            root = XmlET.fromstring(path.read_bytes())
+        except Exception as exc:
+            raise ValueError(f"Invalid SVG XML: {path.name}") from exc
+        if root.tag not in {"{http://www.w3.org/2000/svg}svg", "svg"}:
+            raise ValueError(f"SVG root element with http://www.w3.org/2000/svg namespace expected: {path.name}")
+        dims: tuple[int, int] | None = None
+        view_box = root.get("viewBox") or root.get("viewbox")
+        if view_box:
+            parts = [p for p in re.split(r"[\s,]+", view_box.strip()) if p]
+            if len(parts) == 4:
+                try:
+                    _, _, w, h = (float(p) for p in parts)
+                except ValueError as exc:
+                    raise ValueError(f"Invalid SVG viewBox in {path.name}") from exc
+                if math.isfinite(w) and math.isfinite(h) and w > 0 and h > 0:
+                    dims = (max(1, round(w)), max(1, round(h)))
+        if dims is None:
+            w_val = _parse_svg_length(root.get("width"))
+            h_val = _parse_svg_length(root.get("height"))
+            if w_val is not None and h_val is not None:
+                dims = (max(1, round(w_val)), max(1, round(h_val)))
+        node, sharp = _svg_runtime_available()
+        can_run_sharp = bool(node and (os.environ.get("SHARP_MODULE") or Path(sharp).is_dir()))
+        if dims is None or (verify_svg_render and can_run_sharp):
+            data = raster_bytes(path)
+            with Image.open(io.BytesIO(data)) as image:
+                image.load()
+                if dims is None:
+                    dims = image.size
+        return dims
+    try:
+        with Image.open(path) as image:
+            image.load()
+            width, height = image.size
+    except Exception as exc:
+        raise ValueError(f"Unreadable or truncated image file: {path.name}") from exc
+    if width <= 0 or height <= 0:
+        raise ValueError(f"Image has non-positive dimensions: {path.name}")
+    return width, height
+
+
+def add_image(slide, block, data, x, y, width, height, caption_size=18, caption_space=0.4,
+              font=FONT, *, caption_position="bottom"):
+    segments = _caption_segments(str(block.get("caption") or ""))
+    has_caption = bool(segments)
+    caption_height = caption_space if has_caption else 0.0
+    gap = 0.04 if has_caption else 0.0
+    image_height = height - caption_height - (gap if caption_position == "top" else 0.0)
+    img_y = y + caption_height + gap if (has_caption and caption_position == "top") else y
     with Image.open(io.BytesIO(data)) as image:
         scale = min(width / image.width, image_height / image.height)
         actual_width, actual_height = image.width * scale, image.height * scale
     picture = slide.shapes.add_picture(io.BytesIO(data), Inches(x + (width - actual_width) / 2),
-                                       Inches(y + (image_height - actual_height) / 2),
+                                       Inches(img_y + (image_height - actual_height) / 2),
                                        width=Inches(actual_width), height=Inches(actual_height))
     picture.name = f"Research image: {Path(block['path']).name}"
-    if caption:
-        add_text(slide, [(caption, False)], x, y + image_height + 0.04, width, caption_height - 0.04,
-                 caption_size, INK, font=font, centered=True)
+    if has_caption:
+        if caption_position == "top":
+            add_text(slide, [(seg, True) for seg in segments], x, y, width, caption_height,
+                     caption_size, PRIMARY_BLUE, font=font, centered=True, paragraph_spacing=0)
+        else:
+            add_text(slide, [(seg, False) for seg in segments], x, y + image_height + 0.04, width, caption_height - 0.04,
+                     caption_size, INK, font=font, centered=True, paragraph_spacing=0)
 
 
 def validate_table(block):
@@ -252,84 +444,429 @@ def validate_table(block):
                     or (isinstance(value, float) and not math.isfinite(value))
                     or (text and text.splitlines() != [text])):
                 raise ValueError("Table cells require single-line text or finite numbers")
+    highlight_rows = block.get("highlight_rows")
+    if highlight_rows is not None:
+        if (
+            not isinstance(highlight_rows, list)
+            or any(not isinstance(i, int) or isinstance(i, bool) or not 0 <= i < len(rows) for i in highlight_rows)
+        ):
+            raise ValueError("highlight_rows must be a list of 0-based data row indices")
 
 
-def add_table(slide, block, area, font, size=16):
-    rows = [block["headers"], *block["rows"]]
+def proportional_column_shares(rows: list[list[Any]]) -> list[float]:
+    n = len(rows[0])
+    if n <= 0:
+        raise ValueError("Table must have at least one column")
+    if n == 1:
+        return [1.0]
+    headers = rows[0]
+    body_rows = rows[1:]
+    weights = []
+    for col in range(n):
+        header_w = display_width(str(headers[col])) * 1.12
+        body_w = 0.0
+        for row in body_rows:
+            dw = float(display_width(str(row[col])))
+            eff = dw if dw <= 28.0 else 28.0 + (dw - 28.0) * 0.55
+            body_w = max(body_w, eff)
+        weights.append(max(4.0, header_w, body_w))
+    low = min(0.12, 0.60 / n)
+    base_high = 0.72 if n == 2 else (0.60 if n == 3 else 0.50)
+    high = max(base_high, 1.0 / n + 0.05)
+    lo_a, hi_a = 0.0, high / min(weights)
+    for _ in range(64):
+        mid = (lo_a + hi_a) / 2.0
+        total = sum(min(high, max(low, mid * w)) for w in weights)
+        if total < 1.0:
+            lo_a = mid
+        else:
+            hi_a = mid
+    shares = [min(high, max(low, hi_a * w)) for w in weights]
+    unclamped = [idx for idx, val in enumerate(shares) if low + 1e-9 < val < high - 1e-9]
+    anchor = unclamped[-1] if unclamped else max(range(n), key=lambda idx: shares[idx])
+    quantized = [0.0] * n
+    other_sum = 0.0
+    for idx, val in enumerate(shares):
+        if idx == anchor:
+            continue
+        q = (1.0 + val) - 1.0
+        quantized[idx] = q
+        other_sum += q
+    quantized[anchor] = 1.0 - other_sum
+    return quantized
+
+
+def plan_table(block: dict[str, Any], area: list[float] | tuple[float, ...], requested_size: float = 16,
+               *, strict_density: bool = False) -> tuple[float, list[float], list[float]]:
+    all_rows = [block["headers"], *block["rows"]]
+    _, _, width, height = area
+    req = float(requested_size)
+    if req <= 0:
+        raise ValueError("Table font size must be positive")
+    if strict_density and req < 14.0:
+        raise ValueError(f"Table font size ({req:g} pt) is below 14 pt minimum")
+    min_size = 14.0 if strict_density else min(12.0, req)
+    shares = proportional_column_shares(all_rows)
+    col_widths = [width * share for share in shares]
+    padding_x, padding_y = 0.08, 0.05
+    highlight_set = set(block.get("highlight_rows") or [])
+    candidates = sorted({req, *(s for s in (18.0, 16.0, 15.0, 14.0, 13.0, 12.0) if min_size <= s <= req)}, reverse=True)
+    for allow_short_wrap in (False, True):
+        for size in candidates:
+            if size < min_size:
+                continue
+            row_heights: list[float] = []
+            fits = True
+            for row_idx, values in enumerate(all_rows):
+                max_lines = 1
+                bold_factor = 0.90 if (row_idx == 0 or (row_idx - 1) in highlight_set) else 1.0
+                for col_idx, value in enumerate(values):
+                    dw = display_width(str(value))
+                    usable_w = max(0.15, col_widths[col_idx] - 2 * padding_x)
+                    cap = max(1.0, usable_w * 72.0 / size * 1.65 * 0.9 * bold_factor)
+                    lines = max(1, math.ceil(dw / cap))
+                    limit = 2 if (allow_short_wrap or (row_idx > 0 and dw > 30)) else 1
+                    if lines > limit:
+                        fits = False
+                        break
+                    max_lines = max(max_lines, lines)
+                if not fits:
+                    break
+                min_h = 0.42 if row_idx == 0 else 0.38
+                needed_h = max(min_h, (max_lines * size * 1.28) / 72.0 + 2 * padding_y + 0.04)
+                row_heights.append(needed_h)
+            if fits and sum(row_heights) <= height + 1e-6:
+                spare = max(0.0, height - sum(row_heights))
+                bonus = min(0.10, spare / len(row_heights))
+                row_heights = [max(h, min(0.76, h + bonus)) for h in row_heights]
+                return size, col_widths, row_heights
+    raise ValueError(
+        f"Table text does not fit within 2 lines per cell at >= {min_size:g} pt; "
+        "shorten cells, move secondary columns to speaker_notes, or split the table"
+    )
+
+
+def _set_cell_borders(cell, color_hex: str, width_emu: int = 9525) -> None:
+    tc_pr = cell._tc.get_or_add_tcPr()
+    for border_tag in ("a:lnL", "a:lnR", "a:lnT", "a:lnB"):
+        existing = tc_pr.find(border_tag, tc_pr.nsmap)
+        if existing is not None:
+            tc_pr.remove(existing)
+    for pos, border_tag in enumerate(("a:lnL", "a:lnR", "a:lnT", "a:lnB")):
+        ln = OxmlElement(border_tag)
+        ln.set("w", str(width_emu))
+        ln.set("cap", "flat")
+        ln.set("cmpd", "sng")
+        ln.set("algn", "ctr")
+        solid = OxmlElement("a:solidFill")
+        srgb = OxmlElement("a:srgbClr")
+        srgb.set("val", color_hex)
+        solid.append(srgb)
+        ln.append(solid)
+        tc_pr.insert(pos, ln)
+
+
+def add_table(slide, block, area, font, size=16, *, strict_density=False, planned=None):
+    all_rows = [block["headers"], *block["rows"]]
     x, y, width, height = area
-    column_width = min(2.75, width / len(rows[0]))
-    table_width = column_width * len(rows[0])
-    row_height = min(0.72, height / len(rows))
-    padding_x, padding_y = 0.08, 0.04
-    for values in rows:
-        for value in values:
-            if text_size([(str(value), False)], column_width - 2 * padding_x,
-                         row_height - 2 * padding_y, size) != size:
-                raise ValueError("Table text does not fit; shorten cells or split the table")
-    table_height = row_height * len(rows)
-    table = slide.shapes.add_table(len(rows), len(rows[0]), Inches(x + (width - table_width) / 2),
-                                   Inches(y + (height - table_height) / 2),
-                                   Inches(table_width), Inches(table_height)).table
-    for row_index, values in enumerate(rows):
+    final_size, col_widths, row_heights = planned or plan_table(block, area, size, strict_density=strict_density)
+    target_width_emu = int(Inches(width))
+    raw_total = sum(col_widths) or width
+    col_emus = [max(1, round(target_width_emu * (col_w / raw_total))) for col_w in col_widths]
+    anchor_col = max(range(len(col_emus)), key=lambda idx: col_emus[idx])
+    col_emus[anchor_col] += target_width_emu - sum(col_emus)
+    row_emus = [int(Inches(row_h)) for row_h in row_heights]
+    table_height_emu = sum(row_emus)
+    padding_x, padding_y = 0.08, 0.05
+    highlight_set = set(block.get("highlight_rows") or [])
+    table_shape = slide.shapes.add_table(
+        len(all_rows),
+        len(all_rows[0]),
+        int(Inches(x)),
+        int(Inches(y)) + max(0, (int(Inches(height)) - table_height_emu) // 2),
+        target_width_emu,
+        table_height_emu,
+    )
+    table_shape.width = target_width_emu
+    table_shape.height = table_height_emu
+    table = table_shape.table
+    for col_idx, col_emu in enumerate(col_emus):
+        table.columns[col_idx].width = col_emu
+    for row_idx, row_emu in enumerate(row_emus):
+        table.rows[row_idx].height = row_emu
+    for row_index, values in enumerate(all_rows):
         header = row_index == 0
+        highlighted = (not header) and ((row_index - 1) in highlight_set)
+        border_color = BORDER_HEADER if header else BORDER_LIGHT
+        fill_color = BLUE if header else (HIGHLIGHT_FILL if highlighted else ("F8FAFC" if row_index % 2 else "FFFFFF"))
+        text_color = "FFFFFF" if header else (PRIMARY_BLUE if highlighted else INK)
         for column_index, value in enumerate(values):
             cell = table.cell(row_index, column_index)
             cell.margin_left = cell.margin_right = Inches(padding_x)
             cell.margin_top = cell.margin_bottom = Inches(padding_y)
             cell.vertical_anchor = MSO_ANCHOR.MIDDLE
+            _set_cell_borders(cell, border_color)
             cell.fill.solid()
-            cell.fill.fore_color.rgb = RGBColor.from_string(BLUE if header else
-                                                            ("F1F5F9" if row_index % 2 else "FFFFFF"))
+            cell.fill.fore_color.rgb = RGBColor.from_string(fill_color)
             cell.text_frame.word_wrap = True
             paragraph = cell.text_frame.paragraphs[0]
-            paragraph.alignment = PP_ALIGN.LEFT if column_index == 0 else PP_ALIGN.CENTER
+            paragraph.alignment = PP_ALIGN.LEFT if column_index == 0 and not header else PP_ALIGN.CENTER
             paragraph.space_before = paragraph.space_after = Pt(0)
-            paragraph.line_spacing = 1.1
+            paragraph.line_spacing = 1.12
             run = paragraph.add_run()
-            run.text = str(value)
+            run.text = re.sub(r"(?<=\d) (?=(?:GHz|MHz|kHz|Hz|dBm|dB|km|mm|ms|ns|Gbit/s|Gbps)\b)", "\u00a0", str(value))
             run.font.name = font
-            run.font.size = Pt(size)
-            run.font.bold = header
-            run.font.color.rgb = RGBColor.from_string("FFFFFF" if header else INK)
+            run.font.size = Pt(final_size)
+            run.font.bold = header or highlighted
+            run.font.color.rgb = RGBColor.from_string(text_color)
             east_asian = OxmlElement("a:ea")
             east_asian.set("typeface", font)
             run._r.get_or_add_rPr().append(east_asian)
 
 
-def validate_deck(deck: dict[str, Any], source_dir: Path) -> list[dict[str, Any]]:
+def _validate_columns_field(columns: Any, slide_no: int) -> list[dict[str, Any]]:
+    if not isinstance(columns, list) or len(columns) != 2:
+        raise DeckValidationError(
+            f"Slide {slide_no}: two-column comparison requires 'columns' as a list of exactly 2 items",
+            slide=slide_no,
+            rule="two_column_structure",
+        )
+    normalized = []
+    for col_idx, col in enumerate(columns, 1):
+        if not isinstance(col, dict):
+            raise DeckValidationError(f"Slide {slide_no}: column {col_idx} must be an object", slide=slide_no, rule="two_column_structure")
+        heading = col.get("heading")
+        points = col.get("points")
+        if not isinstance(heading, str) or not heading.strip() or any(c in heading for c in "\r\n\v\f"):
+            raise DeckValidationError(f"Slide {slide_no}: column {col_idx} requires a single-line nonempty heading", slide=slide_no, rule="two_column_structure")
+        if (
+            not isinstance(points, list)
+            or not 1 <= len(points) <= 4
+            or any(not isinstance(p, str) or not p.strip() or any(c in p for c in "\r\n\v\f") for p in points)
+        ):
+            raise DeckValidationError(
+                f"Slide {slide_no}: column {col_idx} requires 1-4 nonempty single-line short sentences in 'points'",
+                slide=slide_no,
+                rule="two_column_structure",
+            )
+        normalized.append({"heading": heading.strip(), "points": [p.strip() for p in points]})
+    return normalized
+
+
+def enforce_strict_density_slide(
+    slide: dict[str, Any],
+    slide_no: int,
+    *,
+    deck_allow_text_only: bool = False,
+    enforce_anti_label: bool = False,
+) -> None:
+    slide_type = slide.get("type")
+    if slide_type in {"overview", "next_steps"}:
+        return
+    archetype = slide.get("archetype")
+    fonts = slide.get("font_sizes") or {}
+    if not isinstance(fonts, dict):
+        raise DeckValidationError(f"Slide {slide_no}: font_sizes must be an object", slide=slide_no, rule="font_sizes")
+    min_body = 16.0 if archetype == "two-column" else 18.0
+    for role, floor in (("summary", 17.5), ("table", 14.0), ("caption", 14.0), ("body", min_body)):
+        if role in fonts:
+            val = fonts[role]
+            if not isinstance(val, (int, float)) or isinstance(val, bool) or val < floor:
+                raise DeckValidationError(
+                    f"Slide {slide_no}: font_sizes.{role} ({val}) is below the {floor:g} pt floor",
+                    slide=slide_no,
+                    rule="font_floor",
+                )
+    table = next((b for b in slide.get("blocks", []) if b["type"] == "table"), None)
+    if table is not None:
+        headers, data_rows = table["headers"], table["rows"]
+        if len(headers) > 5:
+            raise DeckValidationError(
+                f"Slide {slide_no}: table has {len(headers)} columns (max 5); move secondary columns to speaker_notes",
+                slide=slide_no,
+                rule="table_columns",
+            )
+        max_rows = 4 if archetype == "dual-figure" else 5
+        if len(data_rows) > max_rows:
+            raise DeckValidationError(
+                f"Slide {slide_no}: table has {len(data_rows)} data rows (max {max_rows} for this layout); split or summarize",
+                slide=slide_no,
+                rule="table_rows",
+            )
+        for header in headers:
+            if display_width(header) > 24:
+                raise DeckValidationError(
+                    f"Slide {slide_no}: table header '{header}' exceeds display width 24; use a concise standard term without truncating jargon",
+                    slide=slide_no,
+                    rule="table_header_length",
+                )
+    if archetype == "two-column":
+        cols = slide["columns"]
+        total_chars = 0
+        for col_idx, col in enumerate(cols, 1):
+            if display_width(col["heading"]) > 28:
+                raise DeckValidationError(
+                    f"Slide {slide_no}: column {col_idx} heading '{col['heading']}' exceeds display width 28",
+                    slide=slide_no,
+                    rule="two_column_heading",
+                )
+            bad_head = has_colon_prefix_label(col["heading"])
+            if bad_head:
+                raise DeckValidationError(
+                    f"Slide {slide_no}: column {col_idx} heading must be the scheme name, not a colon label ('{bad_head}：')",
+                    slide=slide_no,
+                    rule="colon_label",
+                )
+            col_chars = 0
+            for pt_text in col["points"]:
+                if len(pt_text) > 44:
+                    raise DeckValidationError(
+                        f"Slide {slide_no}: column {col_idx} point exceeds 44 chars ({len(pt_text)} chars)",
+                        slide=slide_no,
+                        rule="sentence_length",
+                    )
+                bad_label = has_colon_prefix_label(pt_text)
+                if bad_label:
+                    raise DeckValidationError(
+                        f"Slide {slide_no}: remove compressed colon prefix label '{bad_label}：' and write a direct plain sentence",
+                        slide=slide_no,
+                        rule="colon_label",
+                    )
+                col_chars += len(pt_text)
+            if col_chars > 120:
+                raise DeckValidationError(
+                    f"Slide {slide_no}: column {col_idx} text total ({col_chars} chars) exceeds 120 chars",
+                    slide=slide_no,
+                    rule="column_text_budget",
+                )
+            total_chars += col_chars
+        if total_chars > 220:
+            raise DeckValidationError(
+                f"Slide {slide_no}: two-column total text ({total_chars} chars) exceeds 220 chars",
+                slide=slide_no,
+                rule="slide_text_budget",
+            )
+        return
+    if deck_allow_text_only and archetype is None and not slide.get("strict_density"):
+        return
+    rows, _ = slide_text_rows(slide)
+    max_sentences = 2 if (archetype in {"table", "dual-figure"}) else 3
+    if archetype == "dual-figure" and table is not None:
+        max_sentences = 0
+    if len(rows) > max_sentences:
+        raise DeckValidationError(
+            f"Slide {slide_no}: detail slide has {len(rows)} short sentences (max {max_sentences}); keep 0-{max_sentences} plain sentences",
+            slide=slide_no,
+            rule="sentence_count",
+        )
+    total_chars = 0
+    for text, _ in rows:
+        if len(text) > 48:
+            raise DeckValidationError(
+                f"Slide {slide_no}: short sentence exceeds 48 chars ({len(text)} chars): '{text[:20]}...'",
+                slide=slide_no,
+                rule="sentence_length",
+            )
+        if enforce_anti_label:
+            bad_label = has_colon_prefix_label(text)
+            if bad_label:
+                raise DeckValidationError(
+                    f"Slide {slide_no}: remove compressed colon prefix label '{bad_label}：' and start directly with subject/condition/verb",
+                    slide=slide_no,
+                    rule="colon_label",
+                )
+        total_chars += len(text)
+    if total_chars > 120:
+        raise DeckValidationError(
+            f"Slide {slide_no}: detail body text ({total_chars} chars) exceeds 120 chars; drop redundant explanations",
+            slide=slide_no,
+            rule="slide_text_budget",
+        )
+
+
+def validate_deck(deck: dict[str, Any], source_dir: Path, *, daily_report: bool = False,
+                  require_archetype: bool = False) -> list[dict[str, Any]]:
     if not isinstance(deck.get("slides"), list) or not deck["slides"]:
-        raise ValueError("No report material; provide actual findings and visual assets before rendering")
+        raise DeckValidationError("No report material; provide actual findings and visual assets before rendering", rule="empty_deck")
+    strict_deck = bool(daily_report or deck.get("strict_density") or require_archetype)
+    enforce_archetype = bool(require_archetype or deck.get("strict_density"))
+    allow_text_only = deck.get("allow_text_only") is True
+    has_template = bool(deck.get("template_spec"))
     slides = []
     total_visuals = 0
     for index, raw in enumerate(deck["slides"]):
+        slide_no = index + 1
         slide = dict(raw)
         project_title(slide)
+        for sum_key in ("summary", "subtitle"):
+            if slide.get(sum_key) is not None and any(c in str(slide[sum_key]) for c in "\r\n\v\f\u2028\u2029"):
+                raise DeckValidationError(
+                    f"Slide {slide_no}: {sum_key} must stay on a single line without line breaks",
+                    slide=slide_no,
+                    rule="summary_overflow",
+                )
         if slide.get("speaker_notes") is not None and not isinstance(slide["speaker_notes"], str):
-            raise ValueError("speaker_notes must be a string")
+            raise DeckValidationError("speaker_notes must be a string", slide=slide_no, rule="speaker_notes")
+        if has_template and (slide.get("archetype") is not None or slide.get("columns") is not None):
+            raise DeckValidationError(
+                f"Slide {slide_no}: archetype and columns require the built-in layout; template_spec uses template_layout slots",
+                slide=slide_no,
+                rule="template_unsupported_field",
+            )
         if "overview_items" in slide:
             items = slide["overview_items"]
             if slide.get("type") != "overview" or slide.get("blocks") or slide.get("body"):
-                raise ValueError("overview_items requires an overview slide without blocks or body")
+                raise DeckValidationError("overview_items requires an overview slide without blocks or body", slide=slide_no, rule="overview_items")
             if not isinstance(items, list) or not items:
-                raise ValueError("overview_items requires a nonempty list")
+                raise DeckValidationError("overview_items requires a nonempty list", slide=slide_no, rule="overview_items")
             slide["blocks"] = []
             for number, item in enumerate(items, 1):
                 if not isinstance(item, dict) or not isinstance(item.get("lead"), str) or not item["lead"].strip():
-                    raise ValueError("Each overview item requires a nonempty lead")
+                    raise DeckValidationError("Each overview item requires a nonempty lead", slide=slide_no, rule="overview_items")
                 detail = item.get("text", "")
                 if not isinstance(detail, str) or any(c in item["lead"] + detail for c in "\r\n\v\f\u2028\u2029"):
-                    raise ValueError("Overview items must be single paragraphs; let PowerPoint wrap lines")
+                    raise DeckValidationError("Overview items must be single paragraphs; let PowerPoint wrap lines", slide=slide_no, rule="overview_items")
                 prefix = f"{number}. {item['lead'].strip()}" + ("：" if detail.strip() else "")
                 slide["blocks"].append({"type": "text", "text": prefix + detail.strip(), "bold_prefix": prefix})
         if slide.get("type") == "next_steps":
             if index != len(deck["slides"]) - 1:
-                raise ValueError("Next steps must be on the final slide")
+                raise DeckValidationError("Next steps must be on the final slide", slide=slide_no, rule="next_steps")
             steps = slide.get("next_steps")
             if not isinstance(steps, list) or not steps or any(not isinstance(step, str) or not step.strip() for step in steps):
-                raise ValueError("Next steps require a nonempty list of confirmed actions")
+                raise DeckValidationError("Next steps require a nonempty list of confirmed actions", slide=slide_no, rule="next_steps")
             if slide.get("blocks") or slide.get("body"):
-                raise ValueError("Use next_steps only for the final numbered textbox")
+                raise DeckValidationError("Use next_steps only for the final numbered textbox", slide=slide_no, rule="next_steps")
             slide["blocks"] = [{"type": "text", "text": "\n".join(f"{i}. {step}" for i, step in enumerate(steps, 1))}]
+        raw_archetype = slide.get("archetype")
+        if (
+            raw_archetype is None
+            and enforce_archetype
+            and not has_template
+            and not allow_text_only
+            and slide.get("type") not in {"overview", "next_steps"}
+        ):
+            raise DeckValidationError(
+                f"Slide {slide_no}: daily-report detail slides must explicitly declare archetype in {sorted(ARCHETYPES)}",
+                slide=slide_no,
+                rule="missing_archetype",
+            )
+        columns = None
+        if slide.get("columns") is not None:
+            if raw_archetype not in (None, "two-column"):
+                raise DeckValidationError(f"Slide {slide_no}: columns is only valid with archetype='two-column'", slide=slide_no, rule="archetype")
+            columns = _validate_columns_field(slide["columns"], slide_no)
+            slide["columns"] = columns
+            slide["archetype"] = "two-column"
+        archetype = slide.get("archetype")
+        if archetype is not None:
+            if slide.get("type") in {"overview", "next_steps"}:
+                raise DeckValidationError(f"Slide {slide_no}: archetype is only valid on detail slides", slide=slide_no, rule="archetype")
+            if archetype not in ARCHETYPES:
+                raise DeckValidationError(
+                    f"Slide {slide_no}: unsupported archetype '{archetype}'; choose from {sorted(ARCHETYPES)}",
+                    slide=slide_no,
+                    rule="archetype",
+                )
         blocks = [dict(block) for block in slide.get("blocks", [])]
         if not blocks and slide.get("body"):
             blocks = [{"type": "text", "text": slide["body"]}]
@@ -337,33 +874,94 @@ def validate_deck(deck: dict[str, Any], source_dir: Path) -> list[dict[str, Any]
         for block in blocks:
             kind = block.get("type") or block.get("kind") or "text"
             if kind not in {"image", "table", "text", "metric", "callout"}:
-                raise ValueError(f"Unsupported slide block: {kind}")
+                raise DeckValidationError(f"Unsupported slide block: {kind}", slide=slide_no, rule="block_type")
             block["type"] = kind
             if kind == "image":
                 if not block.get("path"):
-                    raise ValueError("An image block is missing its source path")
+                    raise DeckValidationError("An image block is missing its source path", slide=slide_no, rule="image_path")
                 path = Path(block["path"]).expanduser()
                 path = (source_dir / path).resolve() if not path.is_absolute() else path.resolve()
                 if not path.is_file():
-                    raise ValueError(f"Missing research image: {path}")
+                    raise DeckValidationError(f"Missing research image: {path}", slide=slide_no, rule="missing_image")
+                try:
+                    iw, ih = _image_dimensions(path, verify_svg_render=True)
+                except Exception as exc:
+                    raise DeckValidationError(f"Slide {slide_no}: {exc}", slide=slide_no, rule="invalid_image") from exc
                 block["path"] = str(path)
+                block["_image_size"] = [iw, ih]
                 pictures += 1
             elif kind == "table":
-                if deck.get("template_spec"):
-                    raise ValueError("Table blocks require the built-in layout")
+                if has_template:
+                    raise DeckValidationError("Table blocks require the built-in layout", slide=slide_no, rule="template_table")
                 validate_table(block)
                 tables += 1
         if tables > 1:
-            raise ValueError("Use one result table per slide; split additional tables across slides")
+            raise DeckValidationError("Use one result table per slide; split additional tables across slides", slide=slide_no, rule="multiple_tables")
         if pictures > 6:
-            raise ValueError("Use at most six images in a template layout; place additional figures on another slide")
-        if slide.get("type") in {"result", "setup", "comparison"} and not (pictures or tables):
-            raise ValueError(f"This experimental slide needs its actual image or data table: {slide.get('title', '')}")
+            raise DeckValidationError("Use at most six images in a template layout; place additional figures on another slide", slide=slide_no, rule="too_many_images")
+        if slide.get("type") in {"result", "setup", "comparison"} and not (pictures or tables or columns):
+            raise DeckValidationError(f"This experimental slide needs its actual image or data table: {slide.get('title', '')}", slide=slide_no, rule="missing_visual")
         slide["blocks"] = blocks
+        rows, _ = slide_text_rows(slide)
+        if archetype == "figure":
+            if pictures != 1 or tables != 0 or columns is not None or len(rows) > 3:
+                raise DeckValidationError(
+                    f"Slide {slide_no}: archetype='figure' requires 1 image, 0 tables, and 0-3 short sentences",
+                    slide=slide_no,
+                    rule="archetype_blocks",
+                )
+        elif archetype == "dual-figure":
+            if pictures != 2 or tables > 1 or columns is not None:
+                raise DeckValidationError(
+                    f"Slide {slide_no}: archetype='dual-figure' requires 2 images and at most 1 table",
+                    slide=slide_no,
+                    rule="archetype_blocks",
+                )
+            if tables == 1 and len(rows) > 0:
+                raise DeckValidationError(
+                    f"Slide {slide_no}: archetype='dual-figure' cannot combine 2 images, a table, and body sentences on one slide",
+                    slide=slide_no,
+                    rule="archetype_blocks",
+                )
+            if tables == 0 and len(rows) > 2:
+                raise DeckValidationError(
+                    f"Slide {slide_no}: archetype='dual-figure' without a table allows at most 2 short sentences",
+                    slide=slide_no,
+                    rule="archetype_blocks",
+                )
+        elif archetype == "table":
+            if tables != 1 or pictures != 0 or columns is not None or len(rows) > 2:
+                raise DeckValidationError(
+                    f"Slide {slide_no}: archetype='table' requires 1 table, 0 images, and 0-2 short sentences",
+                    slide=slide_no,
+                    rule="archetype_blocks",
+                )
+        elif archetype == "two-column":
+            if columns is None or pictures != 0 or tables != 0 or len(blocks) != 0:
+                raise DeckValidationError(
+                    f"Slide {slide_no}: archetype='two-column' requires 'columns' (2 items) and no image/table/text blocks",
+                    slide=slide_no,
+                    rule="archetype_blocks",
+                )
+        if strict_deck or slide.get("strict_density") or archetype is not None:
+            enforce_anti_label = bool(
+                archetype is not None
+                or slide.get("strict_density")
+                or (enforce_archetype and not allow_text_only)
+            )
+            enforce_strict_density_slide(
+                slide,
+                slide_no,
+                deck_allow_text_only=allow_text_only,
+                enforce_anti_label=enforce_anti_label,
+            )
         slides.append(slide)
-        total_visuals += pictures + tables
-    if total_visuals == 0 and deck.get("allow_text_only") is not True:
-        raise ValueError("No experimental plots, photos or data tables selected; locate assets before making a text-only deck")
+        total_visuals += pictures + tables + (1 if columns else 0)
+    if total_visuals == 0 and not allow_text_only:
+        raise DeckValidationError(
+            "No experimental plots, photos or data tables selected; locate assets before making a text-only deck",
+            rule="deck_missing_visuals",
+        )
     return slides
 
 
@@ -394,14 +992,355 @@ def image_boxes(count, area, layout):
              item_width, item_height) for index in range(count)]
 
 
-def make_pptx(deck, slides, output_path, *, template_test=False):
+def _plan_caption(block: dict[str, Any], box_w: float, box_h: float, requested_size: float,
+                  *, strict: bool, default_position: str, default_height: float, slide_no: int) -> tuple[str, float, float, str] | None:
+    raw_caption = str(block.get("caption") or "")
+    segments = _caption_segments(raw_caption)
+    if not segments:
+        return None
+    caption = "\n".join(segments)
+    position = str(block.get("caption_position") or default_position)
+    if position not in {"top", "bottom"}:
+        raise DeckValidationError(f"Slide {slide_no}: caption_position must be 'top' or 'bottom'", slide=slide_no, rule="caption_position")
+    if not strict and position == "bottom" and len(segments) == 1:
+        return caption, requested_size, default_height, position
+    min_cap = 14.0 if strict else 12.0
+    candidates = sorted({float(requested_size), *(s for s in (18.0, 16.0, 15.0, 14.0, 13.0, 12.0) if min_cap <= s <= requested_size)}, reverse=True)
+    for size in candidates:
+        if size < min_cap:
+            continue
+        lines = _caption_line_count(raw_caption, box_w, size, capacity_factor=0.9)
+        if lines <= 2:
+            min_box_h = 0.34 if lines == 1 else 0.56
+            needed_h = (lines * size * 1.28) / 72.0 + (0.02 if position == "top" else 0.06)
+            cap_h = max(min_box_h, round(needed_h, 4))
+            if box_h - cap_h - 0.04 >= 1.10:
+                return caption, size, cap_h, position
+    raise DeckValidationError(
+        f"Slide {slide_no}: image caption exceeds 2 lines at >= {min_cap:g} pt in {box_w:.2f} in width; shorten caption",
+        slide=slide_no,
+        rule="caption_overflow",
+    )
+
+
+def plan_slide_geometry(
+    deck: dict[str, Any],
+    content: dict[str, Any],
+    base_layout: dict[str, Any],
+    *,
+    slide_no: int = 1,
+    strict_density: bool = False,
+) -> dict[str, Any]:
+    layout = copy.deepcopy(base_layout)
+    for key, override in content.get("layout_overrides", {}).items():
+        if key not in layout or not isinstance(layout[key], dict) or not isinstance(override, dict):
+            raise DeckValidationError(f"Invalid layout override: {key}", slide=slide_no, rule="layout_override")
+        layout[key].update(override)
+    fonts = content.get("font_sizes", {})
+    archetype = content.get("archetype")
+    slide_strict = bool(strict_density or content.get("strict_density") or archetype is not None)
+    cap_factor = 0.9 if slide_strict else 1.0
+
+    # 1. Title planning & width closure
+    title = str(content.get("title") or f"Slide {slide_no}")
+    chapter = str(content.get("section") or content.get("kicker") or title)
+    title_spec = layout["title"]
+    title_box = title_spec["box"]
+    title_parts = project_title(content)
+    if title_parts:
+        proj, topic = title_parts
+        explicit_title = "title" in fonts
+        requested_title = float(fonts.get("title", title_spec["font_size"]))
+        if slide_strict:
+            if explicit_title:
+                if requested_title < 24 or not project_title_fits(proj, topic, requested_title, title_box[2], capacity_factor=0.9):
+                    raise DeckValidationError(
+                        f"Slide {slide_no}: project/topic title overflows single-line width at {requested_title:g} pt",
+                        slide=slide_no,
+                        rule="title_overflow",
+                    )
+                final_title_size = requested_title
+            else:
+                title_candidates = [s for s in sorted({requested_title, *(v for v in FONT_STEPS if 24 <= v <= requested_title)}, reverse=True) if s >= 24]
+                fitted = next((s for s in title_candidates if project_title_fits(proj, topic, s, title_box[2], capacity_factor=0.9)), None)
+                if fitted is None:
+                    raise DeckValidationError(
+                        f"Slide {slide_no}: project/topic title overflows single-line width even at 24 pt; shorten title",
+                        slide=slide_no,
+                        rule="title_overflow",
+                    )
+                final_title_size = fitted
+        else:
+            final_title_size = requested_title
+        planned_title = ("project", proj, topic, final_title_size)
+    else:
+        requested_title = float(fonts.get("title", title_spec["font_size"]))
+        min_title = 24.0 if slide_strict else 18.0
+        try:
+            final_title_size = text_size([(chapter, True)], title_box[2], title_box[3], requested_title,
+                                         capacity_factor=cap_factor, minimum=min_title)
+        except ValueError as exc:
+            raise DeckValidationError(f"Slide {slide_no}: title does not fit at >= {min_title:g} pt", slide=slide_no, rule="title_overflow") from exc
+        planned_title = ("single", chapter, final_title_size)
+
+    # 2. Summary strip single-line closure
+    subtitle = str(content.get("summary") or content.get("subtitle") or (title if title != chapter and not title_parts else ""))
+    planned_subtitle = None
+    if subtitle:
+        sub_spec = layout["subtitle"]
+        sub_box = sub_spec["box"]
+        requested_sub = float(fonts.get("summary", sub_spec["font_size"]))
+        if slide_strict:
+            usable_sub_w = max(1.0, sub_box[2] - 0.32)
+            sub_candidates = [s for s in sorted({requested_sub, 20.0, 19.0, 18.0, 17.5}, reverse=True) if 17.5 <= s <= requested_sub]
+            fitted_sub = next((s for s in sub_candidates if single_line_fits(subtitle, usable_sub_w, sub_box[3], s, capacity_factor=0.9)), None)
+            if fitted_sub is None:
+                raise DeckValidationError(
+                    f"Slide {slide_no}: summary strip exceeds single-line capacity at >= 17.5 pt; tighten the summary sentence",
+                    slide=slide_no,
+                    rule="summary_overflow",
+                )
+            planned_subtitle = (subtitle, fitted_sub)
+        else:
+            final_sub = text_size([(subtitle, True)], sub_box[2], sub_box[3], requested_sub)
+            planned_subtitle = (subtitle, final_sub)
+
+    pictures = [block for block in content["blocks"] if block["type"] == "image"]
+    table = next((block for block in content["blocks"] if block["type"] == "table"), None)
+    rows, prefixes = slide_text_rows(content)
+
+    # 3. Archetype layouts
+    if archetype == "two-column":
+        cols = content["columns"]
+        col_w = 6.12
+        left_x, right_x = 0.30, 6.91
+        head_y, head_h = 1.62, 0.44
+        pts_y, pts_h = 2.20, 4.92
+        req_col_size = float(fonts.get("body", 18))
+        for col_idx, col in enumerate(cols, 1):
+            if not single_line_fits(col["heading"], col_w, head_h, 18.0, capacity_factor=0.9):
+                raise DeckValidationError(
+                    f"Slide {slide_no}: column {col_idx} heading overflows single line at 18 pt",
+                    slide=slide_no,
+                    rule="two_column_heading",
+                )
+        try:
+            left_sz = text_size([(p, False) for p in cols[0]["points"]], col_w, pts_h, req_col_size, 10, capacity_factor=0.9, minimum=16)
+            right_sz = text_size([(p, False) for p in cols[1]["points"]], col_w, pts_h, req_col_size, 10, capacity_factor=0.9, minimum=16)
+        except ValueError as exc:
+            raise DeckValidationError(f"Slide {slide_no}: two-column points do not fit at >= 16 pt", slide=slide_no, rule="two_column_overflow") from exc
+        common_sz = min(left_sz, right_sz)
+        return {
+            "layout": layout,
+            "title": planned_title,
+            "subtitle": planned_subtitle,
+            "body": None,
+            "columns": {
+                "head_size": 18.0,
+                "body_size": common_sz,
+                "divider_box": (6.665, 1.66, 0.015, 5.36),
+                "items": [
+                    (cols[0]["heading"], [(p, False) for p in cols[0]["points"]], (left_x, head_y, col_w, head_h), (left_x, 2.08, col_w, 0.02), (left_x, pts_y, col_w, pts_h)),
+                    (cols[1]["heading"], [(p, False) for p in cols[1]["points"]], (right_x, head_y, col_w, head_h), (right_x, 2.08, col_w, 0.02), (right_x, pts_y, col_w, pts_h)),
+                ],
+            },
+            "table": None,
+            "images": [],
+        }
+
+    if archetype in {"figure", "dual-figure", "table"}:
+        cx, cy, cw, ch = 0.24, 1.54, 12.85, 5.68
+        planned_body = None
+        planned_table = None
+        planned_images = []
+        default_cap_pos = str(content.get("caption_position") or "top")
+        req_cap_size = float(fonts.get("caption", 15))
+
+        if archetype == "figure":
+            img_block = pictures[0]
+            iw, ih = img_block.get("_image_size") or _image_dimensions(Path(img_block["path"]))
+            aspect = iw / max(1, ih)
+            if not rows:
+                img_box = (cx, cy, cw, ch)
+            elif aspect >= 1.75:
+                req_body_sz = float(fonts.get("body", 19))
+                cap_units = max(1.0, cw * 72.0 / req_body_sz * 1.65 * 0.9)
+                est_lines = sum(max(1, math.ceil(display_width(t) / cap_units)) for t, _ in rows)
+                needed_h = (est_lines * req_body_sz * 1.3 + max(0, len(rows) - 1) * 10) / 72.0 + 0.12
+                body_h = min(1.50, max(0.82, needed_h))
+                gap = 0.16
+                img_box = (cx, cy, cw, ch - body_h - gap)
+                body_box = (cx, cy + ch - body_h, cw, body_h)
+                try:
+                    body_sz = text_size(rows, body_box[2], body_box[3], req_body_sz, 10, capacity_factor=0.9, minimum=18)
+                except ValueError as exc:
+                    raise DeckValidationError(f"Slide {slide_no}: figure short sentences do not fit at >= 18 pt", slide=slide_no, rule="body_overflow") from exc
+                planned_body = (rows, body_box, body_sz, 10, None)
+            else:
+                img_w = round(cw * 0.62, 3)
+                gap = 0.24
+                body_w = cw - img_w - gap
+                img_box = (cx, cy, img_w, ch)
+                body_box = (cx + img_w + gap, cy + 0.10, body_w, ch - 0.20)
+                req_body_sz = float(fonts.get("body", 20))
+                try:
+                    body_sz = text_size(rows, body_box[2], body_box[3], req_body_sz, 10, capacity_factor=0.9, minimum=18)
+                except ValueError as exc:
+                    raise DeckValidationError(f"Slide {slide_no}: figure side sentences do not fit at >= 18 pt", slide=slide_no, rule="body_overflow") from exc
+                planned_body = (rows, body_box, body_sz, 10, None)
+            cap_spec = _plan_caption(img_block, img_box[2], img_box[3], req_cap_size, strict=True, default_position=default_cap_pos, default_height=0.36, slide_no=slide_no)
+            planned_images.append((img_block, img_box, cap_spec))
+
+        elif archetype == "dual-figure":
+            gap_x = 0.25
+            col_w = (cw - gap_x) / 2.0
+            if table is not None:
+                req_tbl_sz = float(fonts.get("table", 15))
+                try:
+                    tbl_plan = plan_table(table, (cx, cy, cw, 2.70), req_tbl_sz, strict_density=True)
+                except ValueError as exc:
+                    raise DeckValidationError(f"Slide {slide_no}: {exc}", slide=slide_no, rule="table_overflow") from exc
+                tbl_h = sum(tbl_plan[2])
+                gap_y = 0.18
+                img_h = ch - tbl_h - gap_y
+                if img_h < 2.45:
+                    raise DeckValidationError(f"Slide {slide_no}: dual-figure table leaves insufficient height for images", slide=slide_no, rule="table_overflow")
+                table_box = (cx, cy + img_h + gap_y, cw, tbl_h)
+                planned_table = (table, table_box, tbl_plan)
+            elif rows:
+                req_body_sz = float(fonts.get("body", 19))
+                cap_units = max(1.0, cw * 72.0 / req_body_sz * 1.65 * 0.9)
+                est_lines = sum(max(1, math.ceil(display_width(t) / cap_units)) for t, _ in rows)
+                body_h = min(1.30, max(0.75, (est_lines * req_body_sz * 1.3 + max(0, len(rows) - 1) * 10) / 72.0 + 0.12))
+                gap_y = 0.18
+                img_h = ch - body_h - gap_y
+                body_box = (cx, cy + img_h + gap_y, cw, body_h)
+                try:
+                    body_sz = text_size(rows, body_box[2], body_box[3], req_body_sz, 10, capacity_factor=0.9, minimum=18)
+                except ValueError as exc:
+                    raise DeckValidationError(f"Slide {slide_no}: dual-figure short sentences do not fit at >= 18 pt", slide=slide_no, rule="body_overflow") from exc
+                planned_body = (rows, body_box, body_sz, 10, None)
+            else:
+                img_h = ch
+            raw_boxes = [(cx, cy, col_w, img_h), (cx + col_w + gap_x, cy, col_w, img_h)]
+            cap_specs = [
+                _plan_caption(pic, box[2], box[3], req_cap_size, strict=True, default_position=default_cap_pos, default_height=0.36, slide_no=slide_no)
+                for pic, box in zip(pictures, raw_boxes)
+            ]
+            if all(spec is not None and spec[3] == "top" for spec in cap_specs):
+                shared_h = max(spec[2] for spec in cap_specs if spec is not None)
+                shared_sz = min(spec[1] for spec in cap_specs if spec is not None)
+                cap_specs = [(spec[0], shared_sz, shared_h, spec[3]) for spec in cap_specs if spec is not None]
+            planned_images = list(zip(pictures, raw_boxes, cap_specs))
+
+        elif archetype == "table":
+            req_tbl_sz = float(fonts.get("table", 16 if not rows else 15))
+            if rows:
+                req_body_sz = float(fonts.get("body", 19))
+                cap_units = max(1.0, cw * 72.0 / req_body_sz * 1.65 * 0.9)
+                est_lines = sum(max(1, math.ceil(display_width(t) / cap_units)) for t, _ in rows)
+                body_h = min(1.35, max(0.65, (est_lines * req_body_sz * 1.3 + max(0, len(rows) - 1) * 10) / 72.0 + 0.12))
+                body_box = (cx, cy + 0.02, cw, body_h)
+                try:
+                    body_sz = text_size(rows, body_box[2], body_box[3], req_body_sz, 10, capacity_factor=0.9, minimum=18)
+                except ValueError as exc:
+                    raise DeckValidationError(f"Slide {slide_no}: table lead-in sentences do not fit at >= 18 pt", slide=slide_no, rule="body_overflow") from exc
+                planned_body = (rows, body_box, body_sz, 10, None)
+                gap_y = 0.18
+                table_box = (cx, cy + 0.02 + body_h + gap_y, cw, ch - 0.02 - body_h - gap_y)
+            else:
+                table_box = (cx, cy + 0.04, cw, ch - 0.08)
+            try:
+                tbl_plan = plan_table(table, table_box, req_tbl_sz, strict_density=True)
+            except ValueError as exc:
+                raise DeckValidationError(f"Slide {slide_no}: {exc}", slide=slide_no, rule="table_overflow") from exc
+            planned_table = (table, table_box, tbl_plan)
+
+        return {
+            "layout": layout,
+            "title": planned_title,
+            "subtitle": planned_subtitle,
+            "body": planned_body,
+            "columns": None,
+            "table": planned_table,
+            "images": planned_images,
+        }
+
+    # 4. Legacy / overview / next_steps / weekly group-meeting layouts
+    image_area = list(layout["content"]["box"])
+    planned_body = None
+    if rows:
+        body_area = list(image_area)
+        if table:
+            body_area[3] = min(1.05, image_area[3] / 4)
+            image_area[1] += body_area[3] + 0.15
+            image_area[3] -= body_area[3] + 0.15
+        elif pictures:
+            fraction = float(content.get("body_fraction", 0.27))
+            if not 0.1 <= fraction <= 0.6:
+                raise DeckValidationError("body_fraction must be between 0.1 and 0.6", slide=slide_no, rule="body_fraction")
+            body_area[2] = image_area[2] * fraction
+            image_area[0] += body_area[2] + 0.2
+            image_area[2] -= body_area[2] + 0.2
+        size = fonts.get("body", layout.get("body", {}).get("font_size", 22))
+        overview = content.get("type") == "overview"
+        spacing = 18 if overview else 8
+        if overview and text_size(rows, body_area[2], body_area[3], size, spacing) != size:
+            raise DeckValidationError("Overview text does not fit; shorten explanations or enlarge the body area", slide=slide_no, rule="overview_overflow")
+        try:
+            fitted_body = text_size(rows, body_area[2], body_area[3], size, spacing,
+                                    capacity_factor=cap_factor if not overview else 1.0, minimum=18)
+        except ValueError as exc:
+            raise DeckValidationError(str(exc), slide=slide_no, rule="body_overflow") from exc
+        planned_body = (rows, tuple(body_area), fitted_body, spacing, prefixes if overview else None)
+
+    planned_table = None
+    if table:
+        table_area = list(image_area)
+        if pictures:
+            image_area[2] *= 0.55
+            table_area[0] += image_area[2] + 0.2
+            table_area[2] -= image_area[2] + 0.2
+        try:
+            tbl_plan = plan_table(table, table_area, fonts.get("table", 16), strict_density=slide_strict)
+        except ValueError as exc:
+            raise DeckValidationError(str(exc), slide=slide_no, rule="table_overflow") from exc
+        planned_table = (table, tuple(table_area), tbl_plan)
+
+    boxes = image_boxes(len(pictures), image_area, content.get("layout"))
+    req_cap_size = fonts.get("caption", layout["caption"]["font_size"])
+    default_cap_h = layout["caption"]["height"]
+    planned_images = [
+        (
+            block,
+            box,
+            _plan_caption(block, box[2], box[3], req_cap_size, strict=slide_strict,
+                          default_position=str(content.get("caption_position") or "bottom"),
+                          default_height=default_cap_h, slide_no=slide_no),
+        )
+        for block, box in zip(pictures, boxes)
+    ]
+    return {
+        "layout": layout,
+        "title": planned_title,
+        "subtitle": planned_subtitle,
+        "body": planned_body,
+        "columns": None,
+        "table": planned_table,
+        "images": planned_images,
+    }
+
+
+def make_pptx(deck, slides, output_path, *, template_test=False, strict_density=False):
     if output_path.exists():
         raise FileExistsError(output_path)
+    effective_strict = bool(strict_density or deck.get("strict_density"))
     if deck.get("template_spec"):
         if deck.get("profile_path"):
             raise ValueError("Choose template_spec or profile_path, not both")
         from template_deck import make_template_pptx
-        return make_template_pptx(deck, slides, output_path, Path(deck["template_spec"]), template_test=template_test)
+        return make_template_pptx(deck, slides, output_path, Path(deck["template_spec"]),
+                                  template_test=template_test, strict_density=effective_strict)
     if template_test:
         raise ValueError("--template-test requires template_spec")
     profile_path = Path(deck.get("profile_path") or PROFILE_PATH).resolve()
@@ -412,12 +1351,8 @@ def make_pptx(deck, slides, output_path, *, template_test=False):
     presentation.slide_width, presentation.slide_height = base_layout["slide_size_emu"]
     assets = []
     for index, content in enumerate(slides, 1):
-        layout = copy.deepcopy(base_layout)
-        for key, override in content.get("layout_overrides", {}).items():
-            if key not in layout or not isinstance(layout[key], dict) or not isinstance(override, dict):
-                raise ValueError(f"Invalid layout override: {key}")
-            layout[key].update(override)
-        fonts = content.get("font_sizes", {})
+        plan = plan_slide_geometry(deck, content, base_layout, slide_no=index, strict_density=effective_strict)
+        layout = plan["layout"]
         slide = presentation.slides.add_slide(presentation.slide_layouts[6])
         slide.background.fill.solid()
         slide.background.fill.fore_color.rgb = RGBColor(255, 255, 255)
@@ -425,74 +1360,65 @@ def make_pptx(deck, slides, output_path, *, template_test=False):
         line.fill.solid()
         line.fill.fore_color.rgb = RGBColor.from_string(layout["divider"]["color"])
         line.line.fill.background()
-        title = str(content.get("title") or f"Slide {index}")
-        chapter = str(content.get("section") or content.get("kicker") or title)
         spec = layout["title"]
-        title_parts = project_title(content)
-        if title_parts:
-            add_project_title(slide, *title_parts, spec, fonts.get("title", spec["font_size"]), font)
+        if plan["title"][0] == "project":
+            _, proj, topic, t_size = plan["title"]
+            add_project_title(slide, proj, topic, spec, t_size, font)
         else:
-            add_text(slide, [(chapter, True)], *spec["box"], fonts.get("title", spec["font_size"]), spec["color"], fit=True, font=font)
-        subtitle = str(content.get("summary") or content.get("subtitle") or (title if title != chapter and not title_parts else ""))
-        if subtitle:
-            spec = layout["subtitle"]
-            strip = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, *[Inches(v) for v in spec["box"]])
+            _, chapter, t_size = plan["title"]
+            add_text(slide, [(chapter, True)], *spec["box"], t_size, spec["color"], fit=False, font=font)
+        if plan["subtitle"] is not None:
+            subtitle, sub_size = plan["subtitle"]
+            sub_spec = layout["subtitle"]
+            strip = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, *[Inches(v) for v in sub_spec["box"]])
             strip.fill.solid()
-            strip.fill.fore_color.rgb = RGBColor.from_string(spec["fill"])
+            strip.fill.fore_color.rgb = RGBColor.from_string(sub_spec["fill"])
             strip.line.fill.background()
-            add_text(slide, [(subtitle, True)], *spec["box"], fonts.get("summary", spec["font_size"]), spec["color"], fit=True, font=font, centered=True)
-        pictures = [block for block in content["blocks"] if block["type"] == "image"]
-        table = next((block for block in content["blocks"] if block["type"] == "table"), None)
-        rows, prefixes = slide_text_rows(content)
-        image_area = list(layout["content"]["box"])
-        if rows:
-            body_area = list(image_area)
-            if table:
-                body_area[3] = min(1.05, image_area[3] / 4)
-                image_area[1] += body_area[3] + 0.15
-                image_area[3] -= body_area[3] + 0.15
-            elif pictures:
-                fraction = float(content.get("body_fraction", 0.27))
-                if not 0.1 <= fraction <= 0.6:
-                    raise ValueError("body_fraction must be between 0.1 and 0.6")
-                body_area[2] = image_area[2] * fraction
-                image_area[0] += body_area[2] + 0.2
-                image_area[2] -= body_area[2] + 0.2
-            size = fonts.get("body", layout.get("body", {}).get("font_size", 22))
-            overview = content.get("type") == "overview"
-            spacing = 18 if overview else 8
-            if overview and text_size(rows, body_area[2], body_area[3], size, spacing) != size:
-                raise ValueError("Overview text does not fit; shorten explanations or enlarge the body area")
-            add_text(slide, rows, *body_area, size, font=font, fit=True,
-                     paragraph_spacing=spacing, bold_prefixes=prefixes if overview else None)
-        if table:
-            table_area = list(image_area)
-            if pictures:
-                image_area[2] *= 0.55
-                table_area[0] += image_area[2] + 0.2
-                table_area[2] -= image_area[2] + 0.2
-            add_table(slide, table, table_area, font, fonts.get("table", 16))
-        boxes = image_boxes(len(pictures), image_area, content.get("layout"))
+            add_text(slide, [(subtitle, True)], *sub_spec["box"], sub_size, sub_spec["color"], fit=False, font=font, centered=True)
+        if plan["body"] is not None:
+            b_rows, b_box, b_size, b_spacing, b_prefixes = plan["body"]
+            add_text(slide, b_rows, *b_box, b_size, font=font, fit=False,
+                     paragraph_spacing=b_spacing, bold_prefixes=b_prefixes)
+        if plan["columns"] is not None:
+            col_plan = plan["columns"]
+            div_box = col_plan["divider_box"]
+            v_line = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, *[Inches(v) for v in div_box])
+            v_line.fill.solid()
+            v_line.fill.fore_color.rgb = RGBColor.from_string(BORDER_LIGHT)
+            v_line.line.fill.background()
+            for heading, pts, head_box, u_box, pts_box in col_plan["items"]:
+                add_text(slide, [(heading, True)], *head_box, col_plan["head_size"], PRIMARY_BLUE, fit=False, font=font)
+                u_line = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, *[Inches(v) for v in u_box])
+                u_line.fill.solid()
+                u_line.fill.fore_color.rgb = RGBColor.from_string(BORDER_HEADER)
+                u_line.line.fill.background()
+                add_text(slide, pts, *pts_box, col_plan["body_size"], INK, fit=False, font=font, paragraph_spacing=10)
+        if plan["table"] is not None:
+            tbl_block, tbl_box, tbl_plan = plan["table"]
+            add_table(slide, tbl_block, tbl_box, font, planned=tbl_plan, strict_density=effective_strict)
         slide.notes_slide.notes_text_frame.text = "\n".join(filter(None, [
             str(deck.get("footer") or deck.get("date") or ""),
             str(content.get("status") or ""),
             str(content.get("speaker_notes") or "").strip(),
         ]))
-        for block, box in zip(pictures, boxes):
+        for block, box, cap_spec in plan["images"]:
             path = Path(block["path"])
             source_hash = hashlib.sha256(path.read_bytes()).hexdigest()
             raster = raster_bytes(path)
             if hashlib.sha256(path.read_bytes()).hexdigest() != source_hash:
                 raise ValueError(f"Research image changed while rendering: {path}")
-            add_image(slide, block, raster, *box, caption_size=fonts.get("caption", layout["caption"]["font_size"]),
-                      caption_space=layout["caption"]["height"], font=font)
+            if cap_spec is not None:
+                _, cap_sz, cap_h, cap_pos = cap_spec
+                add_image(slide, block, raster, *box, caption_size=cap_sz, caption_space=cap_h,
+                          font=font, caption_position=cap_pos)
+            else:
+                add_image(slide, block, raster, *box, font=font)
             assets.append({"slide": index, "path": str(path), "sha256": source_hash,
                            "embedded_sha256": hashlib.sha256(raster).hexdigest(),
                            "caption": block.get("caption", ""), "role": block.get("role", "unverified"),
                            "source": block.get("source", ""), "period": block.get("period", "unknown")})
     presentation.save(output_path)
     return assets
-
 
 class RenderFailure(RuntimeError):
     def __init__(self, message, manifest):
@@ -752,8 +1678,82 @@ def _new_manifest(output_dir, stem, requested_stem, count, titles, config, *, pd
     return manifest
 
 
+def validate_deck_cli(deck_path, *, daily_report=False, template_test=False, config_path=None) -> dict[str, Any]:
+    resolved_deck = Path(deck_path).resolve()
+    try:
+        load_config(config_path, discovery_dir=resolved_deck.parent, include_render_tools=False)
+    except Exception as exc:
+        return {
+            "ok": False,
+            "slide_count": 0,
+            "daily_report": bool(daily_report),
+            "errors": [{"slide": None, "rule": "config", "message": str(exc)}],
+        }
+    try:
+        deck = json.loads(resolved_deck.read_text(encoding="utf-8-sig"))
+    except Exception as exc:
+        return {
+            "ok": False,
+            "slide_count": 0,
+            "daily_report": bool(daily_report),
+            "errors": [{"slide": None, "rule": "input", "message": str(exc)}],
+        }
+    if not isinstance(deck, dict):
+        return {
+            "ok": False,
+            "slide_count": 0,
+            "daily_report": bool(daily_report),
+            "errors": [{"slide": None, "rule": "input", "message": "Deck JSON root must be an object"}],
+        }
+    raw_slides = deck.get("slides") if isinstance(deck.get("slides"), list) else []
+    slide_count = len(raw_slides)
+    strict_density = bool(daily_report or deck.get("strict_density"))
+    try:
+        if deck.get("template_spec"):
+            if deck.get("profile_path"):
+                raise DeckValidationError("Choose template_spec or profile_path, not both", rule="template_conflict")
+            spec_path = Path(deck["template_spec"]).expanduser()
+            deck["template_spec"] = str((resolved_deck.parent / spec_path).resolve() if not spec_path.is_absolute() else spec_path.resolve())
+        elif template_test:
+            raise DeckValidationError("--template-test requires template_spec", rule="template_test")
+        slides = validate_deck(deck, resolved_deck.parent, daily_report=daily_report, require_archetype=daily_report)
+        if deck.get("template_spec"):
+            from template_deck import validate_template_deck
+            validate_template_deck(deck, slides, Path(deck["template_spec"]),
+                                   template_test=template_test, strict_density=strict_density)
+        else:
+            profile_path = Path(deck.get("profile_path") or PROFILE_PATH).resolve()
+            profile = json.loads(profile_path.read_text(encoding="utf-8-sig"))
+            base_layout = profile["layout"]
+            errors = []
+            for index, content in enumerate(slides, 1):
+                try:
+                    plan_slide_geometry(deck, content, base_layout, slide_no=index, strict_density=strict_density)
+                except DeckValidationError as exc:
+                    errors.append({"slide": exc.slide or index, "rule": exc.rule, "message": str(exc)})
+                except Exception as exc:
+                    errors.append({"slide": index, "rule": "geometry", "message": str(exc)})
+            if errors:
+                return {"ok": False, "slide_count": len(slides), "daily_report": bool(daily_report), "errors": errors}
+        return {"ok": True, "slide_count": len(slides), "daily_report": bool(daily_report), "errors": []}
+    except DeckValidationError as exc:
+        return {
+            "ok": False,
+            "slide_count": slide_count,
+            "daily_report": bool(daily_report),
+            "errors": [{"slide": exc.slide, "rule": exc.rule, "message": str(exc)}],
+        }
+    except Exception as exc:
+        return {
+            "ok": False,
+            "slide_count": slide_count,
+            "daily_report": bool(daily_report),
+            "errors": [{"slide": None, "rule": "validation", "message": str(exc)}],
+        }
+
+
 def render(deck_path, output_dir, requested_stem, *, config_path=None, template_test=False,
-           daily_report=False, pdf_render=None, html_preview=False):
+           daily_report=False, pdf_render=None, html_preview=False, require_archetype=False):
     deck_path, output_dir = Path(deck_path).resolve(), Path(output_dir).resolve()
     if pdf_render is None:
         pdf_render = not daily_report
@@ -764,16 +1764,17 @@ def render(deck_path, output_dir, requested_stem, *, config_path=None, template_
     if deck.get("template_spec"):
         spec_path = Path(deck["template_spec"]).expanduser()
         deck["template_spec"] = str((deck_path.parent / spec_path).resolve() if not spec_path.is_absolute() else spec_path.resolve())
-    slides = validate_deck(deck, deck_path.parent)
+    slides = validate_deck(deck, deck_path.parent, daily_report=daily_report, require_archetype=require_archetype)
     output_dir.mkdir(parents=True, exist_ok=True)
     with reserve_stem(output_dir, requested_stem) as stem:
         return render_outputs(deck, slides, deck_path, output_dir, requested_stem, stem,
                               config=config, template_test=template_test,
-                              pdf_render=pdf_render, html_preview=html_preview)
+                              pdf_render=pdf_render, html_preview=html_preview,
+                              strict_density=bool(daily_report or deck.get("strict_density") or require_archetype))
 
 
 def render_outputs(deck, slides, deck_path, output_dir, requested_stem, stem, *, config=None,
-                   template_test=False, pdf_render=False, html_preview=False):
+                   template_test=False, pdf_render=False, html_preview=False, strict_density=False):
     pdf_render = pdf_render or template_test
     config = config if config is not None else load_config(
         discovery_dir=Path(deck_path).parent, include_render_tools=pdf_render or html_preview)
@@ -797,7 +1798,8 @@ def render_outputs(deck, slides, deck_path, output_dir, requested_stem, stem, *,
     # Read template metadata inside generation so failures still get a stage receipt.
     def generate():
         manifest["template"] = _template_record(deck)
-        return make_pptx(deck, slides, Path(manifest["files"]["pptx"]), template_test=template_test)
+        return make_pptx(deck, slides, Path(manifest["files"]["pptx"]),
+                         template_test=template_test, strict_density=strict_density)
     return _run_outputs(manifest, config, generate=generate,
                         template_check=lambda: _check_template(manifest["template"]))
 
@@ -857,6 +1859,8 @@ def main(argv=None):
     parser.add_argument("--template-test", action="store_true")
     parser.add_argument("--daily-report", action="store_true",
                         help="Use the daily-report lightweight render path (no LibreOffice by default)")
+    parser.add_argument("--validate-only", action="store_true",
+                        help="Validate deck structure, density gates, and layout fit without writing PPTX")
     pdf = parser.add_mutually_exclusive_group()
     pdf.add_argument("--pdf-render", dest="pdf_render", action="store_true",
                      help="Explicitly export PDF and inspection PNGs through LibreOffice")
@@ -871,6 +1875,22 @@ def main(argv=None):
     parser.set_defaults(html_preview=None)
     parser.epilog = "PDF, HTML and LibreOffice rendering are opt-in. Resume inherits prior export settings unless overridden."
     args = parser.parse_args(argv)
+    if args.validate_only:
+        forbidden = [
+            flag for flag, active in (
+                ("--resume-manifest", args.resume_manifest is not None),
+                ("--output-dir", args.output_dir is not None),
+                ("--base-name", args.base_name is not None),
+                ("--pdf-render/--no-pdf-render", args.pdf_render is not None),
+                ("--html-preview/--no-html-preview", args.html_preview is not None),
+            ) if active
+        ]
+        if forbidden:
+            parser.error(f"--validate-only cannot be combined with {', '.join(forbidden)}")
+        report = validate_deck_cli(args.deck, daily_report=args.daily_report,
+                                   template_test=args.template_test, config_path=args.config)
+        emit_json(report)
+        return 0 if report["ok"] else 1
     if args.deck and (not args.output_dir or not args.base_name):
         parser.error("--deck requires --output-dir and --base-name")
     if args.resume_manifest and args.template_test:
@@ -886,7 +1906,8 @@ def main(argv=None):
             result = render(args.deck, args.output_dir, args.base_name,
                             config_path=args.config, template_test=args.template_test,
                             daily_report=args.daily_report, pdf_render=args.pdf_render,
-                            html_preview=args.html_preview is True)
+                            html_preview=args.html_preview is True,
+                            require_archetype=args.daily_report)
         emit_json(result)
         return 0
     except RenderFailure as exc:

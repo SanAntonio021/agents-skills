@@ -82,13 +82,14 @@ def _size(node, paths, ns):
     return None
 
 
-def effective_title_size(parts, slide_part, shape):
+def effective_shape_font_size(parts, slide_part, shape, *, role="title"):
     from template_deck import NS, relationships, target, xml
 
+    label = "title" if role == "title" else f"slot '{role}'"
     paragraph = shape.find("p:txBody/a:p", NS)
     level = int(paragraph.find("a:pPr", NS).get("lvl", "0")) if paragraph is not None and paragraph.find("a:pPr", NS) is not None else 0
     if not 0 <= level <= 8:
-        raise ValueError("Invalid title paragraph level")
+        raise ValueError(f"Invalid {label} paragraph level")
     local_paths = ["p:txBody/a:p/a:r/a:rPr", "p:txBody/a:p/a:pPr/a:defRPr",
                    f"p:txBody/a:lstStyle/a:lvl{level + 1}pPr/a:defRPr", "p:txBody/a:lstStyle/a:defPPr/a:defRPr"]
     value = _size(shape, local_paths, NS)
@@ -125,7 +126,9 @@ def effective_title_size(parts, slide_part, shape):
                 if same:
                     matches.append(candidate)
             if len(matches) > 1:
-                raise ValueError("Ambiguous title placeholder inheritance; specify the actual title size")
+                if role == "title":
+                    raise ValueError("Ambiguous title placeholder inheritance; specify the actual title size")
+                raise ValueError(f"Ambiguous placeholder inheritance for {label}; set an explicit font size in the local template copy")
             if matches:
                 value = _size(matches[0], local_paths, NS)
                 if value is not None:
@@ -138,6 +141,111 @@ def effective_title_size(parts, slide_part, shape):
         return value
     return _size(xml(parts["ppt/presentation.xml"]),
                  [f"p:defaultTextStyle/a:lvl{level + 1}pPr/a:defRPr", "p:defaultTextStyle/a:defPPr/a:defRPr"], NS)
+
+
+def _placeholder_ancestors(parts, slide_part, shape):
+    from template_deck import NS, relationships, target, xml
+
+    ph = shape.find("p:nvSpPr/p:nvPr/p:ph", NS)
+    if ph is None:
+        ph = shape.find("p:nvPicPr/p:nvPr/p:ph", NS)
+    if ph is None:
+        return None, []
+    ph_type = ph.get("type", "obj")
+
+    def linked(part, kind):
+        for relation in relationships(parts, part):
+            if relation.get("Type", "").endswith("/" + kind):
+                if relation.get("TargetMode") == "External":
+                    raise ValueError("External template inheritance is unsupported")
+                resolved = target(part, relation)
+                return resolved, xml(parts[resolved])
+        return None, None
+
+    layout_part, layout = linked(slide_part, "slideLayout")
+    master_part, master = linked(layout_part, "slideMaster") if layout_part else (None, None)
+    chain = []
+    for ancestor, mode in ((layout, "idx"), (master, "type")):
+        if ancestor is None:
+            continue
+        matches = []
+        candidates = [
+            *ancestor.findall("p:cSld/p:spTree/p:sp", NS),
+            *ancestor.findall("p:cSld/p:spTree/p:pic", NS),
+        ]
+        for candidate in candidates:
+            candidate_ph = candidate.find("p:nvSpPr/p:nvPr/p:ph", NS)
+            if candidate_ph is None:
+                candidate_ph = candidate.find("p:nvPicPr/p:nvPr/p:ph", NS)
+            if candidate_ph is None:
+                continue
+            if mode == "idx":
+                same = candidate_ph.get("idx", "0") == ph.get("idx", "0")
+            else:
+                candidate_type = candidate_ph.get("type", "obj")
+                same = candidate_type == ph_type or ph_type in {"title", "ctrTitle"} and candidate_type == "title"
+            if same:
+                matches.append(candidate)
+        chain.append((mode, matches))
+        if mode == "idx" and len(matches) == 1:
+            matched_ph = matches[0].find("p:nvSpPr/p:nvPr/p:ph", NS)
+            if matched_ph is None:
+                matched_ph = matches[0].find("p:nvPicPr/p:nvPr/p:ph", NS)
+            ph_type = matched_ph.get("type", "obj") if matched_ph is not None else ph_type
+    return ph_type, chain
+
+
+def effective_shape_bounds(parts, slide_part, shape):
+    from template_deck import bounds
+
+    direct = bounds(shape)
+    if direct is not None:
+        return direct
+    _, chain = _placeholder_ancestors(parts, slide_part, shape)
+    for _, matches in chain:
+        if len(matches) > 1:
+            raise ValueError("Ambiguous placeholder inheritance for template slot bounds; set explicit dimensions in the local template copy")
+        if len(matches) == 1:
+            inherited = bounds(matches[0])
+            if inherited is not None:
+                return inherited
+    return None
+
+
+def effective_body_pr_metrics(parts, slide_part, shape):
+    from template_deck import NS
+
+    candidates = [shape]
+    _, chain = _placeholder_ancestors(parts, slide_part, shape)
+    for _, matches in chain:
+        if len(matches) == 1:
+            candidates.append(matches[0])
+    insets = {"lIns": None, "rIns": None, "tIns": None, "bIns": None}
+    font_scale = None
+    for node in candidates:
+        body_pr = node.find("p:txBody/a:bodyPr", NS)
+        if body_pr is None:
+            continue
+        for key in insets:
+            if insets[key] is None and body_pr.get(key) is not None:
+                insets[key] = max(0, int(body_pr.get(key)))
+        if font_scale is None:
+            norm = body_pr.find("a:normAutofit", NS)
+            no_fit = body_pr.find("a:noAutofit", NS)
+            sp_fit = body_pr.find("a:spAutoFit", NS)
+            if norm is not None:
+                font_scale = max(0.01, int(norm.get("fontScale", "100000")) / 100000.0)
+            elif no_fit is not None or sp_fit is not None:
+                font_scale = 1.0
+    l_ins = 91440 if insets["lIns"] is None else insets["lIns"]
+    r_ins = 91440 if insets["rIns"] is None else insets["rIns"]
+    t_ins = 45720 if insets["tIns"] is None else insets["tIns"]
+    b_ins = 45720 if insets["bIns"] is None else insets["bIns"]
+    return (l_ins + r_ins) / 914400.0, (t_ins + b_ins) / 914400.0, (1.0 if font_scale is None else font_scale)
+
+
+def effective_title_size(parts, slide_part, shape):
+    return effective_shape_font_size(parts, slide_part, shape, role="title")
 
 
 def prepare_template(spec_path, output_template, output_spec, title_size_pt=None):

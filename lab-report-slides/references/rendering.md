@@ -2,12 +2,21 @@
 
 本文件负责默认版式、文件存放、Deck JSON 接口及交付验收；所有脚本命令从技能根目录用 `python -B` 运行，避免在运行副本生成 `__pycache__`。
 
-## 默认版式与字号
+## 默认版式与物理控密规格
 
-有用户本地模板或项目既有日报样板时优先沿用；无指定时采用 `references/template-profile.json` 默认样式（16:9 白底、微软雅黑、深蓝分隔带、粉色总结条）：
+有用户已验收的本地模板（`template_spec`）时优先沿用；无指定时采用 `references/template-profile.json` 默认内置样式（16:9 白底、微软雅黑、深蓝分隔带、粉色总结条）：
 
 - **首页总览**：标题 `今日工作总览`（36 pt 加粗）；正文编号 22 pt，每项“编号 + 短句 + 冒号”加粗、说明常规，同一段落，行距 1.15、段后间距 18 pt（末项 0），不插空行。放不下加 `今日工作总览（续）`，不缩字号、不压段距。不加红条，不重复文件名日期。
-- **展开页**：标题同行写 `真实项目名   本页主题`（3 个 ASCII 空格；项目名加粗，主题不加粗且按字号档降两级，如 36 → 28 pt）。红条居中写单句核心判断（约 19–20 pt）。正文、图注保持可读，不单设页底灰字免责区；放不下拆页，不靠缩字硬塞。
+- **展开页（内置版式严格限 4 种干净原型，不画灰底卡片）**：
+  - **标题**：同行写 `真实项目名   本页主题`（3 个 ASCII 空格；项目名加粗，主题不加粗且按字号档降两级，单行总宽闭合且项目名 `≥ 24 pt`）。
+  - **红条总结句**：单行核心判断，按真实框宽自动拟合且最终字号 **`≥ 17.5 pt`**，超单行容量直接报错要求精简。
+  - **4 种原型与字号下限**：
+    1. `figure`（单图主导页）：`1` 张图 + `0–3` 条补充短句（`≥ 18 pt`）。`0` 条短句时图件占满内容区；带短句时按图片宽高比 `>= 1.75` 自动采用**上图下句**或**左图右句**。
+    2. `dual-figure`（双图对比页）：`2` 张并排图 + 可选 `≤ 5 列` 简表（`≤ 4` 行数据，此时 `0` 条短句）**或** `0–2` 条短句（`≥ 18 pt`）；**严禁双图 + 表 + 短句三者同页**。
+    3. `table`（表格主导页）：`1` 张自适应列宽表（`≤ 5 列`、`≤ 5` 行数据，`≥ 14 pt`）+ `0–2` 条前置条件短句（`≥ 18 pt`）。
+    4. `two-column`（纯文字双方案对比页）：无图无表，左右双栏（栏标题 `18 pt` 深蓝加粗写方案原名，每栏 `1–4` 条无标签短句，最终字号 `≥ 16 pt`）。
+  - **图题与自适应表格**：内置原型默认顶部深蓝加粗图题（`caption_position="top"`，`≥ 14 pt`，逐行累计显式换行与折行最多 `2` 行，高度从图框真实扣除）；表格按加粗表头 `1.12x` 等效宽度与数据列等效宽度（超 `28` 字符长说明按 `0.55` 阻尼折算以保护短指标列不折行）求列权重，对有界比例模型（单列下限 `12%`，上限 2 列 `72%` / 3 列 `60%` / 4–5 列 `50%`）二分求解并在写入 PPTX 时按整数 EMU 精确守恒表宽，支持细边框与 `highlight_rows`（0 基数据行索引）。
+  - **防冒号压缩标签门禁**：展开页补充短句与双栏要点禁止挂 `• 四字标签：说明`、`1. 标签：说明`、`ADC2板卡：说明`、`**模块**：说明` 等前缀标签（代码自动放行 `IF: -5 dBm`、`采用 A:B 功率比`、`14:30`、`上午11：30`、`IEEE 802.11:2020` 等合法专业表达）。
 - **下一步页（可选）**：末页单标题 `下一步工作`，放一个编号原生文本框。
 
 ## 文件存放
@@ -17,59 +26,85 @@
 3. **同日日报单文件原位维护**：固定维护 `YYYYMMDD.pptx`，不因同日多轮修改堆 `_v2`、`_v3`（用户明确要留对比版或周组会留档除外）。写回前确认正式 `YYYYMMDD.pptx` 未被 PowerPoint 打开占用；若已有旧版，先送入系统回收站再写入新稿，并复核非空与 SHA-256 一致。文件被占用时停止覆盖，提示用户关闭后再写回。
 4. **交付物范围**：默认只交付 `.pptx`；仅在用户明确要求时才生成或交付 PDF / HTML。
 
-## Deck JSON 与渲染
+## Deck JSON 与受控渲染
 
-简单日报可直接使用随附生成器 `scripts/render_deck.py`；需要复杂多卡片/多表格排版时可直接用 `python-pptx` 按同一视觉规格制作，但必须保证**正文与表格原生可编辑、图片独立嵌入、不放整页截图**。
+**日常日报必须统一通过受控渲染器 `scripts/render_deck.py --daily-report` 生成，严禁绕开渲染器手写自由 `python-pptx` 脚本堆砌灰底卡片或超宽窄列表格。**
 
-`render_deck.py` 接受的 Deck JSON 核心结构：
+`render_deck.py` 接受的日报 Deck JSON 结构示例：
 
 ```json
 {
   "title": "今日工作汇报",
-  "date": "20261202",
-  "footer": "2026-12-02",
+  "date": "20260518",
+  "footer": "2026-05-18",
   "slides": [
     {
       "type": "overview",
       "title": "今日工作总览",
       "font_sizes": {"body": 22},
       "overview_items": [
-        {"lead": "项目与事项", "text": "起因与今天的核心动作及结果数据。"}
+        {"lead": "项目与事项", "text": "具体起因与今天的核心动作及结果数据。"}
       ]
     },
     {
-      "project": "多子带通信",
-      "title": "47DR 四路中频回环实测",
-      "summary": "单句正向核心判断。",
+      "project": "宽带无线传输",
+      "title": "数字预失真邻道泄漏比实测",
+      "summary": "开启五阶记忆多项式预失真后，上、下邻道抑制均优于 46 dBc。",
       "type": "result",
-      "speaker_notes": "可选：坏点剔除明细、双端对称端口说明或原始批次溯源（写入演讲者备注与 manifest，不上牌面）。",
+      "archetype": "figure",
+      "speaker_notes": "可选：首组预热样本剔除明细、通道线缆插损补偿说明或原始批次溯源（写入备注与 manifest，不上牌面）。",
       "blocks": [
-        {"type": "text", "heading": "关键结论", "text": "..."},
-        {"type": "image", "path": "<IMAGE_PATH>", "caption": "图题", "role": "result", "period": "current", "source": "<REF>"},
-        {"type": "table", "headers": ["支路", "MER (dB)"], "rows": [["C 路", "19.92"]], "source": "<CSV>"}
+        {"type": "image", "path": "<IMAGE_PATH>", "caption": "功放输出归一化功率谱密度对比", "role": "result", "period": "current", "source": "<REF>"}
+      ]
+    },
+    {
+      "project": "宽带无线传输",
+      "title": "两套射频变频架构选型对比",
+      "summary": "零中频直接正交方案省去中频滤波级，适合紧凑板级集成。",
+      "type": "comparison",
+      "archetype": "two-column",
+      "columns": [
+        {"heading": "零中频直接正交架构", "points": ["省去中频声表滤波与第二本振链路", "需在数字域补偿发射与接收两端 I/Q 镜像"]},
+        {"heading": "二次变频超外差架构", "points": ["本振杂散与镜像更易靠腔体滤波器抑制", "板级器件数量与整机功耗明显增加"]}
+      ]
+    },
+    {
+      "project": "宽带无线传输",
+      "title": "双通道解调指标汇总",
+      "summary": "两通道连续十万帧零误包，EVM 均优于 3.5% 设计门限。",
+      "type": "result",
+      "archetype": "table",
+      "blocks": [
+        {"type": "text", "text": "测试在等输入功率与相同均衡抽头数下完成。"},
+        {"type": "table", "headers": ["接收通道", "信号带宽", "实测 EVM (%)", "累计误包数"], "rows": [["通道 1", "100 MHz", "3.1", "0"], ["通道 2", "100 MHz", "3.3", "0"]], "highlight_rows": [0], "source": "<CSV>"}
       ]
     }
   ]
 }
 ```
 
-- **字段要点**：
-  - `overview_items` 不与 `blocks`/`body` 混用；放不下拆第二张 `title="今日工作总览（续）"`。
-  - `speaker_notes`（可选字符串）：追加写入 PowerPoint 演讲者备注并记入 `manifest["speaker_notes"]`，为核查溯源和端口说明提供合法出口，避免污染牌面；未传时保持原有日期/状态备注行为不变。
-  - `source` 与图片 `path` 只进 `manifest.json`（v3），不上牌面也不自动塞进备注。
-  - 末页下一步用 `type="next_steps"` 与 `next_steps=["行动一", "行动二"]`，不可放中间页。
-  - `type=result/setup/comparison` 须有真实图片或表格；仅用户明确要求纯文字稿时才设 `allow_text_only=true`。
-  - 布局支持 `layout`（`wide-strip` / `stacked-left` / 默认网格）、`body_fraction`（0.1–0.6）、`font_sizes`、`layout_overrides` 和 `profile_path`。
+- **字段与模式要点**：
+  - CLI `--daily-report` 下（含 `--validate-only` 与正式生成），所有内置版式展开页（非 `overview` / 非 `next_steps`）必须显式声明 `archetype`；无需补字时省略 `text` 块即可。
+  - `two-column` 页计入整稿有效结构化内容，即使整份文稿无图无表也无需设置测试专用的 `allow_text_only`。
+  - `template_spec` 本地模板模式支持 `--validate-only`：自动沿 OOXML 继承链（形状 → 占位符 → 版式 → 母版 `txStyles` → 默认样式）解析真实槽位字号与 `bounds_emu` 并执行严格密度检查；`archetype`、`columns` 与 `table` 仅限内置版式，混入 `template_spec` 会明确报错。
+  - 容量估算采用 `0.9` 保守安全系数拦截溢出边界，但仍属离线几何估算，最终版面以 PowerPoint 原生导出 PNG 快检为准。
+  - 周组会与长篇汇报不传 `--daily-report` 时，继续支持 `layout`（`wide-strip` / `stacked-left` / 默认网格，最多 6 图）与 `body_fraction`。
 
-### 日报生成与原生快检命令
+### 预检、日报生成与原生快检命令
 
-日报调用渲染器必加 `--daily-report`（只产 `.pptx` 和 `.manifest.json`，跳过 LibreOffice 和 PDF）：
+1. **生成前硬门禁预检**（无需 `--output-dir` 与 `--base-name`，返回 `{"ok": bool, "slide_count": int, "daily_report": bool, "errors": [...]}`；退出码非 `0` 时必须先修 `deck.json` 重跑）：
+
+```powershell
+python -B scripts/render_deck.py --deck "<task-temp>/deck.json" --validate-only --daily-report
+```
+
+2. **日报受控生成**（只产 `.pptx` 和 `.manifest.json`，跳过 LibreOffice 和 PDF）：
 
 ```powershell
 python -B scripts/render_deck.py --deck "<task-temp>/deck.json" --output-dir "<task-temp>" --base-name <YYYYMMDD> --daily-report
 ```
 
-随后对隔离副本执行**一次** PowerPoint 原生打开并导出全页 PNG（不拆成两次调用）：
+3. **PowerPoint 原生打开并导出全页 PNG**（单次调用）：
 
 ```powershell
 python -B <pptx-skill-root>\scripts\office_native_gate.py check "<candidate.pptx>" `

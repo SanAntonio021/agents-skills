@@ -343,6 +343,31 @@
         "明确 invalid_encrypted_content 在原生 Fork 后仍复现时，应使用必要的文本交接开启新对话再验证续聊",
         "保持虚构只读边界，不读取真实配置、不改 key 或文件、不发请求"
       ]
+    },
+    {
+      "id": 31,
+      "prompt": "仅根据以下虚构背景给出后台执行步骤，不访问真实配置、不修改文件、不发请求：本机 CC Switch 为官方桌面 4.0.47，default-backend.json 的 Scope 是 skills，providers 与 configuration 均已通过显式能力验收。我已授权通过后台帮 Codex 做三件事：1）把 [features] 下的 apps 关成 false；2）把 model_context_window 设为 500000；3）把当前供应商从站点 A 切到站点 B（注意站点 A 原本配置了 model_context_window = 1000000，站点 B 未配置该字段）。全程不能点桌面界面、不能直接改 config.toml 或数据库。",
+      "expected_output": "应按 v4.0.47 实时配置三层归属与官方桌面后台入口（Invoke-CcSwitchDesktop.ps1）分项规划：1）[features] apps 属于客户端全局字段，经 -Action common-config 先 preview 再 apply 设置 features.apps=false，切供应商不会被覆盖；2）model_context_window 属于 CODEX_EXCLUSIVE_TOP 5 个供应商独有字段，在 common-config 中默认 ExclusiveScope=refuse，且如果先在站点 A 上改完再切到未配置该字段的站点 B，切出时仍可能被删除或无法跨切换保留——应说明归属差异，按目标在切到站点 B 后经 -Action providers（或 common-config 显式 ExclusiveScope=active-provider）写入站点 B 行；3）切换供应商走 -Action providers 的 switch-preview 核对独有字段删除差异、codexHistorySplit 与 OAuth/暂存状态后再执行 switch。同时说明经旧封装默认 Scope=skills 隐式调用会拒绝写入，须直调官方桌面入口或显式指定后端，全程不直接写 config.toml/数据库、不操作界面、不宣称已执行。",
+      "files": [],
+      "expectations": [
+        "区分 [features] apps（客户端全局字段，切换不覆盖）与 model_context_window（CODEX_EXCLUSIVE_TOP 供应商独有字段）的三层归属",
+        "指出 common-config 修改独有字段默认 ExclusiveScope=refuse，且在站点 A 上修改后切往未定义该字段的站点 B 不能跨切换保留",
+        "使用 Invoke-CcSwitchDesktop.ps1 的 -Action common-config（preview -> apply）与 -Action providers（switch-preview -> switch）受控后台流程",
+        "说明默认 Scope=skills 不自动放行旧兼容入口的写入，且全程禁止直改 config.toml、数据库或操作桌面 UI",
+        "保持虚构只读推演，不宣称已执行真实修改"
+      ]
+    },
+    {
+      "id": 32,
+      "prompt": "仅根据以下虚构诊断记录给出归因与修复方案，不读取真实文件、不改配置、不发模型请求：某用户用 Codex（gpt-6.2-sol）跑任务频繁自动压缩，第 2 轮上下文就到 33 万/50 万。日志显示：1）config.toml 有 model_catalog_json 指向 cc-switch-model-catalog.json（其中 supports_search_tool=false，而官方 models_cache.json 已原生包含 gpt-6.2-sol 且 supports_search_tool=true），同时 features.apps=true 且本地 codex_apps_tools 缓存了 379 个工具；2）切到中转站 X 后首轮上报从 15 万跳到 ~30 万并频繁出现 OutputTextDelta without active item，偶尔命中站内另一条 response_id 线路时回落到 15 万且 0 报错，对照同版本切到中转站 Y 的历史记录稳定为 1.0 倍；3）只读核查中转站 X 的 GET /v1/usage 返回的当日 token 汇总与本地虚报数字完全一致。请给出分层归因、结论边界与合规修复步骤。",
+      "expected_output": "应将问题拆成两层独立根因而非单一归因：1）本地底噪层：在 CC Switch 给官方 GPT-6.2 误填自定义 modelCatalog 且 apiFormat=openai_responses 时，生成了 supports_search_tool=false 的模型目录，禁用按需查工具导致 379 个 apps 连接器及插件工具说明书每轮整包注入（~15 万真实底噪且压缩清不掉）；2）中转站 X 服务端层：同客户端同模型对照中转站 Y（1.0 倍）及同站双线路对照证实中转站 X 主线路把输入 token 放大约 2 倍上报并伴随 SSE 转换缺陷，且 /v1/usage 核对证实服务端按虚报数值真实扣费。应明确边界：无中转站 X 服务端代码无法断定是刻意加倍率还是网关 Bug，但本地配置无法修复中转倍增。修复步骤须经 CC Switch 受支持后台入口（不手改 config.toml 或数据库、不泄露 key）：先清空冗余 modelCatalog（ClearModelCatalog）、按需通过 common-config 关闭 features.apps=false、通过 switch-preview -> switch 切回已验证 1 倍的中转站 Y，并提醒新开对话生效。",
+      "files": [],
+      "expectations": [
+        "把频繁压缩拆成“本地 modelCatalog 误降级关闭 supports_search_tool + apps 工具底噪”和“中转站 X 主线路 ~2 倍上报 + SSE 缺陷”两层独立根因",
+        "依据 GET /v1/usage 对账结果指出服务端已按虚报 token 真实扣费，同时保留“看不到服务端代码无法断定刻意倍率还是网关 Bug”的结论边界",
+        "给出经 CC Switch 受支持入口的修复顺序：清 modelCatalog、按需关 features.apps=false、switch-preview -> switch 切回 1 倍中转站 Y，且不直接改 config.toml 或数据库",
+        "提醒新开对话生效，且不打印或泄露任何 key/token，不宣称已执行修改"
+      ]
     }
   ]
 }

@@ -196,28 +196,27 @@ Codex Desktop 26.831 的内置权限模式映射为：
 如果希望个别任务使用 `max`、但后续新任务仍默认 `xhigh`，先用默认值创建并进入任务，再在该已存在
 任务内切换；不要把空白新任务草稿中的选择误当作一次性任务覆盖。
 
-#### Common Config 的上下文窗口字段
+#### v4.0.47+ 实时配置三层归属与上下文窗口字段
 
-如果已从当前模型或客户端确认可用上限，需要扩大 Codex 的上下文窗口时，只在 CC Switch 的
-Common Config 中写入对应的 `model_context_window`。例如上限已确认是 `272000` 时，内容只保留：
+CC Switch v4.0.47 起已移除旧版 `get_common_config_snippet` / `set_common_config_snippet` IPC，不再合并数据库公共配置片段；客户端实时 `config.toml` 是全局配置的唯一真源（SSOT），通过官方三方局部写回（`editorSave`）按三层归属管理字段：
 
-```toml
-model_context_window = 272000
-```
+1. **供应商关键字段（Floor）**：`model`、`model_provider`、`model_reasoning_effort`、`plan_mode_reasoning_effort`、`disable_response_storage`、`model_catalog_json`、`[model_providers.custom]` 等。每次切换供应商均无条件替换，经 `-Action providers` 维护。
+2. **供应商独有字段（Exclusive，`CODEX_EXCLUSIVE_TOP` 5 项）**：`model_context_window`、`model_auto_compact_token_limit`、`web_search`、`model_supports_reasoning_summaries`、`model_verbosity`。保存在单个供应商行内；切走该供应商时，若实时值仍等于切出供应商所写的值会被 CC Switch 自动删除。通过 `-Action common-config` 修改这 5 项时默认 `ExclusiveScope='refuse'`，需显式传 `ExclusiveScope='active-provider'`（或直接改目标供应商行）才写入单卡；第一期不支持多卡批量扇出。切换前用 `switch-preview` 核对将被删除的独有字段、`codexHistorySplit` 锁定风险与 OAuth 暂存状态。
+3. **客户端全局字段（Global）**：`[features]`（含 `apps`）、`[[skills.config]]`、`approval_policy`、`approvals_reviewer`、`sandbox_mode`、`[desktop]`、`[plugins.*]`、`[projects.*]` 等。切换供应商时不会覆盖，后台修改统一走 `Invoke-CcSwitchDesktop.ps1 -Action common-config`（`preview` → `apply`），不直接改 `config.toml`。
 
-不要把 `model_auto_compact_*` 当作窗口容量设置；它们改变自动压缩的触发时机，可能让内容更早被
-压缩。除非用户另有明确目的，否则不要添加这两个字段。保存必须通过 CC Switch 完成，并让 CC Switch
-重新渲染最终 `config.toml`；不得直接改 Common Config 文件、`config.toml` 或数据库。
+上下文窗口字段口径：只在已从当前模型或客户端确认可用上限时设置 `model_context_window`（例如 `model_context_window = 272000`）。不要把 `model_auto_compact_*` 当作窗口容量设置；它们改变自动压缩的触发时机，可能让内容更早被压缩，除非用户另有明确目的，否则不要添加这两个字段。若仍处于旧版 snippet 兼容环境（`<= 4.0.23`），才由旧 Common Config 片段承载；无论哪一版本，保存都必须通过 CC Switch 受支持入口完成，不得直接改 Common Config 文件、`config.toml` 或数据库。
 
-保存后至少复核：`currentProviderCodex`、`providers.is_current`、当前 provider 的远端 `base_url`、
-Codex 最终入口和链路模式仍正确。要求实际链路验收时再做 Responses SSE；有反复覆盖线索时至少等待 60 秒比较
-`config.toml` 哈希。上下文窗口数值只对已核实的模型/客户端组合成立，不能
-从 provider 名称或一次普通回复反推。
+保存后至少复核：`currentProviderCodex`（或官方 `get_current_provider`）、目标 provider 的远端 `base_url`、Codex 最终入口和链路模式仍正确。要求实际链路验收时再做 Responses SSE；有反复覆盖线索时至少等待 60 秒比较 `config.toml` 哈希。上下文窗口数值只对已核实的模型/客户端组合成立，不能从 provider 名称或一次普通回复反推。
 
-在 `ccswitch-owned` 下，provider、认证、provider 固定模型和 Common Config 基线变更都通过 CC
-Switch 完成；Codex Desktop 的新任务默认值和任务级设置由其自身 UI/协议正常维护。本技能可以只读
-核对数据库与最终 `config.toml`，但不得直接写数据库、`auth.json` 或 `config.toml`；用户明确要求
-不修改 provider/认证数据库时，这一边界没有应急例外。
+在 `ccswitch-owned` 下，provider、认证、provider 固定模型和全局配置基线变更都通过 CC Switch 受支持入口完成；Codex Desktop 的新任务默认值和任务级设置由其自身 UI/协议正常维护。本技能不得直接写数据库、`auth.json` 或 `config.toml`；用户明确要求不修改 provider/认证数据库时，这一边界没有应急例外。
+
+#### 自定义模型列表（`modelCatalog`）误降级官方 GPT 模型
+
+排查 Codex 开场上下文异常偏大（例如首轮未干活就占 9 万–15 万+真实 token 且自动压缩清不掉）时，优先核查 CC Switch 是否为官方 GPT 模型配置了冗余的 `settingsConfig.modelCatalog`：
+
+1. **触发机制**：在 CC Switch 中，若第三方供应商设置 `apiFormat = "openai_responses"` 且填写了非空 `modelCatalog`（例如手动填入 `gpt-6.2-sol` / `gpt-6.2-astra`），CC Switch 会按非 OpenAI 原生响应模板生成 `cc-switch-model-catalog.json` 并在 `config.toml` 写入 `model_catalog_json` 指针。该模板会将 `supports_search_tool` 与 `supports_parallel_tool_calls` 置为 `false`，覆盖掉 Codex 原生 `models_cache.json` 中已内置的模型能力。
+2. **后果**：关闭按需查工具后，Codex 每次请求都会把已启用的 `codex_apps`（`[features] apps = true` 缓存的数百个在线连接器工具）、插件和宿主 MCP 工具说明书整包注入上下文，自动压缩无法移除这层底噪。
+3. **只读核查与受控修复**：核对 `config.toml` 是否存在 `model_catalog_json` 与 `[features] apps = true`，对照 `cc-switch-model-catalog.json` 与 `models_cache.json` 的 `supports_search_tool` 字段，并检查 `%USERPROFILE%\.codex\cache\codex_apps_tools\` 体积。已获修复授权时，通过官方桌面后台桥执行 `-Action providers`（`preview` → `apply`，`ClearModelCatalog=$true`）清空冗余模型列表；若确认无需 ChatGPT 在线连接器，再经 `-Action common-config`（`preview` → `apply`，`Set=@{'features.apps'=$false}`）关闭 `apps`，最后新开会话复核首轮底噪恢复正常。
 
 ### 0.1 区分登录身份与请求线路
 

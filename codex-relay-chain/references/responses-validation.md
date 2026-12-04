@@ -80,6 +80,17 @@ reasoning effort、`include`、`stream`、`store`、超时和其他请求形态�
 - `response.completed` 终态文本与全部 `response.output_text.delta` 拼接文本不一致：中转返回了
   自相矛盾的 Responses SSE，不能计为有效样本。
 
+### 上下文异常暴涨、频繁压缩与中转 Token 虚报排查
+
+遇到 Codex 开场占用极高、干几步就撞自动压缩上限，或压缩后底噪依然压不下去时，不要笼统归因于“模型窗口小”或“任务太长”，必须把**本地真实底噪**与**中转站上报倍率**拆成两层独立核查：
+
+1. **先查本地真实底噪层**：按[配置与认证](configuration-and-auth.md#自定义模型列表modelcatalog误降级官方-gpt-模型)核对 `config.toml` 中的 `model_catalog_json`、`[features] apps`、`model_auto_compact_token_limit`，以及 `cc-switch-model-catalog.json` 与 `models_cache.json` 的 `supports_search_tool` 状态，排除工具说明书整包注入造成的真实底噪。
+2. **再查中转站上报倍率与 SSE 缺陷**：
+   - 对比同一 Codex 版本、同一模型在**不同中转站**或**同站不同上游线路**（如不同长度/前缀的 `response_id`）下的本地会话记录（`%USERPROFILE%\.codex\sessions\**\*.jsonl`）及切站时间点日志，核对 `input_tokens` / `cached_input_tokens` 相对实际请求内容是否存在系统性倍增（常见特征：常规长回复上报 ~1.67×–2.0×，短回复或压缩调用回落至 ~1.0×，或同会话中途换上游线路时历史不变但上报骤降一半）。
+   - 检查 `%USERPROFILE%\.codex\logs_2.sqlite` 中同一时段是否伴随高频 `OutputTextDelta without active item` 等 Responses SSE 转换报错。
+3. **只读核对服务端实际扣费（不发模型请求）**：若目标中转站支持只读用量/账单接口（如 CC Switch `usage_script` 使用的 `GET /v1/usage`），在进程内存中调用该只读接口（严禁打印或落盘 API key）并与本地 rollout 同日 `input_tokens` / `cached_input_tokens` 汇总逐项对账，确认虚报 token 是否仅误导客户端压缩、还是已真实按虚报数值扣减余额。
+4. **结论边界与处置**：本地对照与 `/v1/usage` 对账足以坐实“服务端上报放大及实际多扣费”，但在缺少中转站服务端代码时，不能断定是站方刻意加倍率还是网关转发 Bug。两类情况均无法靠本地配置修补，获准修复后应通过受支持的 CC Switch 后台入口（`switch-preview` → `switch`）切至已验证 1× 的正常供应商，并提醒用户老会话需新开对话生效。
+
 目标是“OAuth 登录 + 中转请求”时，SSE 通过后还要运行一次真实 `codex exec`。只有
 `codex login status` 为 ChatGPT、CLI 显示目标 `custom` provider、返回预期文本，且 CC Switch
 请求日志记录当前 provider HTTP 200，才证明身份和请求线路同时成立。

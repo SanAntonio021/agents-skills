@@ -3,7 +3,8 @@ name: codex-relay-chain
 description: >
   Windows 上诊断和维护 Codex、CodexCont、CC Switch 及中转站的配置和请求链路。
   用于 provider 切换、认证失效、配置反复覆盖、代理回环、Responses SSE 缺陷、
-  Common Config 与任务设置差异、权限模式、Windows 初始化、旧任务认证及云端备份恢复问题。
+  高频自动压缩与中转 token 虚报、Common Config 与任务设置差异、权限模式、
+  Windows 初始化、旧任务认证及云端备份恢复问题。
   按具体故障选择检查；只读诊断不自动改配置或发送模型请求。
 ---
 
@@ -12,18 +13,15 @@ description: >
 ## CC Switch 后台配置入口
 
 需要后台组件时，按用户指定位置、当前项目说明或已核实的维护目录定位
-`automation/ccswitch-background/README.md`；入口为同目录 `Invoke-CcSwitchBackground.ps1`。
-启动用户主目录下 `.agent-rules/local.md` 存在时可补充“规则维护目录”，缺失不要求创建，也不阻止独立的只读诊断。
-使用已经展开并核验的绝对路径；组件找不到、所选后端身份校验失败或未验收时，只暂停依赖组件的操作并报告原因，不猜路径、不从 PATH
-替换同名程序。步骤以共用指南为准，此处不复制配置维护实现。
+`automation/ccswitch-desktop/README.md` 与 `automation/ccswitch-background/README.md`：
+- **Codex 第一期官方桌面后台入口（v4.0.47+ 推荐）**：`automation/ccswitch-desktop/Invoke-CcSwitchDesktop.ps1`，支持 `-Action providers`（`list`/`inspect`/`preview`/`apply`/`switch-preview`/`switch`/`rollback`）与 `-Action common-config`（`get`/`inspect`/`preview`/`apply`/`rollback`），采用 `configuration_contract_version=3` 单机非并发受控写入保护（写前官方 SQL 备份、内存 SQLite 未知 `ProviderMeta` 键阻断与写后语义对账）。使用前须通过 `-Action retry-acceptance -Request @{ Capabilities=@('providers','configuration') }` 完成显式能力验收；`status` 仅只读核查、不写 CC Switch 生产库。
+- **兼容配置封装入口**：`automation/ccswitch-background/Invoke-CcSwitchBackground.ps1`（`Inspect`/`Preview`/`Apply`/`Verify`/`Rollback`）。经默认 `Scope='skills'` 选择器隐式命中时仍写前拒绝 `Apply`/`Rollback`，须显式指定 `CCSWITCH_BACKEND=official-desktop` 或直调 `Invoke-CcSwitchDesktop.ps1`。
 
-供应商配置、Common Config 或通过 CC Switch 保存 Codex 技能启停规则时，使用共用入口先 Inspect、
-再 Preview，核对候选和基线后按已有授权 Apply；操作状态用 Verify 核验，Rollback 仅恢复授权范围
-且仍符合条件的本次操作。Inspect 只证明所选后端就绪，不证明配置或请求链路已验收。官方桌面候选的 Provider/Common 写入保护仍有缺口，Preview 的 `admissible:false` 必须阻止 Apply；候选状态以共用指南和验收记录为准，不自动切换默认或回退 CLI。
-保留本技能的认证、代理、Responses 和任务级设置排障职责；只修改该入口实际支持的 Codex 配置字段，
-认证修改、供应商切换及其他未覆盖动作不得伪装成 apply-config。后台入口不支持时报告具体缺口。
-全过程不切换窗口、不模拟键鼠、不驱动交互式终端；后台失败不转用旧界面脚本或 SQL。
-配置保存、非目标字段保留、动态连接和实际请求分项验证；旧动态管道和临时连接信息不从备份恢复。
+启动用户主目录下 `.agent-rules/local.md` 存在时可补充“规则维护目录”，缺失不要求创建，也不阻止独立的只读诊断。使用已经展开并核验的绝对路径；组件找不到、所选后端身份校验失败或所需能力未通过验收时，只暂停依赖组件的操作并报告原因，不猜路径、不从 PATH 替换同名程序。步骤以共用指南为准，此处不复制配置维护实现。
+
+写入前先做只读 `preview` / `switch-preview` 核对基线与差异，再按已有授权 `apply` / `switch`；`Preview` 返回 `admissible:false`（如显式请求旧版 Contract 2、能力未解锁或经 `Scope='skills'` 隐式命中）仍必须阻止写入。v4.0.47+ 已废除旧公共配置片段，客户端 `config.toml` 是 `[features]`（含 `apps`）、`[[skills.config]]` 等全局字段的唯一真源，而 `model_context_window`、`model_auto_compact_token_limit`、`web_search`、`model_supports_reasoning_summaries`、`model_verbosity` 5 项属供应商独有字段（切走时可能被删除；`common-config` 默认 `ExclusiveScope='refuse'`，改单卡须显式传 `active-provider`）。
+
+保留本技能的认证、代理、Responses 和任务级设置排障职责；只执行入口实际支持的动作与覆盖应用（第一期仅 `codex`），认证/密钥轮换、非 Codex 应用及其他未覆盖动作不得伪装成 `apply-config` 或绕过门禁，后台入口不支持时报告具体缺口。全过程不切换窗口、不模拟键鼠、不驱动交互式终端；后台失败不转用旧 CLI、界面脚本或直接写 SQL/生成配置。配置保存、非目标字段保留、动态连接和实际请求分项验证；旧动态管道和临时连接信息不从备份恢复。
 
 ## 目标
 
@@ -61,9 +59,9 @@ Desktop 自己维护的新任务默认值和任务级设置不属于 watcher 接
 
 ## 按问题读取
 
-- 配置归属、权限模式、Windows 初始化、桌面会话启动独立 CLI 失败、Common Config、OAuth、旧任务认证、T3 Code 会话或云端恢复：[配置与认证](references/configuration-and-auth.md)。
+- 配置归属、v4.0.47 实时配置三层边界、自定义 `modelCatalog` 误降级、权限模式、Windows 初始化、桌面会话启动独立 CLI 失败、Common Config、OAuth、旧任务认证、T3 Code 会话或云端恢复：[配置与认证](references/configuration-and-auth.md)。
 - 端口、provider、代理回环、key 覆盖、watcher、停用或恢复链路：[模式与供应商](references/relay-modes-and-providers.md)。
-- 流式文本、reasoning 字段、502/503/524 分层归因及上游修复能力：[Responses 验证](references/responses-validation.md)。
+- 流式文本、reasoning 字段、高频自动压缩与中转 token 虚报排查、502/503/524 分层归因及上游修复能力：[Responses 验证](references/responses-validation.md)。
 
 先用当前对话及相关文件定位目标，读取对应小节；无关入口、日志和历史案例不自动全读。
 只有关联线索影响当前判断时才扩大只读检查，修复仍在已有授权范围内。

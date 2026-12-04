@@ -52,7 +52,7 @@ python -B scripts/template_deck.py accept --spec "<template-adapted.json>" `
 - 图槽按顺序等比填入独立图片，不继承旧裁切；多余图槽自动移除，图多时拆页不硬塞。如需微调局部位置，在对应版式加 `shape_overrides`（`box_emu: [x, y, w, h]`），不用于更换全稿母版。
 - 原生模板自动替换不含复杂表格、图表、SmartArt、OLE 或动画；出现此类复杂页时单独用适配工具制作，不静默回退到内置模板。
 
-## 3. 日报接入与校验门禁
+## 3. 日报接入与验收校验
 
 - Deck JSON 中写 `"template_spec": "<prepare 输出的新映射绝对路径>"`（与 `profile_path` 二选一），各页指定 `"template_layout"`；有末页下一步时须提供含足够大 `body` 槽的 `next_steps` 版式。
 - 正式生成前会自动校验验收记录（版本、全版式覆盖及原稿/副本/映射/样例 SHA-256 绑定）。原模板或映射变动、证据缺失或验收无效时必须重新 `prepare → --template-test → accept`，禁止跳过验收或静默回退。

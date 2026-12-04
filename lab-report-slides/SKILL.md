@@ -4,7 +4,7 @@ description: >
   将近期科研会话、项目记录与真实实验图件整理为面向导师的中文每日汇报或组会 PPTX。
   触发词包括“帮我做今天的每日汇报 PPT”“生成今日汇报”“做今天的每日汇报”“生成每日汇报”“生成本周组会汇报”“生成组会 PPT”。
   日报累计上次已交付汇报截止点至本次的全部实质工作，按“首页总览 → 展开事项与素材 → 下一步工作”三道确认推进；首轮止步于首页草稿与补充提问。
-  优先直接复用原图原表，正文和表格原生可编辑；核查过程与裁剪说明止步聊天和备注，不写进 PPT 牌面。不用于把单篇论文 PDF/DOI 转成文献汇报。
+  优先直接复用原图原表，正文和表格原生可编辑；核查过程与裁剪说明止步对话和备注，不写进幻灯片页面。不用于把单篇论文 PDF/DOI 转成文献汇报。
 compatibility: Windows with Codex, Claude Code, Cursor or T3 Code; Python 3.10+, python-pptx, Pillow, tzdata and PowerPoint for native check. LibreOffice, Poppler and libreoffice-runner are optional for explicit PDF/HTML exports or group-meeting fallback.
 ---
 
@@ -19,8 +19,8 @@ compatibility: Windows with Codex, Claude Code, Cursor or T3 Code; Python 3.10+,
 | 阶段 | 参考 | 日报是否读取 |
 |---|---|---|
 | 盘点记录、首页准入与素材核对 | [资料与选材](references/materials.md) | 是 |
-| 首页与展开页写法、三层分流与表达检查 | [中文表达](references/chinese-style.md) | 是 |
-| 版式、Deck JSON、原生快检与单文件交付 | [制作与验证](references/rendering.md) | 是 |
+| 首页与展开页写法、信息归属与表达检查 | [中文表达](references/chinese-style.md) | 是 |
+| 版式、Deck JSON、PowerPoint 检查与单文件交付 | [制作与验证](references/rendering.md) | 是 |
 | 周组会与长篇汇报专章 | [组会流程](references/group-meeting.md) | 否 |
 | 首次使用或更换本地 PPT 模板 | [模板适配](references/local-template.md) | 否 |
 | 首次安装、迁移或依赖报错 | [安装与配置](references/installation.md) | 否 |
@@ -43,14 +43,15 @@ compatibility: Windows with Codex, Claude Code, Cursor or T3 Code; Python 3.10+,
 
    末尾只问一次并结束本轮：**“还有记录里没提到、但这次需要汇报的工作吗？比如帮老师做的事。也可以直接对上面的第一页草稿和候选取舍提出增删改意见。”**（某项缺项目或起因时并入这一问；用户此前已主动补充时不再问遗漏，仍请确认草稿。）
 5. **第一道确认：首页总览。** 用户口头补充可直接采用并核对对应本地状态。草稿有改动则重示完整首页待确认；无改动且用户同意继续即确认通过。确认前不展示拟展开事项。
-6. **第二道确认：展开页牌面草稿与素材。** 只为拟展开事项盘点原始数据与图件（见 [原始素材盘点与批量数据](references/materials.md#原始素材盘点与批量数据)），按 [展开与素材确认](references/materials.md#展开与素材确认) 同轮提交每页**牌面草稿预览**（页标题、内置原型名或本地模板布局、红条单句；图表页给出先经视觉核查的原图预览或 `≤ 5 列` 简表及拟补 `0–3` 条无标签平实短句——图表加红条已讲清时直接写“不补文字”；`two-column` 纯双栏页列出两个方案原名与各栏 `1–4` 条无标签短句），并将批次核查数与裁图提案单列在草稿下方。未获批准的裁切或重绘不得生成。
+6. **第二道确认：展开页内容草稿与素材。** 只为拟展开事项盘点原始数据与图件（见 [原始素材盘点与批量数据](references/materials.md#原始素材盘点与批量数据)），按 [展开与素材确认](references/materials.md#展开与素材确认) 同轮提交每页**页面草稿预览**（页标题、内置版式或本地模板布局、红条总结句；图表页给出先经查看确认的原图预览或 `≤ 5 列` 简表，以及拟补 `0–3` 条不带冒号标签的平实短句——图表加红条已讲清时直接写“不补文字”；`two-column` 纯双栏页列出两个方案原名与各栏 `1–4` 条短句），并将批次核查数与裁图建议单列在草稿下方。未获批准的裁切或重绘不得生成。
 7. **第三道确认：讨论下一步工作。** 结合本期结果与已知安排提出 2–4 条近期行动建议，区分已定安排和助手建议，商定后确认末页文案。已有明确确认文案时直接沿用；用户明确不加下一步页时省略，不编造任务。
-8. **预检、审词、受控渲染与交付。**
-   - **三层分流与组装**：严格落实 [三层信息分流](references/chinese-style.md#起草前确定主张与入页信息)，核查数量、裁白说明、排除明细和免责补充止步聊天或写入 `speaker_notes`，禁止抄进牌面。在系统临时目录写出 `<task-temp>/deck.json`（内置版式展开页必须显式声明 `archetype`：`figure`、`dual-figure`、`table` 或 `two-column`）。
-   - **物理密度与防标签硬门禁预检**：运行 `python -B scripts/render_deck.py --deck "<task-temp>/deck.json" --validate-only --daily-report`；若退出码非 `0` 或返回 `ok=false`，必须先按报错修订 `deck.json`（将次要列移入 `speaker_notes`、去掉冒号前缀标签或拆页）并重跑至 `ok=true`，严禁带错进入下一步。
-   - **牌面术语独立轻审（严守已确认内容边界）**：若当前主模型非 Codex 且宿主支持跨模型委派（如 `delegate_task`），将 `<task-temp>/deck.json` 绝对路径委派给 Codex（`high` 思考挡位，只读不改文件），严格只查两项：① 将自造压缩词或截断表头还原为项目原文标准术语（不改数值与结论）；② 按 [中文表达](references/chinese-style.md) 与已配置 `style-vocab` 替换套话。**严禁删除用户在第二道确认已批准的短句**。当前已是 Codex 或无跨模型能力时对照项目原文逐项自检。若发生了纯术语还原替换，在最终交接回复中简短列出替换词对；若任何建议改动会改变原意或增删已确认要点，须先向用户确认。
-   - **受控渲染与原生快检**：仅使用 `scripts/render_deck.py --daily-report` 生成可编辑 PPTX（**严禁日常日报绕开受控渲染器手写自由 `python-pptx` 脚本**）。随后对隔离副本执行**一次** PowerPoint 原生打开并导出全页 PNG（`pptx` 技能 `office_native_gate.py`），逐页快速扫查遗漏、错图、不可读、裁切与严重遮挡。日报默认不调 LibreOffice、不生成 PDF/HTML、不在成稿后重跑第二轮全文语义审校。原生检查受阻时不操作用户 PowerPoint，标注“PowerPoint 原生打开与导出未验证”。
+8. **格式检查、用词核查、生成与交付。**
+   - **区分页面内容与备注并组装数据**：按 [起草前：确定核心结论与入页信息](references/chinese-style.md#起草前确定核心结论与入页信息) 区分去向，把文件核查数量、裁边说明、异常排除明细和补充说明留在对话或写入 `speaker_notes`，不写进幻灯片正文。在系统临时目录写出 `<task-temp>/deck.json`（内置版式展开页必须显式声明 `archetype`：`figure`、`dual-figure`、`table` 或 `two-column`）。
+   - **排版与格式预检**：运行 `python -B scripts/render_deck.py --deck "<task-temp>/deck.json" --validate-only --daily-report`；若退出码非 `0` 或返回 `ok=false`，先按报错修改 `deck.json`（将次要列移入 `speaker_notes`、去掉冒号前缀标签或拆页）并重跑至 `ok=true`，不得带错进入下一步。
+   - **页面用词独立核查（严守已确认内容边界）**：若当前主模型非 Codex 且宿主支持跨模型委派（如 `delegate_task`），将 `<task-temp>/deck.json` 绝对路径委派给 Codex（`high` 思考挡位，只读不改文件），只查两项：① 将自造缩写词、生硬词或截断表头还原为项目原文标准术语（不改数值与结论）；② 按 [中文表达](references/chinese-style.md) 与已配置 `style-vocab` 替换套话。**严禁删除用户在第二道确认已批准的短句**。当前已是 Codex 或无跨模型能力时对照项目原文逐项自检。若只做了术语和措辞微调，在最终回复中简短说明修改点；若任何建议改动会改变原意或增删已确认要点，须先向用户确认。
+   - **用标准模板生成并经 PowerPoint 打开检查**：仅使用 `scripts/render_deck.py --daily-report` 生成可编辑 PPTX（**日常日报不得绕开标准生成脚本手写自由 `python-pptx` 脚本**）。随后对隔离副本执行**一次** PowerPoint 打开并导出全页 PNG（`pptx` 技能 `office_native_gate.py`），逐页检查遗漏、错图、字迹不清、裁切与严重遮挡。日报默认不调 LibreOffice、不生成 PDF/HTML、不在成稿后重跑第二轮全文语义复查。若 PowerPoint 正在使用或无法调用，不操作用户的 PowerPoint，直接注明“未用 PowerPoint 实际打开检查版面”。
    - 确认目标 `YYYYMMDD.pptx` 未被占用后，将旧版送入系统回收站并原位替换，更新汇报目录 `README.md`，当场删除系统临时目录。
+   - **用大白话向用户汇报结果**：汇报进展、请用户确认或交付成稿时，用平时交流的明白话说明做了什么、改了什么、还有哪项未检查，**不要照念本技能里的步骤名或内部称呼**。
 
 **特殊情形**：
 - **跨日累计稿**：用户在昨日稿上追加今日内容时，新总览替换旧总览，同项目两天进展合并为一项（首页不自动加日期）；旧展开页保留并与今日同主题相邻，保留原日期标题。
@@ -58,8 +59,8 @@ compatibility: Windows with Codex, Claude Code, Cursor or T3 Code; Python 3.10+,
 
 ## 2. 组会与长篇汇报
 
-周组会（默认近 7 天）和长篇汇报按 [组会流程](references/group-meeting.md) 执行（模板实样确认 → 整体逻辑 → 逐页提纲 → 双对话/逐页制作与完整原生验收）；简单日报不加载该文件。
+周组会（默认近 7 天）和长篇汇报按 [组会流程](references/group-meeting.md) 执行（模板实样确认 → 整体逻辑 → 逐页提纲 → 双对话/逐页制作与完整 PowerPoint 检查）；简单日报不加载该文件。
 
 ## 3. 后续修改
 
-先读用户当前稿，只改本次要求，保留用户手工改动与删页。同日修改在系统临时目录完成新稿与原生复检后，先确认正式 `YYYYMMDD.pptx` 未被 PowerPoint 打开占用，再将旧版送入回收站并原位替换；文件被占用时停止写入并提示用户关闭后再替换，不擅自另堆 `_v2`、`_v3`。
+先读用户当前稿，只改本次要求，保留用户手工改动与删页。同日修改在系统临时目录完成新稿并经 PowerPoint 复查后，先确认正式 `YYYYMMDD.pptx` 未被 PowerPoint 打开占用，再将旧版送入回收站并原位替换；文件被占用时停止写入并提示用户关闭后再替换，不擅自另堆 `_v2`、`_v3`。

@@ -702,14 +702,7 @@ def enforce_strict_density_slide(
                 )
     if archetype == "two-column":
         cols = slide["columns"]
-        total_chars = 0
         for col_idx, col in enumerate(cols, 1):
-            if display_width(col["heading"]) > 28:
-                raise DeckValidationError(
-                    f"Slide {slide_no}: column {col_idx} heading '{col['heading']}' exceeds display width 28",
-                    slide=slide_no,
-                    rule="two_column_heading",
-                )
             bad_head = has_colon_prefix_label(col["heading"])
             if bad_head:
                 raise DeckValidationError(
@@ -717,14 +710,7 @@ def enforce_strict_density_slide(
                     slide=slide_no,
                     rule="colon_label",
                 )
-            col_chars = 0
             for pt_text in col["points"]:
-                if len(pt_text) > 44:
-                    raise DeckValidationError(
-                        f"Slide {slide_no}: column {col_idx} point exceeds 44 chars ({len(pt_text)} chars)",
-                        slide=slide_no,
-                        rule="sentence_length",
-                    )
                 bad_label = has_colon_prefix_label(pt_text)
                 if bad_label:
                     raise DeckValidationError(
@@ -732,20 +718,6 @@ def enforce_strict_density_slide(
                         slide=slide_no,
                         rule="colon_label",
                     )
-                col_chars += len(pt_text)
-            if col_chars > 120:
-                raise DeckValidationError(
-                    f"Slide {slide_no}: column {col_idx} text total ({col_chars} chars) exceeds 120 chars",
-                    slide=slide_no,
-                    rule="column_text_budget",
-                )
-            total_chars += col_chars
-        if total_chars > 220:
-            raise DeckValidationError(
-                f"Slide {slide_no}: two-column total text ({total_chars} chars) exceeds 220 chars",
-                slide=slide_no,
-                rule="slide_text_budget",
-            )
         return
     if deck_allow_text_only and archetype is None and not slide.get("strict_density"):
         return
@@ -759,14 +731,7 @@ def enforce_strict_density_slide(
             slide=slide_no,
             rule="sentence_count",
         )
-    total_chars = 0
     for text, _ in rows:
-        if len(text) > 48:
-            raise DeckValidationError(
-                f"Slide {slide_no}: short sentence exceeds 48 chars ({len(text)} chars): '{text[:20]}...'",
-                slide=slide_no,
-                rule="sentence_length",
-            )
         if enforce_anti_label:
             bad_label = has_colon_prefix_label(text)
             if bad_label:
@@ -775,13 +740,6 @@ def enforce_strict_density_slide(
                     slide=slide_no,
                     rule="colon_label",
                 )
-        total_chars += len(text)
-    if total_chars > 120:
-        raise DeckValidationError(
-            f"Slide {slide_no}: detail body text ({total_chars} chars) exceeds 120 chars; drop redundant explanations",
-            slide=slide_no,
-            rule="slide_text_budget",
-        )
 
 
 def validate_deck(deck: dict[str, Any], source_dir: Path, *, daily_report: bool = False,

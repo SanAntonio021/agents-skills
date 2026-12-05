@@ -786,6 +786,12 @@ class RenderDeckTests(unittest.TestCase):
                                  "blocks": [{"type": "image", "path": str(bad_ns_svg)}]}]},
                     "invalid_image",
                 ),
+                (
+                    {"slides": [{"project": "P", "title": "正文几何溢出", "archetype": "dual-figure",
+                                 "blocks": [{"type": "image", "path": str(img)}, {"type": "image", "path": str(img)},
+                                            {"type": "text", "text": "这是一段故意写得很长以至于在双图底部文本框内按 18 pt 无法容纳的测试说明文字。" * 5}]}]},
+                    "body_overflow",
+                ),
             ]
             for idx, (payload, expected_rule) in enumerate(bad_cases):
                 path = root / f"bad_{idx}.json"
@@ -794,7 +800,7 @@ class RenderDeckTests(unittest.TestCase):
                 self.assertFalse(res["ok"], expected_rule)
                 self.assertEqual(res["errors"][0]["rule"], expected_rule)
 
-            # 4. Valid archetype deck (including comma-viewBox SVG) passes --validate-only without creating files
+            # 4. Valid archetype deck (including comma-viewBox SVG and a >48 raw-char ASCII-heavy sentence that fits at >=18 pt)
             good = root / "good.json"
             good.write_text(json.dumps({
                 "slides": [{
@@ -803,7 +809,10 @@ class RenderDeckTests(unittest.TestCase):
                     "summary": "带内平坦度优于 1.2 dB。",
                     "type": "result",
                     "archetype": "figure",
-                    "blocks": [{"type": "text", "text": "IF: -5 dBm，上午11：30 完成复测。"}, {"type": "image", "path": str(comma_svg), "caption": "频谱曲线"}],
+                    "blocks": [
+                        {"type": "text", "text": "IF: -5 dBm，1500–2400 MHz 方案在 40–55 dB 余量下最小载波间隔约 0.93–1.04 GHz，上午11：30 完成复测。"},
+                        {"type": "image", "path": str(comma_svg), "caption": "频谱曲线"},
+                    ],
                 }]
             }, ensure_ascii=False), encoding="utf-8")
             buf_ok = io.StringIO()

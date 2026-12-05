@@ -121,6 +121,12 @@ node <skill-dir>/scripts/discover-ccswitch-image-providers.js --provider-id <id>
 
 ### 2. 明确技术表达
 
+新建或重构系统框图前必读 [系统框图通用设计规范](references/system-diagram-design.md)。同任务内已读且内容未变时沿用。纯改字、调字号或局部样式沿用既有图。
+
+- 讨论复杂拓扑、结构仍有取舍或需整图重画时，先在对话里给 `text` 字符草图对齐实体、端口和流向，再按确认范围绘制。拓扑明确、已授权直接画时直接交付。
+- 异构配对端机分框。接口图画到每个外部端口能对应其功能通路，辅助源指向实际受驱动对象；共用双向口标清收发方向和相应频段或状态。
+- 从实际阅读宽度安排主线和支路，用导出图先核对读者能否看清实体、信号流向和端口归属，再查文字及走线。
+
 按需参考 [references/technical-contract.md](references/technical-contract.md)，从现有方案、提示词或记录中明确：
 
 - 必须表达的对象、模块、信号流和因果关系
@@ -137,7 +143,7 @@ node <skill-dir>/scripts/discover-ccswitch-image-providers.js --provider-id <id>
 
 #### 全流程系统图
 
-一张图同时表达端到端主路径、运行保障/控制关系或可选机制时，除技术合同外，读取 [references/full-flow-system-diagram.md](references/full-flow-system-diagram.md)。先逐项定义节点、分区、连线和视觉语义，再让模型出图；不要用一串看似合理的箭头代替已确认的系统关系。
+一张图同时表达端到端主路径、运行保障/控制关系或可选机制时，按 [系统框图通用设计规范第 8 节](references/system-diagram-design.md#8-端到端全流程与控制运维流专项) 定义节点、分区、连线与视觉语义。每条箭头对应一条已确认关系。
 
 - 主业务路径应是首要阅读线，箭头端点逐段对应已定义的源节点和目标节点。
 - 控制、运维、反馈和可选机制必须与主业务路径使用可区分的线型/颜色，并在图例中说明；可选关系不能被画成业务必经路径。
@@ -200,7 +206,18 @@ node <skill-dir>/scripts/discover-ccswitch-image-providers.js --provider-id <id>
 - 视觉风格和尺寸
 - 允许出现的准确标签
 
-全流程系统图还必须逐条复述已确认连线的源节点、目标节点、关系类型和图例语义；不要只写“清晰连接”或“合理布局”。
+需要为全流程系统图编写生图提示词时，逐条写清已确认连线的源节点、目标节点、关系类型和图例。将以下占位项替换为本图的技术内容。
+
+```text
+System-flow requirements:
+- Make <main path> the first readable path, with direct directed arrows for every adjacent pair.
+- Use <business visual semantics> only for the main business path.
+- Use <control visual semantics> only for these logical control or operations relationships: <source -> target list>.
+- Use <optional visual semantics> only for these optional relationships: <source -> target list>.
+- Place <control nodes> adjacent to their managed objects; no long perimeter routing and no floating arrowheads.
+- Include a compact legend that matches every visible line type.
+- Render only the approved labels exactly as written: <label list>.
+```
 
 图像模型不负责决定技术方案。禁止让模型自行补全关键技术路线、定量指标或系统能力。
 
@@ -283,7 +300,7 @@ node <skill-dir>/scripts/edit.js --image <source.png> --mask <mask.png> --prompt
 - 局部编辑后，遮罩外内容是否与原图一致；不应出现未经请求的背景、对象或构图变化
 - 按 PPT 实际显示尺寸检查边缘清晰度；细线、光束、文字和对象轮廓不能出现局部模糊、双边或不均匀光晕
 
-全流程系统图按 [references/full-flow-system-diagram.md](references/full-flow-system-diagram.md) 的整图和分区验收执行。文字重叠、裁切、悬空箭头、端点错误、图例与实际线型不一致，或控制/可选关系越界时，不能交付为最终图。局部问题优先做定向修正，并锁定已通过的主路径和无关区域；只有构图已无法表达技术关系时才重画整图。
+普通系统框图也按 [系统框图通用设计规范第 7 节](references/system-diagram-design.md#7-读者视角语义验收) 用实际导出图做盲看语义验收。端到端全流程图还要逐个核对具有独立语义的分区。文字重叠、裁切、悬空箭头、端点错误、图例与实际线型不一致，或控制/可选关系越界时，不能交付为最终图。局部问题优先做定向修正，并锁定已通过的主路径和无关区域；只有构图已无法表达技术关系时才重画整图。
 
 只要技术方案后来变化，就重新核对图片。文件名含 `final` 不能替代技术复核。
 

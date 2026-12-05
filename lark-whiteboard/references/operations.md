@@ -28,19 +28,23 @@ RAW 需要作为后续输入时，使用 `--output <file>` 保存。直接输出
 
 ```json
 {
-  "diagram": {"title": "发射链路"},
+  "diagram": {"title": "发射中频滤波与标定换接"},
   "nodes": [
-    {"id": "src", "type": "shape", "shape": "ellipse", "x": 60, "y": 80, "width": 180, "height": 90,
-     "text": "IF 信号源\n750 MBaud", "ports": [{"id": "out", "side": "right", "offset": 0.5}]},
-    {"id": "bpf", "type": "shape", "shape": "parallelogram", "x": 340, "y": 80, "width": 190, "height": 90,
-     "text": "BPF 98–105 GHz"},
-    {"id": "note", "type": "text", "x": 60, "y": 220, "width": 300, "height": 40, "text": "标定时换接"}
+    {"id": "src", "type": "shape", "shape": "ellipse", "x": 40, "y": 60, "width": 150, "height": 78,
+     "text": "IF 信号源\n2.4 GHz", "ports": [{"id": "out", "side": "right", "offset": 0.5}]},
+    {"id": "bpf", "type": "shape", "shape": "parallelogram", "x": 350, "y": 60, "width": 155, "height": 78,
+     "text": "BPF 2.3–2.5 GHz"},
+    {"id": "analyzer", "type": "shape", "shape": "rect", "x": 350, "y": 205, "width": 155, "height": 78,
+     "text": "频谱仪"}
   ],
-  "groups": [{"id": "tx", "label": "TX", "members": ["src", "bpf"]}],
+  "groups": [{"id": "tx", "label": "发射中频", "members": ["src", "bpf"]}],
   "connections": [
     {"id": "c1", "start_id": "src", "end_id": "bpf", "start_anchor": {"side": "right"},
-     "end_anchor": {"side": "left"}, "label": "8× LO", "shape": "straight",
-     "start_arrow": "none", "end_arrow": "line_arrow"}
+     "end_anchor": {"side": "left"}, "label": "正常：2.4 GHz", "shape": "straight",
+     "start_arrow": "none", "end_arrow": "line_arrow"},
+    {"id": "c2", "start_id": "src", "end_id": "analyzer", "start_anchor": {"side": "bottom"},
+     "end_anchor": {"side": "left"}, "label": "断开滤波器后换接", "shape": "straight",
+     "border_style": "dash", "start_arrow": "none", "end_arrow": "line_arrow"}
   ]
 }
 ```
@@ -122,7 +126,11 @@ python <skill>/scripts/whiteboard.py --request request.json --output-dir <new-ev
 
 `operations: []` 用于只读检查。每次运行创建独立后台标签，任务凭据只在内存中，正常完成后关闭自有标签。
 请求明确指定文档和画板，不支持模糊搜索目标或自动迁移独立文本框。`document_url` 支持同源的 `/docx/` 与 `/wiki/`；可选 `docx_token` 用于追加已知文档身份约束，不能替代 CLI fetch 核验。runner 每次打开或重开页面都读取请求和实际路由，核对两者对应同一 Docx、唯一目标画板及准确 `block_id`；结果的 `document_routes` 保留这些核验。
-编辑入口失败时，结果中的 `editor_entry` 按顺序记录文档模式控件识别、菜单选择和原生编辑器权限状态，便于区分入口未切换与实际权限拒绝。
+打开画板前静态预检整批操作名称、参数、有限数值、对象列表和删除撤销顺序。末步不合法时，前面各步也不提交。每步提交前再次执行 `inspect`，核对文档身份、对象类型、绑定、锁定成员和实际原生选择。先加标签再改格式等依赖关系按当时状态检查。仅调用当前指纹对应的已验证版本与操作。白名单不符时在写前拒绝，不自动接受新指纹或放宽白名单。新版锚点操作须先完成正式写入、保存、回读与重开验收，才可加入该版本白名单。
+
+后台页资源未就绪时，用一次后台截图推动首帧渲染，再继续等待，不激活窗口。嵌入预览的 `canEdit=false` 不能代替最终权限核验。资源就绪后，识别唯一可见、文字为“编辑”的 `docs-mode-switch` 按钮，后台点击并选择唯一可见、文字为“编辑 可编辑文档”的菜单项。菜单已存在但在视口外时，只补一次后台截图后继续读取。菜单点击传输超时，在剩余期限内只读核查一次当前状态，不重放点击。按钮缺失或歧义时保留一次原生进入及权限核验，无权限或状态无法确认时停止写入。原生进入只调用一次，随后可在剩余时间内短暂轮询确认实际模式与权限。加载、截图、模式切换与原生进入共用 `--timeout` 配置的同一截止时间。
+
+编辑入口失败时，结果中的 `editor_entry` 按顺序记录文档模式控件识别、菜单选择和原生编辑器权限状态，便于区分入口未切换与实际权限拒绝。日志也记录各观察节点的累计耗时及相邻节点间隔。
 
 | kind | 参数 |
 |---|---|
@@ -161,7 +169,7 @@ python <skill>/scripts/whiteboard.py --request request.json --output-dir <new-ev
 组合 ID 由编辑器分配，禁止预猜。需要组合后移动时，先完成组合调用并读取新 ID，再发下一次请求。
 新建组合明确选择的连线，其所有已绑定端点也必须在同一步选择集合内；单端绑定检查其已绑定一端，双游离线仍可组合。原生Group会排除跨选择边界的线，写前检查据实拦截，不能以服务端创建了部分成员组合当作原请求完成。
 独立文字保留文本框身份，可以改字、字号、字色、移动和尺寸；不自动迁入形状。连线不支持填充色；没有标签时须先添加标签才能改标签字色。
-已有一层组合的成员可以沿用 text / font / style / caption / caption_format / caption_position / arrow / line_type / path / curve_point / move / resize，直接提供成员 ID。未改成员的世界位置、属性及成员关系保持；父组只有经过成员几何核验的包围框变化可放行。同一步不能把组合及成员同时加入 ids，不能在组内增加或删除成员；旋转组或含旋转成员的组、复杂嵌套先拒绝写入。锚点刷新仍限两端均绑定的线，并在任何事务前核对实际需要临时移动的端点和关联锁定对象。
+已有一层组合的成员可以沿用 text / font / style / caption / caption_format / caption_position / arrow / line_type / path / curve_point / move / resize，直接提供成员 ID。未改成员的世界位置、属性及成员关系保持；父组只有经过成员几何核验的包围框变化可放行。移动组合时逐个核对成员的世界坐标位移。新增、改接、锚点调整及移动、尺寸或排列影响到的绑定线，独立计算实际附着点，在保存和重开后逐一核对。同一步不能把组合及成员同时加入 ids，不能在组内增加或删除成员；旋转组或含旋转成员的组、复杂嵌套先拒绝写入。锚点刷新仍限两端均绑定的线，并在任何事务前核对实际需要临时移动的端点和关联锁定对象。
 独立文字改字或字号时，原生编辑器可能按内容调整高度；验收仅对此放行目标文本框高度，仍保护原点、宽度、其他格式和无关对象。尺寸操作使用固定尺寸并核对指定宽高。
 
 箭头取值：`none`、`line_arrow`、`triangle_arrow`、`empty_triangle_arrow`、`circle_arrow`、`empty_circle_arrow`、`diamond_arrow`、`empty_diamond_arrow`、`single_arrow`、`multi_arrow`、`exact_single_arrow`、`zero_or_single_arrow`、`single_or_multi_arrow`、`zero_or_multi_arrow`、`x_arrow`。
@@ -206,9 +214,9 @@ runner 点击页面真实存在的该目录链接，再滚动到准确画板块�
 }
 ```
 
-- 新增连线可以引用已有模块；`connect` 会先追加一条游离线，再由原生编辑器绑定两端。`reconnect` 只改指定端点，未指定端和已有锚点保持。
+- 新增连线可以引用已有模块；`connect` 会先追加一条游离线，再由原生编辑器绑定两端。`reconnect` 先将请求端点与保留端点合并核对，最终为自连接时在写前拒绝。正常改接先解除旧绑定，再绑定新目标并核对旧连接索引已清理。未指定端及已有锚点保持。
 - 换标签用 `caption` 改写原连线的标签，不删除旧线、不新建独立文本框，因此中间态不会断链。
-- 删除前必须先读取对象关系和 `delete_ids`；绑定线会随模块级联删除。如果计划只是更换标签，不把旧线放入删除集合。
+- 删除前读取对象关系并列全 `delete_ids`，包含将随模块级联删除的全部绑定线和子对象。实际级联范围与请求不符时停手。完整级联集合也不能移除保留组的成员，已明确授权的整组删除可以执行。换标签时不把旧线放入删除集合。
 - 当前 CLI 没有直接改已有节点 `z_index` 的接口；原生编辑入口已支持 `bring_to_front` / `send_to_back`（置顶/置底）和 `bring_forward` / `send_backward`（上移/下移一层）。先核对当前接口兼容性，再按对象 ID 操作和回读层序；不能通过整板覆盖或重放已确认结果来规避接口失败。
 - 数据层绑定正确不代表画面能看到连线。外框不透明填充、标签位置和遮挡必须用实际预览确认；必要时调整填充、尺寸、位置或已支持的结构属性，再重新回读和看图。
 - 每次局部编辑完成后核对节点 ID、两端绑定、锚点和 `z_index`，再实际打开最新预览。不能把 inspect 的成功、RAW 的绑定 ID 或 `visual_status:needs_review` 单独当作完成。
@@ -219,16 +227,17 @@ runner 点击页面真实存在的该目录链接，再滚动到准确画板块�
 `save_status` 为 not_written / unknown / confirmed，`verification_status` 为 pending / passed / failed，`failure_phase` 指出失败环节。提交前拒绝是 not_written + failed；响应丢失或保存回读超时是 unknown + failed；保存已确认而保护或重开失败是 confirmed + failed；必要数据验收全部完成才是 confirmed + passed。删除等待紧接撤销重开验收期间暂为 pending。
 `visual_status` 仍独立记录图像是否可审。`pages` 和 `cleanup_receipts` 记录每次自有页面与换页/关闭回执，凭据不落盘；关闭超时按未知关闭状态报告，不能把 task 终态当成页面必已关闭。
 `save_evidence` 记录内容调用前的 `save_fence` 及保存时的 `native_save` 回执：本次有可见变化时原生 `applied_version` 须推进，所有本地及有序待发队列须清空，processing/offline 为 false，保存状态完成。多事务先后入队时也不能仅凭旧 seq/savedSeq 相等判定保存；无变化操作仍须等待已入队事务完成。
-raw 缺省或截断的字段变化由 `native_persistence` 记录独立新页见证；此时原写入页继续保留，保存状态先为 unknown，新页读到完整新值后才为 confirmed。新页仍是旧值时 `failure_phase:native_persistence`，不重放修改、不以组框缓存解释差异。只读见证页的关闭回执单列，关闭失败不能撤销已经取得的保存事实。
+raw 缺省或截断的字段变化由 `native_persistence` 记录独立新页见证，包括 `caption_format` 的 `width` 与换行模式、小数字号、曲线控制点、透明度及实际端点等需要完整原生证据的属性。此时原写入页继续保留，保存状态先为 unknown，新页读到完整新值后才为 confirmed。新页仍是旧值时 `failure_phase:native_persistence`，不重放修改、不以组框缓存解释差异。只读见证页的关闭回执单列，关闭失败不能撤销已经取得的保存事实。
 步骤也覆盖该步开始前的读取失败；删除已确认而紧接撤销读取失败时，删除保留 confirmed，延后验收改为 failed，撤销另有 not_written 失败记录。独立见证页的 `cleanup_errors` 和 `witness_cleanup_errors` 单列收尾及本地结果文件错误；保存事实保留。结果文件写入失败以 `report_write_status:failed` 报告，调用方标准输出含完整 `report`，不能因文件丢失掩盖已执行步骤。
 初始化失败同样在调用输出的 `report` 中给出本次原因和 not_written；未生成本次结果文件时 `result:null`，不覆盖既有目录或引用旧报告。报告无法写入仍返回原失败，退出码为1。
 保存稳定时间在未保存或服务端暂未就绪时重新计算，但总超时不延长。读取、分块传输和提交后轮询按本阶段剩余预算执行，返回后再次检查截止；新页见证沿用原保存截止。预览核对同一内容、保存序号、视口和实际像素比例；视口变化重新采样，内容变化停止观察。同RGB透明度修正也把目标标签纳入可见范围检查；PNG半透明像素按白底实际可见颜色判断，原图不加工。
-一层组的 `group_cache_normalizations` 记录服务端父包围框与原生完整成员推导框的差异；不表示旧缓存已经更新。成员 ID、成员关系和其他组字段继续严格保护。`raw_exceptions` 仅列已取得真实证据的具体序列化差异。
+一层组的 `group_cache_normalizations` 记录服务端父包围框与原生完整成员推导框的差异。仅在原生父矩形与同次完整成员可见包围框一致时接受缓存归一化，旧缓存可能仍未更新。成员 ID、成员关系和其他组字段继续严格保护。`raw_exceptions` 仅列已取得真实证据的具体序列化差异。
 重开时服务端可能才更新这四个缓存字段；只有完整成员和其他组属性严格不变、最新值与原生完整成员范围相符时，才在 `server_group_cache_catchup` 记录延迟更新。其他变化仍视为冲突。
 追加入口将新节点的相对层序映射到现有根对象的最高层之后，结果给出 `append_layer_assignment`，保存回读再核对实际层号；原对象层号仍须完全保持。
+追加在写前检查完整原生构造，只提交一次，随后有界只读回查。重开后导出完整 raw 核对新旧对象，查验新增对象的实际透明度、实际端点和请求中的画面检查项。
 `--append-raw` 写前检查当前构造的字段名称、类型、有限几何与角度、文字格式、形状与线型、单标签及边缘绑定。不支持未知字段、组成员构造、重复的绑定与绝对位置表示、自连接或新对象透明色；独立 `text_shape` 可不带 style。新增对象按真实ID映射比较所有请求raw字段，服务端补标签缺省不能改变显式格式；`appended_raw_exceptions` 仅记录已实证RGB大小写和合法标签缺省，`reopen_raw` 及其保护记录对应重开后的完整导出。画面入口失败单独给 visual unavailable，不改变已通过的数据验收。
 新增形状必须取得 border/fill 透明度，有文字时另需 text；独立文字需 text；连线需 border，有非空标签时另需 text。要求分量完整且为1，其他返回分量仍须不透明；空标签不强求 text。缺失证据判验收失败，不重复追加，也不改已确认保存的事实。
-未知写入结果不自动重试；重新读取确认真实状态后，只补尚未执行的修改。
+未知写入结果不自动重试；重新读取确认真实状态后，只补尚未执行的修改。发现用户或协作者同时修改时停止冲突步骤，以最新回读为准。无法可靠探测其他标签或协作者，不能宣称独占，也不枚举或关闭用户页面。首次编辑可能规范化水平线高度，组合或删除可能重新编号图层。非目标差异只按已实证的具体规则逐项解释，其他差异继续按冲突处理。
 无模板建线分两阶段。`connect-receipt-*.json` 保存幂等标识及 prepared / not_started / result_unknown 状态，区分本地准备或CLI未启动、已启动和未知结果；`connect-appended-*.json` 保存已回读的新线ID。若后续绑定失败，只对该ID补绑定，不能重建同一条线。已确认追加后的绑定写前拒绝仍保留该线的 confirmed 保存事实。
 原始快照提供恢复依据，但恢复也应以最新状态逐对象处理，不能自动把旧快照整板覆盖回去。
 若页面被保留以等待保存，不另开重复写入；保留标签不等于保存已成功。

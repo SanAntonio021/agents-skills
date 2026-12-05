@@ -2,22 +2,22 @@
   "accepted_distributions": [
     {
       "codeload": {
-        "members": 1351,
-        "sha256": "094be28f50af290f3d4172bb7fd1c1ed0bcfa589b3dd5f132649f431bfae3586",
-        "size": 53350490
+        "members": 1353,
+        "sha256": "9eea4fe4e4939544eea8dd763647ae32807c8094048cd139e15e37c6022a80a1",
+        "size": 53358677
       },
       "distribution_manifest": {
-        "bytes": 46040256,
-        "files": 1082,
-        "sha256": "307acf8cdcb659517e04a6a34fcfda639500e383403785c5d25dc6cdd06d4275"
+        "bytes": 46066022,
+        "files": 1084,
+        "sha256": "a9481d3d94f76b46edc3deef0fca0a9930bbbf0bac8361d164567414a7c57ef6"
       },
-      "fork_commit": "602af8bc3474fdfa9802699adb3aaccd6f9864f5",
-      "release_tag": "v6.10.0-ccswitch.1",
+      "fork_commit": "1ae61400f023960b5c1ad2cbbfcbe3a7cab5793f",
+      "release_tag": "v6.10.1-ccswitch.1",
       "role": "stable",
       "upstream": {
-        "commit": "d8f704bc8c1552d53a8769b55d1eecd22c782042",
+        "commit": "ecc52633e52b010b42cc74264500d5b8aadf170b",
         "repository": "https://github.com/hugohe3/ppt-master",
-        "version": "6.10.0"
+        "version": "6.10.1"
       }
     }
   ],

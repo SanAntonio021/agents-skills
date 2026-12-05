@@ -195,10 +195,10 @@ python <skill>/scripts/whiteboard.py --request request.json --output-dir <new-ev
 `#RRGGBB` 按不透明主题色编码，独立 Opacity 属性不变。每步还核对原生渲染 alpha；颜色和新增线必须重开核对，并检查实际图像。RGB 字符串相同但对象透明不算完成。
 曲线形状微调用 `curve_point`，既可处理绑定曲线，也可处理游离曲线。只读 inspect 的 `curve_handles` 按连线 ID 返回 `segment` 和 `turning` 的实际画布坐标；先据此选择手柄，再指定目标经过点，例如 `{"kind":"curve_point","id":"<curve-id>","point":{"x":410,"y":110}}`。再次调用默认移动已有的第一个经过点；需新增第二个点时明确指定 segment 和对应 index，不能把两个 Bezier 控制点当成经过点。
 CLI raw 导出曲线经过点但省略 Bezier 控制向量；曲线控制点变化先由独立新页见证完整点列及首末点，确认保存后再关闭原写入页并执行普通重开验收。直接给游离四点曲线改两个控制向量会丢失 edited 状态，而人工拖动会写入可保存的经过点。`path` 保留原有两端绑定限制，游离曲线用 `curve_point`；一层组合内仍按成员 ID 调用并保护父组和其他成员。
-目标画板不是文档首屏第一个画板时，请求必须提供 `section_id`（已有目录标题块 ID）和 `block_id`（画板文档块 ID）。缺少时 runner 只等待页面上第一个画板容器，长文档中目标画板未懒加载，初始加载会以 `WAIT_TIMEOUT` 失败；在画板前插入较多正文后原本可用的请求也会出现此情况。
-runner 点击页面真实存在的该目录链接，再滚动到准确画板块。二者不代替 `whiteboard_token`，进入后仍核对画板和文档身份。
-目录链接或目标块不存在时停止，不跳到相似章节、不改整板覆盖。
-长文档在后台标签页中加载较慢，目录链接、画板块和画布容器可能几十秒后才出现。这三处等待按 15 秒分片，在 `--timeout` 的加载期限内继续等待；只在 Proxy 明确返回 `WAIT_TIMEOUT` 时重试，其他错误立即停止。文档模式切换前等待页面加载完成也沿用同一期限。遇到 `initial_load` 阶段因等待超时失败时，先把 `--timeout` 调大（如 600～900 秒）再重试，不改用整板覆盖。结果中 `pages[].load_wait_attempts` 记录重试过的环节和次数，`editor_entry` 的 `ready_wait_ms` 记录等待加载完成的耗时。Proxy 返回 HTTP 错误使运行结束时，结果另带 `http_status`、`proxy_error_code` 和 `proxy_endpoint`（仅接口名），用来区分等待超时、自有标签页已不存在（`TARGET_NOT_FOUND`）等原因；这类失败按 `save_status` 判断是否已写入，再从最新 raw 只补未完成的操作。
+短文档或目标画板位于文档前部、首屏即可加载时（哪怕文档中有多个画板），请求只传 `block_id`（画板文档块 ID）、不要传 `section_id`：只传 `block_id` 时 runner 直接等待准确画板块并滚动到视口中央，而飞书短文档默认折叠左侧目录栏，页面不存在 `a[href="#<section_id>"]` 目录链接，传 `section_id` 会在 `outline_link` 一直等到超时失败。
+仅当长文档中目标画板位于首屏之外、需要借助目录跳转触发懒加载时（例如长文档后半章节，或在画板前插入大量正文后超出初始加载范围、只传 `block_id` 报 `board_block` 等待超时），才同时提供 `section_id`（已有目录标题块 ID）与 `block_id`。两者都缺少时 runner 只等待页面上第一个画板容器，多画板或长文档场景容易定位错画板或超时。
+传入 `section_id` 时 runner 点击页面真实存在的该目录链接触发懒加载，再滚动到准确画板块。二者不代替 `whiteboard_token`，进入后仍核对画板和文档身份；目录链接或目标块不存在时停止，不跳到相似章节、不改整板覆盖。
+长文档在后台标签页中加载较慢，目录链接、画板块和画布容器可能几十秒后才出现。这三处等待按 15 秒分片，在 `--timeout` 的加载期限内继续等待；只在 Proxy 明确返回 `WAIT_TIMEOUT` 时重试，其他错误立即停止。文档模式切换前等待页面加载完成也沿用同一期限。遇到 `initial_load` 阶段等待超时失败时，先看报错和 `pages[].load_wait_attempts` 落在哪一环：卡在 `outline_link` 且目标在短文档或目录栏折叠时，去掉 `section_id` 只留 `block_id` 重试；长文档卡在 `board_block` 且未传 `section_id` 时，补传对应章节的 `section_id`；定位参数无误仅页面加载偏慢时，再把 `--timeout` 调大（如 600～900 秒）重试，不改用整板覆盖。结果中 `pages[].load_wait_attempts` 记录重试过的环节和次数，`editor_entry` 的 `ready_wait_ms` 记录等待加载完成的耗时。Proxy 返回 HTTP 错误使运行结束时，结果另带 `http_status`、`proxy_error_code` 和 `proxy_endpoint`（仅接口名），用来区分等待超时、自有标签页已不存在（`TARGET_NOT_FOUND`）等原因；这类失败按 `save_status` 判断是否已写入，再从最新 raw 只补未完成的操作。
 
 ## 已有图的局部结构编辑
 

@@ -815,6 +815,7 @@ def strip_injected_instruction_block(text: str) -> str:
 def strip_host_wrappers(text: str) -> str:
     """Remove known desktop transport wrappers while keeping the real request."""
     text = strip_injected_instruction_block(text)
+    text = strip_t3_context_wrappers(text)
     lowered = text.lower()
     if lowered.lstrip().startswith("# files mentioned by the user:"):
         marker = re.search(r"(?im)^\s*## my request:\s*$", text)
@@ -989,6 +990,11 @@ def add_candidates(
         if key in excluded:
             continue
         skill = inventory[key]
+        skill_hosts = {
+            host for loc in skill.locations for host in loc.get("active_hosts", [])
+        }
+        if skill_hosts and message.host not in skill_hosts:
+            continue
         score, terms = match
         positive_terms = [
             term for term in terms if not term_is_negated(matching_text, term)
@@ -1095,6 +1101,32 @@ def decode_antigravity_arg(value: Any) -> str:
     return value
 
 
+T3_NON_USER_PROMPT_RE = re.compile(
+    r"\A\s*(?:\[T3 Code:[^\r\n]*\bnot (?:from )?the user\b[^\r\n]*\]|Delegated task )"
+)
+
+
+def is_t3_non_user_prompt(text: str) -> bool:
+    cleaned = re.sub(
+        r"<t3_code_instructions>.*?</t3_code_instructions>", "", text, flags=re.DOTALL
+    )
+    return bool(T3_NON_USER_PROMPT_RE.search(cleaned))
+
+
+def strip_t3_context_wrappers(text: str) -> str:
+    text = re.sub(
+        r"<t3_code_instructions>.*?</t3_code_instructions>", "", text, flags=re.DOTALL
+    )
+    text = re.sub(
+        r"<assistant_citations\b[^>]*>.*?</assistant_citations>", "", text, flags=re.DOTALL
+    )
+    text = re.sub(r"<t3_context\b[^>]*>.*?</t3_context>", "", text, flags=re.DOTALL)
+    if re.match(r"\s*Context handoff \([^)\r\n]+\):", text):
+        parts = re.split(r"(?:\r?\n){2,}User message:\r?\n", text, maxsplit=1)
+        text = parts[1] if len(parts) == 2 else ""
+    return text
+
+
 def extract_antigravity_user_text(content: str) -> str:
     text = re.sub(
         r"<t3_code_instructions>.*?</t3_code_instructions>", "", content, flags=re.DOTALL
@@ -1103,11 +1135,11 @@ def extract_antigravity_user_text(content: str) -> str:
         text = re.sub(rf"<{tag}>.*?</{tag}>", "", text, flags=re.DOTALL)
     match = re.search(r"<user_request>(.*?)</user_request>", text, flags=re.DOTALL)
     if match:
-        return match.group(1).strip()
+        return strip_t3_context_wrappers(match.group(1)).strip()
     upper = re.search(r"<USER_REQUEST>(.*?)</USER_REQUEST>", text, flags=re.DOTALL)
     if upper:
         text = upper.group(1)
-    return text.strip()
+    return strip_t3_context_wrappers(text).strip()
 
 
 def antigravity_generic_failed(tool_name: str, row: dict[str, Any]) -> bool:
@@ -1250,9 +1282,7 @@ def scan_antigravity_history(
                         continue
                     is_explicit_human = (
                         row.get("source") == "USER_EXPLICIT"
-                        and not user_text.lstrip().startswith(
-                            ("[T3 Code: the agent in T3 thread", "Delegated task ")
-                        )
+                        and not is_t3_non_user_prompt(user_text)
                     )
                     user_messages.append(
                         (
@@ -1768,7 +1798,7 @@ def scan_codex_history(
                 # human request to infer missing skills from. Keep counting
                 # explicit calls and actual reads above; omit only its
                 # generated prompt from missed-use candidate screening.
-                if not session_subagent:
+                if not session_subagent and not is_t3_non_user_prompt(message.text):
                     add_candidates(message, inventory, matcher, explicit, candidates, args)
 
             for request_id, timestamp, command, source, item, matched_keys in command_events:
@@ -1813,12 +1843,13 @@ def claude_user_record_is_internal(row: dict[str, Any], text: str) -> bool:
     return normalized.startswith("Base directory for this skill:")
 
 
-def claude_host_generated_prompt(row: dict[str, Any]) -> bool:
+def claude_host_generated_prompt(row: dict[str, Any], text: str = "") -> bool:
     origin = row.get("origin")
     return (
         row.get("isCompactSummary") is True
         or (isinstance(origin, dict) and origin.get("kind") == "task-notification")
         or (row.get("isSidechain") is True and bool(row.get("agentId")))
+        or is_t3_non_user_prompt(text)
     )
 
 
@@ -1937,7 +1968,7 @@ def scan_claude_history(
                         )
                         # Keep the transcript node for attributing real Skill calls. Only
                         # user-authored prompts can provide evidence of a missed call.
-                        if not claude_host_generated_prompt(row) and timestamp_in_window(
+                        if not claude_host_generated_prompt(row, text_value) and timestamp_in_window(
                             timestamp, window, warnings, source, target="Claude user record"
                         ):
                             candidate_users_in_window.add(user_key)

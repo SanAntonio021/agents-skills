@@ -1326,5 +1326,95 @@ class AuditSkillUsageTests(unittest.TestCase):
         self.assertEqual(estimate["estimated_excluded_skills"], [])
 
 
+    def test_t3_wrappers_and_non_user_headers_are_excluded_from_missed_use(self) -> None:
+        self.make_skill(self.skills_a, "t3-alpha", "t3-alpha", "处理飞书多维表格与架构评审。")
+        self.make_skill(self.skills_a, "t3-beta", "t3-beta", "处理网页访问与浏览器操作。")
+        self.write_jsonl(
+            self.claude / "delegated.jsonl",
+            [
+                {
+                    "type": "user",
+                    "uuid": "u-delegated",
+                    "sessionId": "s-claude",
+                    "timestamp": "2026-01-02T03:00:00Z",
+                    "message": {
+                        "role": "user",
+                        "content": '[T3 Code: the agent in T3 thread "t-1" sent this message, not the user.]\n\n请审查飞书多维表格方案。',
+                    },
+                },
+                {
+                    "type": "user",
+                    "uuid": "u-human",
+                    "sessionId": "s-claude",
+                    "timestamp": "2026-01-02T03:05:00Z",
+                    "message": {
+                        "role": "user",
+                        "content": "请帮我处理飞书多维表格架构评审。",
+                    },
+                },
+            ],
+        )
+        agy_root = self.root / "agy-t3"
+        logs_dir = agy_root / "conv-1" / ".system_generated" / "logs"
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        self.write_jsonl(
+            logs_dir / "transcript_full.jsonl",
+            [
+                {
+                    "step_index": 0,
+                    "source": "USER_EXPLICIT",
+                    "type": "USER_INPUT",
+                    "status": "DONE",
+                    "created_at": "2026-01-02T04:00:00Z",
+                    "content": (
+                        "<user_request>Context handoff (full_thread_summary):\n"
+                        "Earlier turn discussed 处理飞书多维表格与架构评审 and 处理网页访问与浏览器操作.\n\n"
+                        "User message:\n好的，收到。\n"
+                        "<assistant_citations>处理网页访问与浏览器操作</assistant_citations>"
+                        "<t3_context version=\"1\">处理飞书多维表格与架构评审</t3_context>"
+                        "</user_request>"
+                    ),
+                }
+            ],
+        )
+        self.write_jsonl(self.codex / "sample.jsonl", [])
+        self.write_jsonl(self.telemetry / "sample.jsonl", [])
+        summary = self.run_audit("--agy-sessions-root", str(agy_root))
+        missed = [m for m in summary["classifications"]["疑似漏用"] if m["skill"] in {"t3-alpha", "t3-beta"}]
+        self.assertEqual(len(missed), 1)
+        self.assertEqual(missed[0]["host"], "claude")
+        self.assertEqual(missed[0]["skill"], "t3-alpha")
+
+    def test_inactive_host_skill_not_reported_as_missed_use_on_other_host(self) -> None:
+        inventory = {
+            "zotero-sync": AUDIT.SkillInfo(
+                key="zotero-sync",
+                name="zotero-sync",
+                descriptions={"处理飞书多维表格与架构评审。"},
+                locations=[{"root_id": "claude-runtime", "path": "zotero-sync/SKILL.md", "active_hosts": ["claude"]}],
+            )
+        }
+        AUDIT.build_trigger_terms(inventory)
+        matcher = AUDIT.TriggerMatcher(inventory)
+        candidates = AUDIT.CandidateCollector(50)
+        args = AUDIT.parse_args(["--reports-root", str(self.reports), "--date", "2026-01-03"])
+        msg_agy = AUDIT.MessageRecord(
+            host="agy", session_id="s1", timestamp="2026-01-02T05:00:00Z",
+            text="请帮我处理飞书多维表格架构评审。",
+            source={"root_id": "agy-t3", "path": "p", "line": 1},
+            message_id="m1", request_id="r1",
+        )
+        AUDIT.add_candidates(msg_agy, inventory, matcher, set(), candidates, args)
+        self.assertEqual(candidates.items(), [])
+        msg_claude = AUDIT.MessageRecord(
+            host="claude", session_id="s2", timestamp="2026-01-02T05:01:00Z",
+            text="请帮我处理飞书多维表格架构评审。",
+            source={"root_id": "claude-runtime", "path": "p2", "line": 1},
+            message_id="m2", request_id="r2",
+        )
+        AUDIT.add_candidates(msg_claude, inventory, matcher, set(), candidates, args)
+        self.assertEqual(len(candidates.items()), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

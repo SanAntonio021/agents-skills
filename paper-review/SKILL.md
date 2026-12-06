@@ -41,7 +41,7 @@ description: >-
 
 外部同行评审不使用 `A/B/C` 停稿结论，也不输出作者侧 `pre_submission_review`。先核对审稿授权、会务的 AI/保密政策、实际评分说明和可用材料；政策不允许 AI 辅助或尚未确认时，在读取或分析未公开稿件前停止。默认只在本地处理稿件，不把未公开内容、公式或可识别片段发送到搜索引擎或其他外部服务。
 
-外部同行评审默认先生成中文审阅稿。用户确认评分和技术意见后，才把已确认内容译成英文；翻译阶段保持评分、事实、意见数量和严重程度不变，不重新开启技术评审。需要网页提交时，在完整英文记录之外再生成无 LaTeX、无段内硬换行的粘贴版。可复制并按会务字段调整的骨架位于：
+外部同行评审默认先生成中文审阅稿。用户确认评分和技术意见后，才把已确认内容译成英文；翻译阶段保持评分、事实、意见数量和严重程度不变，不重新开启技术评审。需要网页提交时，在完整英文记录之外再生成无 LaTeX、无段内硬换行的粘贴版。多栏会议评审表可复制并按会务字段调整骨架，期刊自由文本审稿（如 ScholarOne）按 [references/external-peer-review.md](references/external-peer-review.md) 默认采用统一编号短条：
 
 - [assets/external-review-zh-template.md](assets/external-review-zh-template.md)
 - [assets/external-review-en-template.md](assets/external-review-en-template.md)

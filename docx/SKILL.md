@@ -189,7 +189,7 @@ tool; use a trustworthy available file library or existing tool instead of block
 
 ## Creating with docx-js — gotchas
 
-`docx` is preinstalled — do not run `npm install` first; write the script and `require('docx')` directly. Only if that require fails: `npm install docx`. The model knows the API; these are the footguns:
+`docx` is preinstalled — do not run `npm install` first; write the script and `require('docx')` directly. If a script running outside the project (for example in a system temp directory) fails to resolve the global `docx` package, set `NODE_PATH` to `npm root -g` first; only run `npm install docx` if the package is genuinely absent. The model knows the API; these are the footguns:
 
 - **Page size defaults to A4.** For US Letter set `page: { size: { width: 12240, height: 15840 } }` (DXA; 1440 = 1″).
 - **Landscape:** pass portrait dimensions and `orientation: PageOrientation.LANDSCAPE` — docx-js swaps width/height internally.
@@ -215,8 +215,12 @@ Get-ChildItem page-*.png   # inspect affected pages; all pages for a new full do
 ```
 
 On Windows, `scripts/office/soffice.py` is a thin compatibility adapter. It accepts the limited
-conversion command above and delegates all LibreOffice launch, queue, profile, and process management
-to the public `libreoffice-runner`; do not call `soffice` directly.
+conversion command above (plus optional `--work-root <short local temp dir>`) and delegates all
+LibreOffice launch, queue, profile, and process management to the public `libreoffice-runner`; do
+not call `soffice` directly. When the default `TEMP` path exceeds 63 UTF-16 code units (for example
+a nested harness temp directory), `libreoffice-runner` fails closed with `work_root_too_long` —
+pass `--work-root <short local temp dir>` (or invoke `libreoffice-runner` directly with
+`--work-root`) pointing to a shallow local temp directory outside project folders.
 
 For comparable evidence, Word and LibreOffice renders use the existing Poppler
 command (`pdftoppm -r 150 -png -aa yes -aaVector yes`) and PNG output. Do not

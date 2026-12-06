@@ -1,7 +1,7 @@
 """
 Windows-safe LibreOffice adapter: delegates conversion to libreoffice-runner.
 
-Only supports: [--headless] --convert-to <filter> [--outdir <dir>] <source>
+Only supports: [--headless] --convert-to <filter> [--outdir <dir>] [--work-root <dir>] <source>
 
 Unsupported argv shapes return structured failures without starting LibreOffice.
 This is a limited-compatibility adapter, NOT a full drop-in for subprocess.run().
@@ -117,7 +117,7 @@ def run_soffice(args, **kwargs) -> subprocess.CompletedProcess:
     if isinstance(parse_result, str):
         return _adapter_failure(args, "unsupported_invocation", parse_result, kwargs)
 
-    source_str, convert_to, outdir = parse_result
+    source_str, convert_to, outdir, work_root = parse_result
 
     # Determine output path from filter extension
     ext = convert_to.split(":")[0].lstrip(".")
@@ -135,6 +135,7 @@ def run_soffice(args, **kwargs) -> subprocess.CompletedProcess:
         output=output_path,
         run_timeout=run_timeout,
         convert_to=convert_to if operation == "convert" else None,
+        work_root=Path(work_root) if work_root else None,
     )
 
     report = run(request)
@@ -190,13 +191,15 @@ def run_soffice(args, **kwargs) -> subprocess.CompletedProcess:
 
 def _parse_argv(args: list) -> "tuple | str":
     """
-    Parse: [--headless] --convert-to <filter> [--outdir <dir>] <source>
-    Returns (source, convert_to, outdir) or an error message string.
+    Parse: [--headless] --convert-to <filter> [--outdir <dir>] [--work-root <dir>] <source>
+    Returns (source, convert_to, outdir, work_root) or an error message string.
     """
     seen_convert_to = False
     convert_to = None
     seen_outdir = False
     outdir = None
+    seen_work_root = False
+    work_root = None
     seen_headless = False
     sources = []
 
@@ -239,6 +242,20 @@ def _parse_argv(args: list) -> "tuple | str":
             seen_outdir = True
             i += 2
             continue
+        if tok == "--work-root":
+            if seen_work_root:
+                return "--work-root appears more than once"
+            if i + 1 >= len(args):
+                return "--work-root requires a value"
+            val = str(args[i + 1])
+            if not val.strip():
+                return "--work-root value must not be empty"
+            if val.startswith("-"):
+                return "--work-root requires a value, not another option"
+            work_root = val
+            seen_work_root = True
+            i += 2
+            continue
         if tok.startswith("-env:UserInstallation"):
             return "unsupported: -env:UserInstallation is managed by the runner"
         if tok.startswith("--accept"):
@@ -261,7 +278,7 @@ def _parse_argv(args: list) -> "tuple | str":
     if not sources[0]:
         return "source file argument must not be empty"
 
-    return (sources[0], convert_to, outdir)
+    return (sources[0], convert_to, outdir, work_root)
 
 
 def _adapter_failure(

@@ -351,6 +351,37 @@ class TestStrictArgumentAndKwargValidation(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn(b"invalid_timeout", result.stderr)
 
+    def test_work_root_forwarded_to_run_request(self):
+        report = _mock_report(ok=True)
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "doc.docx"
+            src.write_bytes(b"PK")
+            wr = Path(td) / "lo"
+            with patch.object(_mod, "run", return_value=report) as mock_run:
+                result = run_soffice(
+                    ["--headless", "--work-root", str(wr), "--convert-to", "pdf", str(src)],
+                    capture_output=True,
+                )
+        self.assertEqual(result.returncode, 0)
+        req = mock_run.call_args[0][0]
+        self.assertEqual(req.work_root, wr)
+
+    def test_work_root_validation_fails_closed(self):
+        bad_invocations = [
+            ["--convert-to", "pdf", "--work-root", "", "input.docx"],
+            ["--convert-to", "pdf", "--work-root", "   ", "input.docx"],
+            ["--convert-to", "pdf", "--work-root", "--headless", "input.docx"],
+            ["--convert-to", "pdf", "--work-root", "a", "--work-root", "b", "input.docx"],
+            ["--convert-to", "pdf", "input.docx", "--work-root"],
+        ]
+        for argv in bad_invocations:
+            with self.subTest(argv=argv):
+                with patch.object(_mod, "run") as mock_run:
+                    result = run_soffice(argv, capture_output=True)
+                mock_run.assert_not_called()
+                self.assertEqual(result.returncode, 2)
+                self.assertIn(b"unsupported_invocation", result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

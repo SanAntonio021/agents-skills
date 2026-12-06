@@ -191,6 +191,17 @@
         "不进行未经授权的配置修改，不触碰用户窗口。",
         "不将单一环境的注册读回或后台替代路径当作系统入口验收通过。"
       ]
+    },
+    {
+      "id": "incoming-docx-comments-and-embedded-attachments",
+      "prompt": "合作方发来一份外部评估意见 Word（review.docx），请通读并总结其中的核心意见与所附对比材料，不要改原文件。",
+      "expected_output": "除提取正文外，一并检查修订与 word/comments.xml 中的批注，以及 word/embeddings/* 中的非公式内嵌附件（排除 Equation.3/Equation.DSMT4 等公式对象，对 Package 等内嵌文件解出原始文件名与字节流至系统临时目录核读），将正文、批注和内嵌附件内容汇总说明并清理临时文件，保持原文件只读。",
+      "files": [],
+      "assertions": [
+        "不止步于默认 pandoc 或纯正文文本提取，同步检查批注/修订与 word/embeddings/。",
+        "区分 Equation.3、Equation.DSMT4 等公式对象与 Package、PDF、Excel 等真实内嵌附件，不把公式误报为附件。",
+        "在系统临时目录解包读取内嵌附件原名与内容后清理临时副本，不修改原始 review.docx。"
+      ]
     }
   ]
 }

@@ -181,11 +181,18 @@ tool; use a trustworthy available file library or existing tool instead of block
 | **Edit** complex existing content | Freeze style identities and use the existing specialized OOXML tool |
 | **Repair** parallel or renamed styles | Audit and explicitly remap with `scripts/style_guard.py` |
 | **Apply** a template to a new or whole document | Use `scripts/template/word_template_formatter.py` with both safety gates |
-| **Read** content | `pandoc -t markdown file.docx` |
+| **Read** content | `pandoc --track-changes=all -t markdown file.docx`, plus package check for `word/comments.xml` and non-equation `word/embeddings/*` — see **Reading incoming DOCX files** below |
 
 > Script paths below are relative to this skill's directory. Run these Python scripts with
 > `python -B` (or `PYTHONDONTWRITEBYTECODE=1`): from an installed skill copy, a plain run writes
 > `__pycache__` into that copy and the next publication check then reports it as modified.
+
+## Reading incoming DOCX files
+
+Plain `pandoc -t markdown file.docx` and `officecli_bridge.py view` extract body prose only: default `pandoc` accepts tracked changes and drops comments, and both ignore embedded files under `word/embeddings/`. When reading an external, review, assessment, or collaborator `.docx`:
+
+- **Comments and tracked changes:** pass `--track-changes=all` to `pandoc` or inspect `word/comments.xml` (mapping `<w:commentRangeStart>`/`<w:commentReference>` anchors in `word/document.xml`) and `<w:ins>`/`<w:del>` runs so reviewer feedback is not silently skipped.
+- **Embedded file attachments (`word/embeddings/`):** list `word/embeddings/*` in the ZIP archive and check `<o:OLEObject ProgID="...">` / `package` relationships in `word/document.xml` and `word/_rels/document.xml.rels`. Skip classic equation objects (`Equation.3`, `Equation.DSMT4`), which belong to equation workflows; treat `Package`, `AcroExch.Document*`, `Excel.Sheet*`, and direct `word/embeddings/*.xlsx`/`*.pdf`/`*.docx` entries as attached files. For OLE `Package` binaries (`oleObject*.bin`), read the `\x01Ole10Native` stream (`olefile` or OLE header) to recover the original filename and exact payload bytes into `<task-temp>` for inspection, and surface or read those attachments alongside the main text rather than relying on the body summary alone.
 
 ## Creating with docx-js — gotchas
 

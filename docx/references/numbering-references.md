@@ -65,7 +65,9 @@ categories for figures, tables and equations. Preserve valid field codes, existi
 identities, chapter/appendix sequences and formatting. New bookmarks have stable unique identities,
 stay inside one paragraph and wrap only the number span; they must not protect unrelated adjacent
 paragraphs from later prose edits. Keep caption wording outside the number field, with readable
-cached results and copied run formatting.
+cached results and copied run formatting. Paragraph-initial prose mentions (such as
+`Figure 1 shows ...`, `图 1 示出...`, or `表 1 中，...`) are treated as body `REF` references rather
+than `SEQ` caption targets.
 
 Native refresh supports one narrow nested-field shape: a `PAGEREF` that is a direct child in the
 result of a `TOC` field. The parent must be unlocked; the child must have a plain textual result and

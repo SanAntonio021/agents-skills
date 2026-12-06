@@ -408,6 +408,61 @@ def test_explicit_range_endpoint_labels_both_get_references():
     assert texts(prepared) == texts(original)
 
 
+@pytest.mark.parametrize(
+    "prose,caption,expected_refs",
+    [
+        ("图 1 示出系统组成，图 2 示出节点内部连接。", ("图 1 系统架构", "图 2 节点内部连接"), 2),
+        ("表 1 中，“固定模式”指不调整调制编码等级。", ("表 1 仿真场景配置",), 1),
+        ("表 2 中将本方案与对照方案进行比较：", ("表 2 性能指标对比",), 1),
+        ("图 1 中的实线箭头表示业务流向。", ("图 1 数据通路结构",), 1),
+        ("表 1 列出各跳链路的关键参数。", ("表 1 链路参数",), 1),
+        ("表 1 汇总了各场景的吞吐量指标。", ("表 1 吞吐量结果",), 1),
+        ("图 1 为系统总体框图，包含发射端与接收端。", ("图 1 系统总体框图",), 1),
+        ("Table 1 lists the simulation parameters.", ("Table 1 Simulation parameters",), 1),
+        ("Figure 2 summarizes the switching workflow.", ("Figure 2 Switching workflow",), 1),
+    ],
+)
+def test_paragraph_initial_prose_mentions_convert_as_references_not_captions(prose, caption, expected_refs):
+    document = Document()
+    document.add_paragraph(prose)
+    for item in caption:
+        document.add_paragraph(item)
+    original = package(document)
+    prepared, counts = refs.prepare_package(original)
+    assert counts == {"converted_targets": len(caption), "converted_references": expected_refs}
+    assert texts(prepared) == texts(original)
+    inventory = refs.Inventory(prepared)
+    inventory.require_safe()
+    assert len([f for f in inventory.fields if f.kind == "SEQ"]) == len(caption)
+    assert len([f for f in inventory.fields if f.kind == "REF"]) == expected_refs
+    for t_node in root_of(prepared).iter(W + "t"):
+        val = t_node.text or ""
+        if val[:1].isspace() or val[-1:].isspace():
+            assert t_node.get(SPACE) == "preserve"
+
+
+@pytest.mark.parametrize(
+    "caption,reference",
+    [
+        ("图 2 中频多子带交错合分路结构", "参见图 2。"),
+        ("图 3 中断恢复时间对比，含保护间隔", "参见图 3。"),
+        ("图 1 显示模块框图，含驱动电路", "参见图 1。"),
+        ("表 2 比较器静态参数，温度：25℃", "参见表 2。"),
+        ("表 1 统计结果，单位：dB", "参见表 1。"),
+        ("表 1 说明与符号定义", "参见表 1。"),
+        ("Table 1 List of simulation parameters", "See Table 1."),
+    ],
+)
+def test_noun_phrase_captions_with_ambiguous_prefixes_stay_targets(caption, reference):
+    document = Document()
+    document.add_paragraph(caption)
+    document.add_paragraph(reference)
+    original = package(document)
+    prepared, counts = refs.prepare_package(original)
+    assert counts == {"converted_targets": 1, "converted_references": 1}
+    assert texts(prepared) == texts(original)
+
+
 @pytest.mark.parametrize("simple", [False, True])
 @pytest.mark.parametrize("kind", ["SEQ Figure", "STYLEREF Heading1", "REF ExistingFigure", "PAGEREF ExistingFigure"])
 def test_locked_internal_fields_fail_closed(simple, kind):

@@ -33,6 +33,17 @@ NUMBER = r'(?:[A-Za-z]\.)?\d+(?:[.\-]\d+)*[A-Za-z]?'
 LABEL = r'(?:Figure|Fig\.|Table|Equation|Eq\.|图|表|公式|式)'
 REFERENCE = re.compile(rf'(?P<label>{LABEL})\s*[（(]?(?P<number>{NUMBER})[）)]?', re.I)
 CAPTION = re.compile(rf'^(?P<label>Figure|Fig\.|Table|图|表)\s*(?P<number>{NUMBER})(?=\s|[：:])', re.I)
+PROSE_TAIL = re.compile(
+    r'\s*(?:'
+    r'shows?\b|gives?\b|illustrates?\b|presents?\b|depicts?\b|'
+    r'summarizes\b|lists\b|compares\b|describes\b|'
+    r'给出|所示|所列|表示|展示|示出|列出|表明|'
+    r'(?:说明|描述|反映|汇总|统计|比较|对比|显示|记录)了|'
+    r'(?:为|是)(?=.*[，。；：.])|'
+    r'中(?=[，,：:]|[的各将列给显采使把对按](?=.*[，。；：,.;:]))'
+    r')',
+    re.I,
+)
 EQUATION = re.compile(rf'[（(](?P<number>{NUMBER})[）)]\s*$')
 
 
@@ -472,6 +483,8 @@ def replace_span(paragraph, start, end, code, cache, bookmark=None, bookmark_id=
     prefix = (first.text or '')[:start - involved[0][0]]
     suffix = (involved[-1][2].text or '')[end - involved[-1][0]:]
     first.text = prefix
+    if prefix[:1].isspace() or prefix[-1:].isspace():
+        first.set(XML_SPACE, 'preserve')
     for _, _, node in involved[1:]:
         node.text = ''
     nodes = field_nodes(code, cache, props)
@@ -515,7 +528,7 @@ def candidates(inv):
             if not match and any(True for _ in p.iter(M + 'oMath')):
                 match, kind = EQUATION.search(text), 'equation'
             if match:
-                if re.match(r'\s*(?:shows?\b|gives?\b|illustrates?\b|presents?\b|depicts?\b|给出|所示|表示|展示)', text[match.end():], re.I):
+                if PROSE_TAIL.match(text[match.end():]):
                     continue
                 start, end = match.span('number')
                 nodes = [n for a, b, n in spans if a < end and b > start]

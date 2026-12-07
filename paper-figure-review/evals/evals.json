@@ -177,6 +177,11 @@
       "id": "pptx-schematic-format-only-after-human-edit",
       "prompt": "我已经在 PowerPoint 里把 fig_tx_v01.pptx 的位置手调完并保存了，不要改任何框和文字的位置，只帮我把全图字体统一成 Times New Roman 8.5 pt、所有有边框的框和连线线宽统一成 0.8 pt、连线箭头统一成 stealth，输出到新版本 fig_tx_v02.pptx，保留里面的上下标和无边框标注。",
       "expected_output": "先对 fig_tx_v01.pptx 运行 scripts/pptx_paper_schematic.py inspect 确认对象和原稿哈希，再用 format 输出到新文件 fig_tx_v02.pptx（绝不覆盖原稿或重画整页）；显式按筛选条件分别指定 text、stroke 和 arrow，逐 run 保留粗斜体与上下标相对比例，不给无边框文本框补线；核验 geometry_invariance_verified=true 且源文件哈希未变，最后复用 pptx 校验和 PowerPoint 原生导出目检改字号后无文字溢出或遮挡。"
+    },
+    {
+      "id": "chinese-acceptance-report-data-figures",
+      "prompt": "我要把 6 组外场测试原始波形和解调结果画成中文结题验收测试报告里的入稿图（功率谱和星座图共 12 张），后面直接贴进 Word。目前还没定具体样式，帮我规划并重画。",
+      "expected_output": "按中文工程与测试验收报告数据图口径处理：中文用宋体（SimSun）、全部英文/数字/单位/公式用 Times New Roman（核对导出图无无衬线或 DejaVu 回退），300 DPI 白底、四边实框与向内刻度；不在画布顶部写总标题，改在配套 README 或 figure_index.md 中提供可直接复制的推荐 Word 图题；图内只展示客观实测数据和测试表要求的核心字段，不加“判定：符合”等结论角标或正文未定义的额外诊断指标；因为需要批量重画多张图且用户尚未定版样式，先出 1 张代表图确认字体、标注密度和版式后再批量生成全部 12 张。"
     }
   ]
 }

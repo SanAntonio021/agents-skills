@@ -316,6 +316,8 @@ remain distinct identities.
 
 ## Editing existing documents
 
+Before writing back to an existing `.docx` on Windows, do not rely solely on checking `~$<full-filename>`: Microsoft Word replaces the first two characters of longer filenames with `~$` (for example, `report_draft_v01.docx` creates `~$port_draft_v01.docx`), and WPS uses its own lock conventions. Check matching `~$*` lock files in the same directory or perform an exclusive non-destructive write-open probe before modifying; if the file is open, stop and ask the user to close it instead of overwriting or failing mid-write.
+
 ### Fast paragraph updates
 
 Use the fixed `scripts/edit_paragraphs.py` tool for whole-paragraph replacement, insertion before or
@@ -438,6 +440,8 @@ image selection and wording checks also read [Figure integration](references/fig
 
 **Tracked changes:** when redlining, validate with `--author "<the name you redlined under>"` (needs `--original`) — it reports any text you changed without a `<w:ins>`/`<w:del>` around it, which is easy to do by accident and invisible in the accepted view. Wrap runs in `<w:ins>`/`<w:del>` with `w:id`, `w:author`, `w:date` attributes. Inside `<w:del>`, the text element is `<w:delText>`, not `<w:t>`. A deleted paragraph mark (`<w:pPr><w:rPr><w:del w:id=".." w:author=".." w:date=".."/></w:rPr></w:pPr>`) means "merge this paragraph into the next" — so deleting a paragraph outright is that plus a `<w:del>` around every run. The `<w:del/>` must come before the rPr's other children; their order is schema-enforced.
 
+When redlining an external or collaborator `.docx` that already contains comments or bookmarks (such as `_GoBack`), keep existing `<w:commentRangeStart>`/`<w:commentRangeEnd>`/`<w:commentReference>` markers and bookmarks at their original anchor positions outside new `<w:ins>`/`<w:del>` wrappers. Beyond `validate.py --author`, verify that simulating "Reject All Changes" restores the original paragraph text, original comments, and original anchor positions verbatim (`validate.py --author` checks untracked text edits, not shifted anchors or altered existing comments).
+
 To produce a clean copy with all tracked changes accepted: `python -B scripts/accept_changes.py in.docx out.docx`.
 
 Accepting a deleted paragraph mark should join that paragraph to the one below it, so a paragraph whose runs are *all* deleted vanishes. Word does this; `accept_changes.py` and `pandoc --track-changes=accept` don't always. Both fail the same way — they strip the deleted text but leave the emptied paragraph behind, which reads as a stray empty bullet when it was auto-numbered:
@@ -461,6 +465,8 @@ python -B scripts/comment.py contract.docx "This cap is too low" -o annotated.do
 ```
 
 The script writes `comments.xml`, `commentsExtended.xml`, `commentsIds.xml`, `commentsExtensible.xml`, the relationships, and the content-type overrides. Comment IDs are auto-assigned. It then prints the `<w:commentRangeStart>`/`<w:commentRangeEnd>`/`<w:commentReference>` snippet to add to `word/document.xml` so the comment anchors to specific text — until you place those markers, the comment exists but is not visible.
+
+Place threaded reply markers (`--parent`) strictly inside the parent comment's anchor range so Word attaches the reply to that thread. When editing an existing `<w:comment>` in `word/comments.xml` changes its `<w:p>` count, update the corresponding `w15:paraId` in `word/commentsExtended.xml` to match that comment's last `<w:p>`'s `w14:paraId`.
 
 ## Dependencies
 

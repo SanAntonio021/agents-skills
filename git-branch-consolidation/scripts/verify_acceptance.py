@@ -651,7 +651,10 @@ def main() -> None:
     record("single-default-worktree", one_root_worktree, worktrees)
 
     stash = decode(git(repo, "stash", "list", "--format=%gd%x09%H").stdout).strip()
-    record("stash-empty", not stash, stash)
+    stash_ref_proc = git(repo, "rev-parse", "--verify", "--quiet", "refs/stash", check=False)
+    stash_ref = decode(stash_ref_proc.stdout).strip() if stash_ref_proc.returncode == 0 else ""
+    stash_detail = {"stashList": stash, "stashRef": stash_ref} if stash_ref else stash
+    record("stash-empty", (not stash) and (not stash_ref), stash_detail)
     status = git(repo, "status", "--porcelain=v1", "--untracked-files=all", "-z").stdout
     policy = working_tree_policy(repo, snapshot, protected, expected, arguments.integration_records, status)
     record("working-tree-clean", policy["ok"], policy)

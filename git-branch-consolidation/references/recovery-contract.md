@@ -21,7 +21,7 @@
 | 本地 refs | 所有 refs、heads、remote tracking refs、tags |
 | 根 HEAD | symbolic ref 和 40 位 SHA |
 | worktrees | porcelain 清单、路径、HEAD、branch、locked/prunable 状态 |
-| stash | selector、commit SHA、subject，保持原顺序 |
+| stash | `git stash list` 的 selector、commit SHA、subject（保持原顺序），以及 `git rev-parse --verify refs/stash` 直接核查出的孤立 `refs/stash` 提交（防止 reflog 为空时漏检） |
 | reflog | commit SHA、完整 selector、subject |
 | index | ls-files --stage 的 NUL 输出、staged binary patch |
 | 工作树 | unstaged binary patch、当前 tracked 字节、untracked payload |
@@ -162,6 +162,13 @@ map 使用 `schemaVersion: 1` 和 `entries` 数组；每项包含 `parentWorktre
 
 首版只支持一层独立嵌套仓库。属于同一个 common Git 目录的 checkout 按 linked worktree 处理，不伪装成独立子仓库。父恢复将子状态放回对应新目录，核验子 refs、index 和 payload；父收口不合并、推送或删除子仓库分支。
 
+### 定向恢复包与失效 worktree 登记
+
+当仓库同时挂有大量无关 ignored 本地工具/运行库/上游镜像或忽略目录内的嵌套 `.git`（本次仅收口分支与主工作区、原位保留这些 ignored 目录），或存在目标目录已缺失的 `prunable` worktree 登记导致整仓 `capture_recovery.py` 阻塞时，可采用定向双份恢复包（同样须主/镜像两份逐文件 SHA-256 一致，并在独立目录通过 bundle verify、`fsck --full`、受保护提交可读性与根工作区脏文件字节重放）：
+
+- **必须全量封存**：全部本地 refs（含 `refs/heads/*`、`refs/remotes/*`、`refs/tags/*`、孤立 `refs/stash` 及第三方保留引用如 `refs/t3/*`）、live remote heads/tags、全部可读 reflog 提交、所有 worktree（含 `prunable` 登记）的 HEAD、`.git/worktrees/<name>` 失效管理目录、`config`/`info/exclude`/`hooks`、根工作区 `ls-files --stage`、`status`、staged/unstaged 二进制补丁与全部脏/未跟踪文件当前字节。
+- **定向清理与边界**：对齐根工作区时使用 `git reset --mixed <final-sha>` 保全盘上原字节，不用 `reset --hard` 或 `clean`；移除失效 `prunable` 登记前核验其 `HEAD`、`gitdir` 指向路径确已不存在且无重解析点，只删该精确管理目录，不跑全局 `git worktree prune`。最终验收回执写明定向封包范围、未动用的无关 ignored 目录、明确保留的 worktree 例外及同盘备份边界。
+
 ## 4. backup refs
 
 临时 refs 固定在：
@@ -294,12 +301,12 @@ push 返回失败或结果不明时，先读取准确远端 ref：等于预期�
 本地删除顺序固定为：
 
 1. 再次拉取或只读证明 live remote 最终状态；
-2. 根工作树检出默认分支并对齐最终 SHA；
-3. 对辅助 worktree 逐项验证 frozen HEAD、branch、status、index 和 payload；
+2. 根工作树检出默认分支并对齐最终 SHA（需保全磁盘原字节时用 `git reset --mixed <final-sha>`，避免 `reset --hard` 与 `clean`）；
+3. 对辅助 worktree 逐项验证 frozen HEAD、branch、status、index 和 payload；目标目录已缺失的 `prunable` 登记先保全其 HEAD 与管理目录，核验目标确已不存在后仅删除该精确管理目录，不跑全局 `git worktree prune`；
 4. 有效源码、stash 和未提交改动已集成；辅助 worktree 中的不可重建数据有可直接使用的存续副本并核对内容，不以双恢复包替代正常数据交付，再移除冻结清单内的 exact roots；
 5. 使用不带 --force 的 worktree remove；
-6. 删除已验证 tip 的本地辅助 branches；
-7. stash 列表与冻结快照一致时从大索引到小索引 drop，或一次 clear；
+6. 删除已验证 tip 的本地辅助 branches（优先用 `git update-ref -d <ref> <frozen-sha>`）；
+7. 同时核查 `git stash list` 与 `git rev-parse --verify refs/stash`：普通列表与冻结快照一致时从大索引到小索引 drop 或一次 clear；reflog 为空导致的孤立 `refs/stash` 确认覆盖后用 `git update-ref -d refs/stash <frozen-sha>` 删除；
 8. 删除当前 stamp 的 backup refs；
 9. 保留所有 tags、双份恢复包和隔离恢复仓库。
 

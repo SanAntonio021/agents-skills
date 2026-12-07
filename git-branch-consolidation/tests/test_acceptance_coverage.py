@@ -137,3 +137,47 @@ class IntegrationAcceptanceTests(TemporaryGitCase):
         remote = git(repo, "ls-remote", "origin", "refs/heads/feature", "refs/heads/second").stdout
         self.assertIn(later + "\trefs/heads/feature", remote)
         self.assertIn(feature + "\trefs/heads/second", remote)
+
+    def test_orphan_refs_stash_without_reflog_is_captured_and_enforced(self):
+        repo, _, _, primary, mirror = self.prepare()
+        write(repo / "tracked.txt", "orphan stash change\n")
+        git(repo, "stash", "push", "-m", "orphan stash")
+        stash_sha = git(repo, "rev-parse", "--verify", "refs/stash").stdout.strip()
+        # Simulate an orphan refs/stash whose reflog was cleared so `git stash list` returns empty.
+        stash_log = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-path", "logs/refs/stash").stdout.strip())
+        if stash_log.exists():
+            stash_log.unlink()
+        self.assertEqual(git(repo, "stash", "list").stdout.strip(), "")
+        self.assertEqual(git(repo, "rev-parse", "--verify", "refs/stash").stdout.strip(), stash_sha)
+
+        captured = self.capture(repo, primary, mirror, stamp="orphan-stash")
+        self.assertEqual(captured.returncode, 0, captured.stdout + captured.stderr)
+        protected = json.loads((primary / "snapshot" / "protected-objects.json").read_text(encoding="utf-8"))
+        self.assertIn(stash_sha, protected["stashCommits"])
+        self.assertEqual(protected["stashRef"], stash_sha)
+
+        # Before integrating the orphan stash, integration check must fail.
+        res_before, rep_before = self.check(repo, primary, "--check-integration-only")
+        self.assertEqual(res_before.returncode, 1)
+        self.assertTrue(any(not c["ok"] and c["name"].startswith(f"integrated:stash:{stash_sha}:") for c in rep_before["checks"]))
+
+        # Integrate the orphan stash content and push main, but keep orphan refs/stash -> stash-empty must fail.
+        git(repo, "cherry-pick", "--no-commit", "-m", "1", stash_sha)
+        git(repo, "commit", "-m", "integrate orphan stash")
+        git(repo, "push", "origin", "main")
+        # Remove temporary backup refs so final acceptance checks reflect refs/stash cleanly.
+        for line in git(repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/backup/branch-consolidation/").stdout.splitlines():
+            if line.strip():
+                ref, oid = line.split(" ", 1)
+                git(repo, "update-ref", "-d", ref, oid)
+        res_stash, rep_stash = self.check(repo, primary)
+        self.assertEqual(res_stash.returncode, 1)
+        stash_check = next(c for c in rep_stash["checks"] if c["name"] == "stash-empty")
+        self.assertFalse(stash_check["ok"])
+        self.assertEqual(stash_check["detail"]["stashRef"], stash_sha)
+
+        # Removing refs/stash with exact old-OID guard allows final acceptance to pass.
+        git(repo, "update-ref", "-d", "refs/stash", stash_sha)
+        res_ok, rep_ok = self.check(repo, primary)
+        self.assertEqual(res_ok.returncode, 0, rep_ok)
+        self.assertTrue(next(c for c in rep_ok["checks"] if c["name"] == "stash-empty")["ok"])

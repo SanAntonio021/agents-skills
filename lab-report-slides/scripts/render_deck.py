@@ -771,14 +771,19 @@ def validate_deck(deck: dict[str, Any], source_dir: Path, *, daily_report: bool 
                 slide=slide_no,
                 rule="template_unsupported_field",
             )
+        if "overview_start_index" in slide and "overview_items" not in slide:
+            raise DeckValidationError("overview_start_index requires overview_items on an overview slide", slide=slide_no, rule="overview_items")
         if "overview_items" in slide:
             items = slide["overview_items"]
             if slide.get("type") != "overview" or slide.get("blocks") or slide.get("body"):
                 raise DeckValidationError("overview_items requires an overview slide without blocks or body", slide=slide_no, rule="overview_items")
             if not isinstance(items, list) or not items:
                 raise DeckValidationError("overview_items requires a nonempty list", slide=slide_no, rule="overview_items")
+            start_index = slide.get("overview_start_index", 1)
+            if isinstance(start_index, bool) or not isinstance(start_index, int) or start_index < 1:
+                raise DeckValidationError("overview_start_index must be a positive integer", slide=slide_no, rule="overview_items")
             slide["blocks"] = []
-            for number, item in enumerate(items, 1):
+            for number, item in enumerate(items, start_index):
                 if not isinstance(item, dict) or not isinstance(item.get("lead"), str) or not item["lead"].strip():
                     raise DeckValidationError("Each overview item requires a nonempty lead", slide=slide_no, rule="overview_items")
                 detail = item.get("text", "")

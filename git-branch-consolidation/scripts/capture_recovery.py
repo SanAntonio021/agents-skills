@@ -110,6 +110,15 @@ def local_refs(repo, prefix: str, excluded_prefix: str | None = None) -> dict[st
     return dict(sorted(refs.items()))
 
 
+def stash_ref_sha(repo) -> str | None:
+    """Detect refs/stash directly so an orphan stash with an empty reflog is never missed."""
+    process = git(repo, "rev-parse", "--verify", "--quiet", "refs/stash", check=False)
+    if process.returncode != 0:
+        return None
+    sha = decode(process.stdout).strip()
+    return sha or None
+
+
 def live_remote(repo, remote: str) -> dict:
     heads = parse_ref_lines(git(repo, "ls-remote", remote, "refs/heads/*").stdout)
     tags = parse_ref_lines(git(repo, "ls-remote", remote, "refs/tags/*").stdout)
@@ -721,6 +730,7 @@ def full_snapshot(repo: Path, remote: str, refbase: str, dispositions: dict, nes
         "refs": local_refs(repo, "refs", excluded_prefix=refbase),
         "worktreesRaw": decode(worktrees_raw),
         "stash": decode(git(repo, "stash", "list", "--format=%gd%x09%H%x09%gs").stdout),
+        "stashRef": stash_ref_sha(repo),
         "reflog": decode(filtered_reflog(repo, refbase)),
         "config": decode(git(repo, "config", "--list", "--show-origin").stdout),
         "gitLayout": inspect_layout(repo, discover_worktrees(repo, worktrees_raw)),
@@ -907,6 +917,7 @@ def main() -> None:
     remote_tracking = local_refs(repo, "refs/remotes")
     local_tags = local_refs(repo, "refs/tags")
     stash_raw = git(repo, "stash", "list", "--format=%gd%x09%H%x09%gs").stdout
+    stash_ref = stash_ref_sha(repo)
     reflog_raw = filtered_reflog(repo, refbase)
     root_symbolic_process = git(repo, "symbolic-ref", "-q", "HEAD", check=False)
     root_symbolic = decode(root_symbolic_process.stdout).strip() if root_symbolic_process.returncode == 0 else None
@@ -946,6 +957,8 @@ def main() -> None:
         if line:
             _, sha, _ = (line.split("\t", 2) + ["", ""])[:3]
             stash_commits.append(sha)
+    if stash_ref and stash_ref not in stash_commits:
+        stash_commits.append(stash_ref)
     reflog_commits = []
     for line in decode(reflog_raw).splitlines():
         if line:
@@ -984,6 +997,7 @@ def main() -> None:
             "liveRemoteTags": live_before["tags"],
             "worktrees": worktrees,
             "stashCommits": sorted(set(stash_commits)),
+            "stashRef": stash_ref,
             "reflogCommits": sorted(set(reflog_commits)),
         },
     )
@@ -1059,6 +1073,8 @@ def main() -> None:
         raise RuntimeError("Registered worktrees changed before package sealing")
     if git(repo, "stash", "list", "--format=%gd%x09%H%x09%gs").stdout != stash_raw:
         raise RuntimeError("Stash changed before package sealing")
+    if stash_ref_sha(repo) != stash_ref:
+        raise RuntimeError("Stash ref changed before package sealing")
     if filtered_reflog(repo, refbase) != reflog_raw:
         raise RuntimeError("Reflog changed before package sealing")
     if git(repo, "config", "--list", "--show-origin").stdout != config_snapshot:

@@ -41,7 +41,7 @@ compatibility: Git 2.39+, Python 3.10+; Windows PowerShell examples require Powe
 3. 按现有协作方式确认已知 Git 写入者、会改工作树的任务/IDE 和自动化已结束或交接；单次进程快照不能代替协调。
 4. 区分单向备份与双向同步。正常单向备份仅因客户端运行、正在上传或暂停状态未知，不阻断收口；双向覆盖风险、真实回写或并发 Git 写入则阻断受影响的封包、集成或删除步骤。记录模式、监控范围及实际干扰证据，不自动暂停或强停客户端，暂停也不是冻结的唯一门槛。
 5. 检查活动 merge、rebase、cherry-pick、revert、bisect、sequencer、unmerged index，以及子模块、LFS、稀疏检出或特殊 index 标志等普通快照未必覆盖的状态。先核对其内容能否保全；不能证明时保留现场，仅阻塞依赖它的封包或清理，不擅自重置，也不为此新建一套处理引擎。
-6. 按恢复合同采集快照，两次间隔至少 2 秒；比较 live remote heads/tags、全部本地 refs、HEAD、reflog、stash、worktrees、index 和受保护 payload。已确认的纯可重建 ignored 缓存只比较根元数据及重建依据，不遍历其内部文件。两次一致不能覆盖已知写入者尚未交接的事实。
+6. 按恢复合同采集快照，两次间隔至少 2 秒；比较 live remote heads/tags、全部本地 refs（含 `refs/stash` 孤立引用及工具自维护引用如 `refs/t3/*`）、HEAD、reflog、stash、worktrees、index 和受保护 payload。已确认的纯可重建 ignored 缓存只比较根元数据及重建依据，不遍历其内部文件。两次一致不能覆盖已知写入者尚未交接的事实。
 
 冻结之后允许本流程预期的临时 backup refs 和集成 worktree 变化。其他 ref、受保护文件、index、worktree 或 remote 漂移使相关快照失效；纯忽略缓存内部变化按上述例外处理，客户端上传进度不算仓库漂移。
 
@@ -72,7 +72,7 @@ git -C <worktree> status --porcelain=v1 --untracked-files=normal --ignored=match
 python <skill>\scripts\capture_recovery.py --repo <repo> --remote <remote> --primary <primary-package> --mirror <mirror-package> --stamp <safe-unique-stamp> --ignored-disposition <ignored-disposition.json>
 ~~~
 
-即使没有 ignored 内容，也可以省略最后一个参数。嵌套独立仓库必须先单独封包和验证，再用 --nested-recovery-map 登记其准确路径与包摘要；父包嵌入已验证的子包，不替子仓库合并、推送或删除分支。同一 common Git 目录的 checkout 按 linked worktree 核对。未登记嵌套仓库仍拒绝封包，首版仅支持一层组合。
+即使没有 ignored 内容，也可以省略最后一个参数。嵌套独立仓库必须先单独封包和验证，再用 --nested-recovery-map 登记其准确路径与包摘要；父包嵌入已验证的子包，不替子仓库合并、推送或删除分支。同一 common Git 目录的 checkout 按 linked worktree 核对。未登记嵌套仓库仍拒绝封包，首版仅支持一层组合。当大型工作区挂有大量无关 ignored 本地目录/忽略内嵌套仓库（本次仅收口分支与主工作区、不动这些目录），或存在目标目录已缺失的 `prunable` worktree 登记导致整仓捕获受阻时，按 [定向恢复包与失效 worktree 登记](references/recovery-contract.md#定向恢复包与失效-worktree-登记) 制作双份定向恢复包并完成隔离重放，不强行整仓复制无关大目录，也不执行全局 `git worktree prune`。
 
 脚本会：
 
@@ -151,10 +151,10 @@ git push --atomic --force-with-lease=refs/heads/<branch-a>:<frozen-a-40-sha> --f
 
 远端确认只剩默认分支后，才清理本地：
 
-1. 根工作树切到默认分支并快进到最终 SHA。
-2. 每个辅助 worktree 先核对路径、HEAD、dirty 状态和恢复清单，确认有效工作已集成、不可重建数据已有可直接使用的存续副本；只移除清单中的 exact 路径，再用不带 --force 的 git worktree remove。
-3. 只删除有效改动已归并且仍处于冻结 SHA 的本地分支。禁止通配符批量猜测。
-4. stash 的 staged、unstaged、untracked 改动均已归并，且当前列表与冻结清单逐字一致时，按索引从大到小 drop，或一次 clear；不一致就停止。
+1. 根工作树切到默认分支并对齐最终 SHA（工作区文件已与目标一致或需保全盘上原字节时，用 `git reset --mixed <final-sha>` 而非 `reset --hard` / `clean`）。
+2. 每个辅助 worktree 先核对路径、HEAD、dirty 状态和恢复清单，确认有效工作已集成、不可重建数据已有可直接使用的存续副本；只移除清单中的 exact 路径，再用不带 --force 的 git worktree remove。目标目录已缺失的 `prunable` 登记先在恢复包保全其 HEAD 与 `.git/worktrees/<name>` 管理目录，复核 `gitdir` 指向确实不存在的目标后，仅移除该精确管理目录，不用全局 `git worktree prune`。
+3. 只删除有效改动已归并且仍处于冻结 SHA 的本地分支（优先带旧 OID 校验的 `git update-ref -d <ref> <frozen-sha>`）。禁止通配符批量猜测。
+4. stash 须同时核查 `git stash list` 与 `git rev-parse --verify refs/stash`：普通列表条目归并且与冻结清单逐字一致时按索引从大到小 drop 或 clear；reflog 为空导致的孤立 `refs/stash` 确认封存并覆盖后，用 `git update-ref -d refs/stash <frozen-sha>` 精准清理。不一致就停止。
 5. 删除本次 refs/backup/branch-consolidation/&lt;stamp&gt;/ 临时 refs。保留 tags、两份恢复包和隔离恢复仓库。
 
 ## 8. 最终验收与备份状态复核

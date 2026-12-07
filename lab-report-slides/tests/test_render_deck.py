@@ -822,6 +822,62 @@ class RenderDeckTests(unittest.TestCase):
             self.assertTrue(ok_payload["ok"])
             self.assertEqual(ok_payload["errors"], [])
 
+    def test_overview_start_index_continuation_and_validation(self) -> None:
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            deck_path = root / "overview_cont.json"
+            deck_path.write_text(json.dumps({
+                "title": "今日工作汇报",
+                "allow_text_only": True,
+                "slides": [
+                    {
+                        "type": "overview",
+                        "title": "今日工作总览",
+                        "font_sizes": {"body": 22},
+                        "overview_items": [
+                            {"lead": "项目一", "text": "完成第一项实测。"},
+                            {"lead": "项目二", "text": "完成第二项预算。"},
+                            {"lead": "项目三", "text": "完成第三项联调。"},
+                        ],
+                    },
+                    {
+                        "type": "overview",
+                        "title": "今日工作总览（续）",
+                        "font_sizes": {"body": 22},
+                        "overview_start_index": 4,
+                        "overview_items": [
+                            {"lead": "项目四", "text": "完成第四项修订。"},
+                            {"lead": "项目五", "text": "完成第五项核对。"},
+                        ],
+                    },
+                ],
+            }, ensure_ascii=False), encoding="utf-8")
+            validated = render_deck.validate_deck(
+                json.loads(deck_path.read_text(encoding="utf-8")),
+                root,
+                daily_report=True,
+                require_archetype=True,
+            )
+            cont_blocks = validated[1]["blocks"]
+            self.assertEqual(cont_blocks[0]["bold_prefix"], "4. 项目四：")
+            self.assertEqual(cont_blocks[1]["bold_prefix"], "5. 项目五：")
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(render_deck.main(["--deck", str(deck_path), "--validate-only", "--daily-report"]), 0)
+            self.assertTrue(json.loads(buf.getvalue())["ok"])
+
+            for bad_slide in [
+                {"type": "overview", "title": "续页", "overview_start_index": 0, "overview_items": [{"lead": "A", "text": "x"}]},
+                {"type": "overview", "title": "续页", "overview_start_index": True, "overview_items": [{"lead": "A", "text": "x"}]},
+                {"type": "overview", "title": "续页", "overview_start_index": "4", "overview_items": [{"lead": "A", "text": "x"}]},
+                {"type": "overview", "title": "续页", "overview_start_index": 4, "blocks": [{"type": "text", "text": "4. A"}]},
+            ]:
+                with self.assertRaises(render_deck.DeckValidationError) as ctx:
+                    render_deck.validate_deck({"allow_text_only": True, "slides": [bad_slide]}, root, require_archetype=True)
+                self.assertEqual(ctx.exception.rule, "overview_items")
+
 
 if __name__ == "__main__":
     unittest.main()

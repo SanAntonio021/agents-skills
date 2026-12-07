@@ -2215,18 +2215,44 @@ class Runner:
             return {clicked:false, reason:controls.length ? 'DOCUMENT_MODE_CONTROL_AMBIGUOUS' : 'DOCUMENT_MODE_CONTROL_UNAVAILABLE', count:controls.length};
           }
           const control = controls[0];
-          const text = (control.innerText || '').trim();
-          if (text !== '编辑') return {clicked:false, reason:'DOCUMENT_MODE_NOT_READ_MODE', text};
+          const ssr = String(control.className || '').includes('header-ssr-layout');
+          const text = (control.innerText || '').trim() || (control.textContent || '').trim();
+          if (ssr) return {clicked:false, reason:'DOCUMENT_MODE_CONTROL_HYDRATING', text};
+          if (!['编辑', 'Editing'].includes(text)) return {clicked:false, reason:'DOCUMENT_MODE_NOT_READ_MODE', text};
           const rect = control.getBoundingClientRect();
           return {clicked:true, text, x:rect.left + rect.width/2, y:rect.top + rect.height/2,
             viewport:{width:window.innerWidth,height:window.innerHeight}};
         })()'''
+        control_deadline = (shared_deadline if shared_deadline is not None
+                            else time.monotonic() + min(10.0, self.transport_timeout(10.0)))
+        can_capture = ('screenshot' in self.__dict__ and callable(self.screenshot)) or hasattr(self, 'proxy')
+        control_render_requested = False
+        while True:
+            self.require_time()
+            mode = staged_call('read_document_mode_control', '/v2/tabs/' + self.tab + '/eval',
+                               {'expression': expression})
+            value = mode.get('value') if isinstance(mode, dict) else None
+            if isinstance(value, dict) and value.get('reason') == 'DOCUMENT_MODE_CONTROL_HYDRATING':
+                remaining = control_deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                if not control_render_requested and can_capture:
+                    control_render_requested = True
+                    try:
+                        self.screenshot(timeout=min(remaining, self.transport_timeout(10.0)))
+                        self.require_time()
+                    except Exception as error:
+                        error.mode_stage = 'render_document_mode_control'
+                        raise
+                    continue
+                time.sleep(min(0.2, remaining))
+                continue
+            break
         ready_wait_ms = max(0, round((time.monotonic() - ready_started) * 1000))
-        mode = staged_call('read_document_mode_control', '/v2/tabs/' + self.tab + '/eval',
-                           {'expression': expression})
-        value = mode.get('value') if isinstance(mode, dict) else None
         if isinstance(value, dict):
             value['ready_wait_ms'] = ready_wait_ms
+            if control_render_requested:
+                value['control_render_capture'] = True
         if isinstance(value, dict) and value.get('clicked') is True:
             x, y = value.get('x'), value.get('y')
             if not all(finite_number(v) for v in (x, y)):
@@ -2250,13 +2276,15 @@ class Runner:
                   && rect.left < innerWidth && rect.top < innerHeight
                   && style.display !== 'none' && style.visibility !== 'hidden' && Number(style.opacity || 1) > 0;
               };
+              const targets = ['编辑 可编辑文档', 'Editing Edit document directly'];
+              const labelOf = element => (element.innerText || '').trim().replace(/\s+/g, ' ');
               const matches = [...document.querySelectorAll('[role="menuitem"]')]
-                .filter(element => (element.innerText || '').trim().replace(/\s+/g, ' ') === '编辑 可编辑文档')
+                .filter(element => targets.includes(labelOf(element)));
               const options = matches.filter(visible);
               return {viewport:{width:window.innerWidth,height:window.innerHeight},
                 offscreen_matches:matches.length-options.length, options:options.map(element => {
                   const rect = element.getBoundingClientRect();
-                  return {text:'编辑 可编辑文档',x:rect.left + rect.width/2,y:rect.top + rect.height/2};
+                  return {text:labelOf(element),x:rect.left + rect.width/2,y:rect.top + rect.height/2};
                 })};
             })()'''
             while True:
@@ -2295,14 +2323,14 @@ class Runner:
                     if not isinstance(selected, dict) or selected.get('clicked') is not True:
                         raise VerificationError('Document edit menu selection was not confirmed')
                     mode['value'].update(menu_option_selected=True,
-                                         menu_option='编辑 可编辑文档',
+                                         menu_option=option.get('text') or '编辑 可编辑文档',
                                          menu_click_method='background_click_at')
                     break
                 if isinstance(options, list) and len(options) > 1:
                     raise VerificationError('Document edit menu option is ambiguous')
                 offscreen = menu_value.get('offscreen_matches', 0) if isinstance(menu_value, dict) else 0
-                if offscreen and not menu_render_requested:
-                    # Dropdown positioning can wait for a background frame too.
+                if (offscreen or not options) and not menu_render_requested and can_capture:
+                    # Dropdown mounting or positioning can wait for a background frame too.
                     menu_render_requested = True
                     try:
                         self.screenshot(timeout=min(remaining, self.transport_timeout(10.0)))
@@ -2783,7 +2811,8 @@ class Runner:
                     record[key] = state[key]
         if isinstance(detail, dict):
             for key in ('clicked', 'reason', 'count', 'text', 'menu_option_selected',
-                        'menu_option', 'click_method', 'menu_click_method', 'menu_render_capture',
+                        'menu_option', 'click_method', 'menu_click_method',
+                        'control_render_capture', 'menu_render_capture',
                         'ready_wait_ms'):
                 if key in detail:
                     record[key] = detail[key]

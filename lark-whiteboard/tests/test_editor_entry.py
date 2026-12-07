@@ -237,6 +237,87 @@ class EditorEntry(unittest.TestCase):
         self.assertEqual(result['value']['menu_option'], '编辑 可编辑文档')
         self.assertEqual(runner.responses, [])
 
+    def test_selects_english_document_edit_menu_and_waits_for_ssr_hydration(self):
+        clock = Clock()
+        runner = self.mode_runner([
+            {'value': 'complete'},
+            {'value': {'clicked': False, 'reason': 'DOCUMENT_MODE_CONTROL_HYDRATING', 'text': 'Editing'}},
+            {'value': {'clicked': True, 'text': 'Editing', 'x': 1330, 'y': 32}},
+            {'clicked': True},
+            {'value': {'options': [], 'offscreen_matches': 0}},
+            {'value': {'options': [{'text': 'Editing Edit document directly', 'x': 1388, 'y': 82}]}},
+            {'clicked': True},
+        ])
+        captures = []
+        runner.screenshot = lambda timeout: captures.append(timeout)
+        with patch('whiteboard.time.monotonic', clock.monotonic), patch('whiteboard.time.sleep', clock.sleep):
+            result = runner.ensure_document_edit_mode()
+
+        self.assertEqual(len(captures), 2)
+        self.assertTrue(result['value']['control_render_capture'])
+        self.assertTrue(result['value']['menu_render_capture'])
+        self.assertTrue(result['value']['menu_option_selected'])
+        self.assertEqual(result['value']['menu_option'], 'Editing Edit document directly')
+        self.assertEqual(runner.calls[3][1], {'x': 1330, 'y': 32})
+        self.assertEqual(runner.calls[6][1], {'x': 1388, 'y': 82})
+        self.assertEqual(runner.responses, [])
+
+    def test_mode_switch_expressions_cover_zh_en_narrow_and_ssr_controls(self):
+        import json, shutil, subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is unavailable')
+        runner = self.mode_runner([
+            {'value': 'complete'},
+            {'value': {'clicked': True, 'text': 'Editing', 'x': 10, 'y': 10}},
+            {'clicked': True},
+            {'value': {'options': [{'text': 'Editing Edit document directly', 'x': 20, 'y': 40}]}},
+            {'clicked': True},
+        ])
+        runner.ensure_document_edit_mode()
+        control_expr = runner.calls[1][1]['expression']
+        menu_expr = runner.calls[3][1]['expression']
+        script = f"""
+        global.innerWidth = 1280; global.innerHeight = 800; global.window = global;
+        global.getComputedStyle = () => ({{display:'flex', visibility:'visible', opacity:'1'}});
+        const makeEl = (props) => ({{
+          className: props.className || '',
+          innerText: props.innerText ?? '',
+          textContent: props.textContent ?? '',
+          getBoundingClientRect: () => ({{left:100,top:20,right:180,bottom:52,width:80,height:32}})
+        }});
+        const runControl = (els) => {{
+          global.document = {{ querySelectorAll: () => els }};
+          return ({control_expr});
+        }};
+        const runMenu = (els) => {{
+          global.document = {{ querySelectorAll: () => els }};
+          return ({menu_expr});
+        }};
+        const out = {{
+          ssr: runControl([makeEl({{className:'header-ssr-layout-stage-1', innerText:'', textContent:'Editing'}})]),
+          en: runControl([makeEl({{className:'docs_mode_switch_dropdown_btn', innerText:'Editing', textContent:'Editing'}})]),
+          narrowEn: runControl([makeEl({{className:'docs_mode_switch_dropdown_btn', innerText:'', textContent:'Editing'}})]),
+          zh: runControl([makeEl({{className:'docs_mode_switch_dropdown_btn', innerText:'编辑', textContent:'编辑'}})]),
+          viewing: runControl([makeEl({{className:'docs_mode_switch_dropdown_btn', innerText:'Viewing', textContent:'Viewing'}})]),
+          menuEn: runMenu([makeEl({{innerText:'Editing\\nEdit document directly'}}), makeEl({{innerText:'Viewing\\nView or comment'}})]),
+          menuZh: runMenu([makeEl({{innerText:'编辑\\n可编辑文档'}}), makeEl({{innerText:'阅读\\n仅阅读'}})])
+        }};
+        console.log(JSON.stringify(out));
+        """
+        proc = subprocess.run([node, '-e', script], capture_output=True, text=True, check=True)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out['ssr']['reason'], 'DOCUMENT_MODE_CONTROL_HYDRATING')
+        self.assertTrue(out['en']['clicked'])
+        self.assertEqual(out['en']['text'], 'Editing')
+        self.assertTrue(out['narrowEn']['clicked'])
+        self.assertEqual(out['narrowEn']['text'], 'Editing')
+        self.assertTrue(out['zh']['clicked'])
+        self.assertEqual(out['zh']['text'], '编辑')
+        self.assertEqual(out['viewing']['reason'], 'DOCUMENT_MODE_NOT_READ_MODE')
+        self.assertEqual([o['text'] for o in out['menuEn']['options']], ['Editing Edit document directly'])
+        self.assertEqual([o['text'] for o in out['menuZh']['options']], ['编辑 可编辑文档'])
+
     def test_missing_or_ambiguous_mode_button_does_not_click(self):
         for response in (
             {'value': {'clicked': False, 'reason': 'DOCUMENT_MODE_CONTROL_UNAVAILABLE', 'count': 0}},

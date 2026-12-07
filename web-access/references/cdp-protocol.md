@@ -240,7 +240,7 @@ Body 为 `{}`。只有 `handoff` task 可以恢复，且至少一个自建或已
 | 408 | `WAIT_TIMEOUT` | 重新判断条件或流程 |
 | 409 | `TARGET_BUSY` | 等当前 target 操作结束 |
 | 409 | `TARGET_ALREADY_CLAIMED` / `TARGET_IDENTITY_CHANGED` | 重新筛选候选并核对页面身份 |
-| 409 | `STALE_REF` | 重新 snapshot；`details.reason:"obscured"` 表示目标被覆盖层挡住，`details.obscuredBy.extension` 说明是否为扩展弹窗 |
+| 409 | `STALE_REF` | 重新 snapshot；`details.reason:"obscured"` 表示命中检查未过（`details.obscuredBy` 非空时为覆盖层挡住，含 `extension` 标记；为 `null` 时常为视口外或屏幕外隐藏原生控件，见交互参考） |
 | 409 | `TASK_IN_HANDOFF` | 等用户完成并 resume |
 | 409 | `TASK_TRANSITIONING` | 等当前 handoff/complete/expiry 屏障结束 |
 | 409 | `INVALID_TASK_STATE` | 按状态机恢复；handoff 先 resume |

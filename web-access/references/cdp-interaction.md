@@ -62,6 +62,8 @@ ref 在 Proxy 内绑定 `taskId + targetId + generation + backendDOMNodeId`，�
 
 完全透明的遮挡层（各层不透明度相乘 ≤ 0.05）用户看不见，直接在本任务标签里设为不响应点击后复核，不发 Esc、不点按钮。2026-11-23 实测 easyScholar 的提示就是这种情况：SweetAlert2 提示框在后台标签里卡在关闭动画（`swal2-hide`、不透明度 0），仍挡住 IEEE 的 “Institutional Sign In”。网站自己的、看得见的弹层不自动关闭，返回 `STALE_REF`（`details.reason:"obscured"`，`details.obscuredBy` 带 `extension`、`ghost`），由调用方重新 snapshot 后按页面内容决定。
 
+若 `STALE_REF` 返回 `details.reason:"obscured"` 且 `details.obscuredBy:null`，说明该节点的几何中心落在当前视口外（`document.elementFromPoint(x, y)` 返回空），而非被弹层挡住。先看 `details.x` / `details.y` 区分两类情况：若只是页面滚动后不在当前视口内，先滚到可见区域再重新 snapshot 操作；若坐标为远超视口的大负值（如 `x < -1000`，常见于自定义样式的复选框、标签式输入框等传统表单，把原生 `<input>` 移到屏幕外但仍保留在 AX tree 中），不要反复重试该隐藏 `<input>`，改操作关联的可见 `<label>`、可见外层容器或可见输入/文本区域（必要时先点击可见容器再输入），动作后回读原生控件或页面状态确认生效。
+
 后台标签里的弹窗和模态框常放在较深的 DOM 层级，默认 `depth` 的 snapshot 可能看不到，如 IEEE 的机构登录面板；找不到预期控件时用 `depth=40` 重新 snapshot，必要时先截图带动页面渲染一帧。
 
 首版不支持跨域 OOPIF ref。
@@ -169,6 +171,6 @@ JavaScript dialog 的处理按上文执行；接口要求确认参数时依据�
 node "${CLAUDE_SKILL_DIR}/scripts/find-url.mjs" [关键词...] [--only bookmarks|history] [--browser chrome|edge] [--limit N] [--since 1d|7h|YYYY-MM-DD] [--sort recent|visits]
 ```
 
-多词按 AND 匹配 title 与 URL，默认查询已安装 Chromium 系浏览器；`--browser` 限定来源。`--since` 与 `--sort` 只作用于历史，默认按最近访问倒序。
+多词按 AND 匹配 title 与 URL，默认查询已安装 Chromium 系浏览器；`--browser` 限定来源。`--since` 与 `--sort` 只作用于历史，默认按最近访问倒序。历史检索优先使用 Node 内置 `node:sqlite`，不可用时自动回退到 `sqlite3` 命令或 Python `sqlite3`，Windows 无需单独安装 `sqlite3` CLI。
 
 目标站点存在 `site-patterns/{domain}.md` 时按需读取；前检也会列出已有站点参考。记录中的发现日期和条件保留，经验失效时重新判断。业务任务不自动回写站点经验；仅在用户要求维护时记录已验证事实。

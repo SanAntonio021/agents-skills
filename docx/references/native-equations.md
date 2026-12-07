@@ -72,6 +72,8 @@ Use a local paragraph override when only equation paragraphs need the fix; do no
 body or equation style without a document-wide reason. Insert `w:spacing` in valid `CT_PPr` child
 order, before elements such as `w:ind`, `w:jc`, `w:rPr`, and `w:sectPr`.
 
+For ordinary body paragraphs that inherit a fixed line height (`w:lineRule="exact"`, such as 25 pt `w:line="500"`) and contain inline `m:oMath` expressions tall enough to risk clipping (fractions, radicals, tall scripts), prefer switching that paragraph locally to `w:lineRule="atLeast"` with the same twips value (for example `w:line="500" w:lineRule="atLeast"`), preserving existing `before`/`after` spacing unless the template forbids local overrides. Note that `w:line` uses twips (`1/20` pt) under `exact`/`atLeast` whereas `auto` uses `1/240` lines—do not copy the raw integer across `exact` and `auto`. `atLeast` preserves the baseline minimum line height on ordinary lines while still allowing taller inline formulas to expand their line as needed; keep display-equation paragraphs on `auto`.
+
 ## Known Pandoc OMML repairs
 
 Run schema validation on the generated OMML. In Pandoc-generated output, check these known cases:

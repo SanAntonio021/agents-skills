@@ -80,7 +80,7 @@ rendering or PDF/PNG by default. No relevant fields means no Office launch. Reco
 reference and native-refresh results separately, with "layout not checked". Render for initial
 full-document creation, template or layout changes (including figure/table layout), or an explicit
 layout-check request. Inspect the affected pages and their pagination boundaries; inspect the whole
-document for a new full document or changes with document-wide impact. When the affected scope
+document for a new full document or changes with document-wide impact. Keep table headers attached to at least one data row (never orphaned at a page bottom) and verify rendered data-row completeness against the source table. When the affected scope
 cannot be established, expand inspection to the complete relevant content. Use one renderer suited
 to the target application and the [Word checklist](references/word-acceptance-checklist.md).
 No mandatory second renderer, approved raster baseline, fixed confirmation phrase, delivery state
@@ -422,10 +422,9 @@ formats. Respect a background-only request throughout, including when native Wor
 
 ### Word-native equations (OMML)
 
-When LaTeX or plain-text formulas in a DOCX must become editable Word equations, or existing Word
-equations show unexplained boxes or suspicious invisible spacing characters, read
+When creating or typesetting paragraphs containing OMML equations, converting LaTeX or plain-text formulas into editable Word equations, or diagnosing unexplained boxes or suspicious spacing characters in existing Word equations, read
 [Native Word equations](references/native-equations.md) before editing. It covers structured OMML
-conversion, Unicode spacing diagnosis, known Pandoc schema repairs, multiline-equation spacing,
+conversion, Unicode spacing diagnosis, known Pandoc schema repairs, equation line-spacing rules (display equations use `auto`; ordinary body paragraphs inheriting fixed `exact` line height locally switch to same-point `atLeast` when inline math needs clipping protection),
 semantic equivalence checks, and rendered-page inspection. Do not represent a structured fraction,
 matrix, piecewise function, or equation array as one plain `m:t` run.
 

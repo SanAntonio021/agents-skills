@@ -21,7 +21,7 @@ metadata:
 ### 文档内容
 
 - **读取 / 摘要 — [`+fetch`](references/lark-doc-fetch.md)**：先读参考再获取文档。
-- **从零创作 — [`创建工作流`](references/lark-doc-create-workflow.md)**：先完整执行创建工作流，**简单任务不是跳过的理由**；
+- **从零创作 — [`创建工作流`](references/lark-doc-create-workflow.md)**：先完整执行创建工作流，**简单任务不是跳过的理由**；`init-draft` 草稿目录优先在用户默认系统临时目录的独立子目录中运行，文档创建并回读完成后清理，不把过时草稿留在项目仓库。
 - **导入 / 空文档 — [`+create`](references/lark-doc-create.md)**：仅创建空文档或原样导入用户提供的完整内容时，跳过创建工作流。
 - **编辑 / block 直达链接 — [`+update`](references/lark-doc-update.md)**：语义改写、润色、重组、补写或排版均按 update 参考完成。替换标题后旧 block id 失效，下一步重新 fetch，或只用本次返回里确实是该标题的新 id。连续替换若返回 Document engine internal error（5000000），隔几秒重试同一条命令，不要改内容再发。
 - **重排已有内容 — [`重排参考`](references/lark-doc-restructure.md)**：段落、列表与表格互换，或调整图文块顺序时，在 update 参考之外再读此参考。保留图片、附件、画板、实验数据和现场备注；纯操作步骤表在内容完整转移并回读核对后可单独删除。重排时带评论或文内链接的块不替换、不删除。具体正文版式由任务所属技能决定，实验步骤按 `lab-notebook`。

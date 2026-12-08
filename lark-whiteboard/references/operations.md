@@ -5,7 +5,7 @@
 
 ## 读取与创建
 
-先运行 `lark-cli whiteboard +export --help` 和 `lark-cli whiteboard +update --help` 核对当前 CLI。CLI 输入和输出路径受当前 cwd、账户临时目录或账户 `files` 目录限制；优先直接使用临时目录，任务验收完成后删除临时导出。
+先运行 `lark-cli whiteboard +export --help` 和 `lark-cli whiteboard +update --help` 核对当前 CLI。CLI 输入和输出路径受当前 cwd、账户默认临时目录或账户 `files` 目录限制；若宿主把系统 `TEMP` 重定向到隔离路径并被 `lark-cli` 文件访问白名单拒绝（Windows 上常见于非用户默认 `AppData\Local\Temp` 的临时目录），改在账户默认系统临时目录下建立任务独立子目录读写中转文件，任务验收完成后删除并读回确认。
 
 ```text
 lark-cli whiteboard +export --whiteboard-token <board> --output-type raw --output before.json --as user
@@ -121,8 +121,10 @@ lark-cli whiteboard +export --whiteboard-token <board> --output-type preview --o
 ```
 
 ```text
-python <skill>/scripts/whiteboard.py --request request.json --output-dir <new-evidence-directory> --proxy-url <proxyUrl>
+python -B <skill>/scripts/whiteboard.py --request request.json --output-dir <new-evidence-directory> --proxy-url <proxyUrl>
 ```
+
+从已安装运行副本调用脚本时使用 `python -B`（避免生成 `__pycache__` 影响运行副本核验）。在单条命令结束即回收子进程树的宿主终端中，将 `web-access` 的 `check-deps.mjs` 前检与 `whiteboard.py` 放在同一脚本或命令进程内连续执行（或按 `web-access` 生命周期说明通过常驻后台进程保活 Proxy），避免前检命令退出后 Proxy 断开导致连接失败。
 
 `operations: []` 用于只读检查。每次运行创建独立后台标签，任务凭据只在内存中，正常完成后关闭自有标签。
 请求明确指定文档和画板，不支持模糊搜索目标或自动迁移独立文本框。`document_url` 支持同源的 `/docx/` 与 `/wiki/`；可选 `docx_token` 用于追加已知文档身份约束，不能替代 CLI fetch 核验。runner 每次打开或重开页面都读取请求和实际路由，核对两者对应同一 Docx、唯一目标画板及准确 `block_id`；结果的 `document_routes` 保留这些核验。

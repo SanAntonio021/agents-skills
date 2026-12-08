@@ -70,6 +70,7 @@ lark-cli docs +script --command init-draft --presentation-decision '<上方完�
 
 - 返回的 `data` 字段包含 cwd、workspace、draft_path，后续 CLI 在 `data.cwd` 下执行；将 `data.workspace` 记为 `work_dir`、`data.draft_path` 记为 `draft_path`（已含工作区前缀）。
 - CLI 会创建独占的 `work_dir` 并保存 `.presentation-decision.json` 作为固定基线，**但不会创建 `draft_path` 指向的 XML**。`draft_path` 是当前任务可直接写入的新文件路径；
+- 为避免在项目仓库内残留未跟踪草稿目录，优先在用户默认系统临时目录下新建任务独立子目录，并将本步 `init-draft` 及后续 `parse`、`docs +create` 的执行目录（cwd）设为该子目录（注意避开被宿主重定向且被 `lark-cli` 文件访问白名单拒绝的隔离临时路径；XML 内引用项目本地素材时使用允许访问的绝对路径）。
 
 ### Step 4：生成 release candidate。
 
@@ -91,4 +92,4 @@ lark-cli docs +script --command init-draft --presentation-decision '<上方完�
 
 ### Step 7：交付。
 
-保留 Step 3 返回的 `work_dir` 及其中的创作草稿。最终只交付用户需要的结果，并说明必要来源、未关闭缺口、异常、失败或阻塞原因，以及文档 URL 或 token。
+文档创建成功并完成线上回读核验、确认不再依赖本地草稿或未上传资源后，按临时文件规则清理 Step 3 创建的 `work_dir`（位于用户默认系统临时目录的独立子目录核实无链接后直接删除并读回确认；若已建在项目目录内，确认无正式引用后送入系统回收站），避免在项目仓库残留过时草稿；仅在用户明确要求保留本地草稿或任务尚未完成时保留 `work_dir`。最终只交付用户需要的结果，并说明必要来源、未关闭缺口、异常、失败或阻塞原因，以及文档 URL 或 token。

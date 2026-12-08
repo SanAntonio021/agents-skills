@@ -48,8 +48,8 @@ compatibility: Windows with Codex, Claude Code, Cursor or T3 Code; Python 3.10+,
 8. **格式检查、用词自查、生成与交付。**
    - **组装数据**：按 [起草前：确定核心结论与入页信息](references/chinese-style.md#起草前确定核心结论与入页信息) 区分正文与备注，在系统临时目录写出 `<task-temp>/deck.json`（内置版式展开页显式声明 `archetype`：`figure`、`dual-figure`、`table` 或 `two-column`）。
    - **排版与格式预检**：运行 `python -B scripts/render_deck.py --deck "<task-temp>/deck.json" --validate-only --daily-report`；若退出码非 `0` 或返回 `ok=false`，按报错修改 `deck.json`（如将次要列移入 `speaker_notes`、去掉冒号前缀标签或拆页）并重跑至 `ok=true`。
-   - **用词与术语自查（不改动已确认内容）**：按 [中文表达](references/chinese-style.md) 与已配置 `style-vocab` 检查 `deck.json` 可见文字，并对照项目原文核对专业术语；不私自删除已确认短句，不改动数值和结论。仅在用户明确要求跨模型复核时才委派其他模型审查。若做了术语或措辞微调，在最终回复中简短说明；会改变原意或增删要点的改动须先确认。
-   - **生成并经 PowerPoint 打开检查**：日报统一使用 `scripts/render_deck.py --daily-report` 生成可编辑 PPTX。随后对隔离副本执行**一次** PowerPoint 打开并导出全页 PNG（`pptx` 技能 `office_native_gate.py`），逐页检查遗漏、错图、字迹不清、裁切与严重遮挡。日报默认不调 LibreOffice、不生成 PDF/HTML、不在成稿后重跑第二轮全文复查。若 PowerPoint 正在使用或无法调用，不操作用户的 PowerPoint，直接注明“未用 PowerPoint 实际打开检查版面”。
+   - **用词与术语自查（不改动已确认内容）**：按 [中文表达](references/chinese-style.md) 与已配置 `style-vocab` 检查 `deck.json` 可见文字，对照项目原文核对专业术语，并确认总览页与展开页引用同一实验指标时保持同一统计口径；不私自删除已确认短句，不改动数值和结论。仅在用户明确要求跨模型复核时才委派其他模型审查。若做了术语或措辞微调，在最终回复中简短说明；会改变原意或增删要点的改动须先确认。
+   - **生成并经 PowerPoint 打开检查**：日报统一使用 `scripts/render_deck.py --daily-report` 生成可编辑 PPTX。随后对隔离副本执行**一次** PowerPoint 打开并导出全页 PNG（`pptx` 技能 `office_native_gate.py`），逐页检查遗漏、错图、字迹不清、裁切、严重遮挡及孤立单字或标点换行。日报默认不调 LibreOffice、不生成 PDF/HTML、不在成稿后重跑第二轮全文复查。若 PowerPoint 正在使用或无法调用，不操作用户的 PowerPoint，直接注明“未用 PowerPoint 实际打开检查版面”。
    - 确认目标 `YYYYMMDD.pptx` 未被占用后，将旧版送入系统回收站并原位替换，更新汇报目录 `README.md`，当场删除系统临时目录。
 
 **特殊情形**：

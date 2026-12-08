@@ -496,6 +496,90 @@ def proportional_column_shares(rows: list[list[Any]]) -> list[float]:
     return quantized
 
 
+def _visual_em_width(text: str) -> float:
+    """Estimate rendered width in em units for Microsoft YaHei / mixed CJK-ASCII text."""
+    total = 0.0
+    for ch in str(text):
+        if unicodedata.east_asian_width(ch) in {"W", "F"}:
+            total += 1.00
+        elif ch in " \u00a0":
+            total += 0.28
+        elif ch in ".,;:'|!ilI()[]/\\-":
+            total += 0.34
+        elif ch.isupper() or ch in "%@&":
+            total += 0.68
+        elif ch.isdigit() or ch in "+=–—−~":
+            total += 0.59
+        else:
+            total += 0.52
+    return total
+
+
+def _rebalance_table_widths(
+    all_rows: list[list[Any]],
+    base_widths: list[float],
+    size: float,
+    padding_x: float,
+    highlight_set: set[int],
+    low_w: float,
+    high_w: float,
+) -> list[float]:
+    """Transfer surplus width from slack single-line columns to tight single-line columns."""
+    n = len(base_widths)
+    if n <= 1:
+        return list(base_widths)
+    total_w = sum(base_widths)
+    short_need = [0.0] * n
+    all_need = [0.0] * n
+    for r_idx, values in enumerate(all_rows):
+        bold_mult = 1.06 if (r_idx == 0 or (r_idx - 1) in highlight_set) else 1.02
+        for c_idx, val in enumerate(values):
+            text = str(val)
+            need_w = (_visual_em_width(text) * bold_mult * size) / 72.0 + 2 * padding_x + 0.06
+            all_need[c_idx] = max(all_need[c_idx], need_w)
+            if r_idx == 0 or display_width(text) <= 34:
+                short_need[c_idx] = max(short_need[c_idx], need_w)
+
+    widths = list(base_widths)
+    donors: list[tuple[int, float]] = []
+    receivers: list[tuple[int, float]] = []
+    for c_idx in range(n):
+        if all_need[c_idx] < widths[c_idx] - 0.02:
+            spare = widths[c_idx] - max(low_w, all_need[c_idx])
+            if spare > 0.02:
+                donors.append((c_idx, spare))
+        elif short_need[c_idx] > widths[c_idx] and widths[c_idx] < high_w - 1e-6:
+            deficit = min(high_w - widths[c_idx], short_need[c_idx] - widths[c_idx])
+            if 0.0 < deficit <= 0.90:
+                receivers.append((c_idx, deficit))
+
+    if not donors or not receivers:
+        return widths
+
+    # Satisfy smaller single-line deficits first so more columns avoid orphan wraps.
+    receivers.sort(key=lambda item: item[1])
+    total_spare = sum(spare for _, spare in donors)
+    grants: dict[int, float] = {}
+    used = 0.0
+    for c_idx, deficit in receivers:
+        if used + deficit <= total_spare + 1e-9:
+            grants[c_idx] = deficit
+            used += deficit
+    if used <= 1e-9:
+        return widths
+
+    for c_idx, grant in grants.items():
+        widths[c_idx] += grant
+    for c_idx, spare in donors:
+        widths[c_idx] -= used * (spare / total_spare)
+    # Conserve total width exactly.
+    drift = total_w - sum(widths)
+    if abs(drift) > 0.0:
+        anchor = max(range(n), key=lambda idx: widths[idx])
+        widths[anchor] += drift
+    return widths
+
+
 def plan_table(block: dict[str, Any], area: list[float] | tuple[float, ...], requested_size: float = 16,
                *, strict_density: bool = False) -> tuple[float, list[float], list[float]]:
     all_rows = [block["headers"], *block["rows"]]
@@ -507,29 +591,47 @@ def plan_table(block: dict[str, Any], area: list[float] | tuple[float, ...], req
         raise ValueError(f"Table font size ({req:g} pt) is below 14 pt minimum")
     min_size = 14.0 if strict_density else min(12.0, req)
     shares = proportional_column_shares(all_rows)
-    col_widths = [width * share for share in shares]
+    base_widths = [width * share for share in shares]
+    n_cols = len(all_rows[0])
+    low_w = min(0.12, 0.60 / n_cols) * width
+    base_high = 0.72 if n_cols == 2 else (0.60 if n_cols == 3 else 0.50)
+    high_w = max(base_high, 1.0 / n_cols + 0.05) * width
     padding_x, padding_y = 0.08, 0.05
     highlight_set = set(block.get("highlight_rows") or [])
     candidates = sorted({req, *(s for s in (18.0, 16.0, 15.0, 14.0, 13.0, 12.0) if min_size <= s <= req)}, reverse=True)
     for allow_short_wrap in (False, True):
+        best: tuple[tuple[int, float], float, list[float], list[float]] | None = None
         for size in candidates:
             if size < min_size:
                 continue
+            col_widths = _rebalance_table_widths(all_rows, base_widths, size, padding_x, highlight_set, low_w, high_w)
             row_heights: list[float] = []
             fits = True
+            orphan_wraps = 0
             for row_idx, values in enumerate(all_rows):
                 max_lines = 1
-                bold_factor = 0.90 if (row_idx == 0 or (row_idx - 1) in highlight_set) else 1.0
+                is_bold = row_idx == 0 or (row_idx - 1) in highlight_set
+                bold_factor = 0.90 if is_bold else 1.0
+                bold_mult = 1.06 if is_bold else 1.02
                 for col_idx, value in enumerate(values):
-                    dw = display_width(str(value))
+                    text = str(value)
+                    dw = display_width(text)
                     usable_w = max(0.15, col_widths[col_idx] - 2 * padding_x)
                     cap = max(1.0, usable_w * 72.0 / size * 1.65 * 0.9 * bold_factor)
                     lines = max(1, math.ceil(dw / cap))
+                    usable_em = max(1.0, (usable_w - 0.04) * 72.0 / size)
+                    cell_em = _visual_em_width(text) * bold_mult
+                    em_lines = max(1, math.ceil(cell_em / usable_em))
+                    eff_lines = max(lines, em_lines) if not allow_short_wrap else lines
                     limit = 2 if (allow_short_wrap or (row_idx > 0 and dw > 30)) else 1
-                    if lines > limit:
+                    if eff_lines > limit:
                         fits = False
                         break
-                    max_lines = max(max_lines, lines)
+                    if em_lines > 1:
+                        spill_em = cell_em - (em_lines - 1) * usable_em
+                        if 0.0 < spill_em <= 2.2:
+                            orphan_wraps += 1
+                    max_lines = max(max_lines, max(lines, em_lines))
                 if not fits:
                     break
                 min_h = 0.42 if row_idx == 0 else 0.38
@@ -538,8 +640,16 @@ def plan_table(block: dict[str, Any], area: list[float] | tuple[float, ...], req
             if fits and sum(row_heights) <= height + 1e-6:
                 spare = max(0.0, height - sum(row_heights))
                 bonus = min(0.10, spare / len(row_heights))
-                row_heights = [max(h, min(0.76, h + bonus)) for h in row_heights]
-                return size, col_widths, row_heights
+                final_heights = [max(h, min(0.76, h + bonus)) for h in row_heights]
+                if not allow_short_wrap:
+                    return size, col_widths, final_heights
+                score = (orphan_wraps, -size)
+                if best is None or score < best[0]:
+                    best = (score, size, col_widths, final_heights)
+                if orphan_wraps == 0:
+                    break
+        if best is not None:
+            return best[1], best[2], best[3]
     raise ValueError(
         f"Table text does not fit within 2 lines per cell at >= {min_size:g} pt; "
         "shorten cells, move secondary columns to speaker_notes, or split the table"

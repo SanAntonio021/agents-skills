@@ -878,6 +878,33 @@ class RenderDeckTests(unittest.TestCase):
                     render_deck.validate_deck({"allow_text_only": True, "slides": [bad_slide]}, root, require_archetype=True)
                 self.assertEqual(ctx.exception.rule, "overview_items")
 
+    def test_table_rebalance_avoids_single_char_orphan_wraps(self) -> None:
+        block = {
+            "headers": ["调制方式与编码率", "线路速率 (Gbps)", "净速率 (Gbps)", "各路信噪比范围 (dB)", "译码结果"],
+            "rows": [
+                ["16QAM 8/9（短帧）", "60.0", "38.4（长帧折算 47.1）", "14.2–15.1", "0 / 240 块"],
+                ["32QAM 5/6（短帧）", "75.0", "44.4（长帧折算 54.5）", "14.0–15.3", "0 / 320 块"],
+                ["64QAM 3/4（短帧）", "90.0", "47.5（长帧折算 58.3）", "14.1–15.0", "0 / 400 块"],
+                ["64QAM（长帧，4 路 4/5、2 路 3/4）", "96.8", "67.2（发送端）", "13.9–15.8", "4 路无错块，正优化功率"],
+            ],
+            "highlight_rows": [2],
+        }
+        area = [0.24, 2.7, 12.85, 4.2]
+        size, col_widths, row_heights = render_deck.plan_table(block, area, 16, strict_density=True)
+        self.assertGreaterEqual(size, 14.0)
+        self.assertLessEqual(size, 16.0)
+        self.assertAlmostEqual(sum(col_widths), area[2], places=6)
+        # Rebalanced widths + size selection keep parenthesized short cells on one clean line (no lone '）' wrap).
+        padding_x = 0.08
+        for col_idx, sample, is_bold in [
+            (2, "47.5（长帧折算 58.3）", True),
+            (4, "4 路无错块，正优化功率", False),
+        ]:
+            usable_em = (col_widths[col_idx] - 2 * padding_x - 0.04) * 72.0 / size
+            cell_em = render_deck._visual_em_width(sample) * (1.06 if is_bold else 1.02)
+            self.assertLessEqual(cell_em, usable_em)
+        self.assertLessEqual(sum(row_heights), area[3] + 1e-6)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -168,7 +168,7 @@ lark-cli base +template-search --keyword "AI" --limit 10 --offset <上一页返�
 
 读取模板列表时重点看：
 
-- `templates[].name`：模板名称；基于模板创建 Base 且用户没有指定新名称时，直接作为 `+base-copy --name`。
+- `templates[].name`：模板名称；基于模板创建 Base 且用户没有指定完整新名称时，若任务归属具体项目或对接方，按统一前缀规则显式传 `<前缀>——<模板名>` 给 `+base-copy --name`（保留源模板名不变）；无明确项目归属时再沿用模板名。
 - `templates[].token`：模板 Base token；复制时传给 `+base-copy --base-token`。
 - `templates[].link`：模板预览链接；可以展示给用户帮助确认，但复制时不要用 link 代替 token。若链接包含 `/app/`，这是应用模板预览，只能展示，不能复制创建。
 - `templates[].introduction` / `templates[].scenarios`：用于判断模板是否匹配用户业务场景。
@@ -182,7 +182,7 @@ lark-cli base +template-search --keyword "AI" --limit 10 --offset <上一页返�
 lark-cli base +base-copy --base-token <模板 token> --name "<新 Base 名>" --as user
 ```
 
-- `--name` 用用户想要的新 Base 名；不传则沿用模板名。
+- `--name` 显式传入最终新 Base 名（归属明确且用户未指定完整标题时，按统一前缀规则传 `<前缀>——<模板名>`）；仅在无明确项目归属且需沿用模板原名时才可省略。复制后回读新实例标题。
 - 只有用户明确说“只要结构 / 不要内容”时，才加 `--without-content`。
 - `+base-copy` 的返回和权限说明见 SKILL.md 中 `+base-copy` 的相关规则。
 - 如果选中的模板 `link` 包含 `/app/`，不要调用 `+base-copy`。这类应用模板当前仅支持展示给用户，不支持复制创建；用户要求基于应用模板创建时应拒绝并说明能力边界。

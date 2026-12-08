@@ -211,6 +211,11 @@ set_output_delay -clock sysClk 1 [get_ports DOUT]
 - `-add_delay` needed for second constraint on same port (DDR)
 - Use virtual clock to model different jitter/source latency scenarios
 
+### UltraScale+ HDIO IOB Packing Limit
+- UltraScale+ **HDIO** bank `HDIOLOGIC` flip-flops have a much lower clock ceiling (typically ~125 MHz / 8.0 ns minimum period; confirm the exact limit in the target device datasheet) than HP/CLB flip-flops.
+- Packing registers clocked above the HDIO limit into an HDIO IOB (`IOB = "TRUE"` or `IOB_TRI_REG = "TRUE"`) triggers negative **WPWS** (`Min Period`) pulse-width violations even when setup and hold (`WNS`/`WHS`) pass.
+- For fast-clocked single-ended/3.3 V HDIO control, trigger, or tristate pins, explicitly keep the output/tristate registers in adjacent CLB slices (`(* IOB = "FALSE" *)` in RTL or `set_property IOB FALSE [get_cells <reg>]` in XDC) and verify zero pulse-width violations with `report_pulse_width -all_violators`.
+
 ---
 
 ## Timing Exceptions
@@ -368,6 +373,12 @@ Write XDC sections in this order for minimum runtime impact:
 - Cache repeated queries in Tcl variables
 - Avoid `all_fanin`/`all_fanout` combined with `set_disable_timing`
 - Replace `all_registers -clock clk1` with `get_clocks clk1` where possible
+- On BRAM/URAM-heavy designs (especially CDC Tcl scripts re-sourced in `opt_design`/`place_design` hooks), avoid repeating full-chip `get_cells`/`get_pins -hierarchical -regexp` scans; capture a scoped register pool once and narrow with `filter -regexp`:
+
+```tcl
+set fd_pool [get_cells -quiet -hierarchical -filter {IS_SEQUENTIAL && REF_NAME =~ FD* && NAME =~ u_block/*}]
+set dst_regs [filter -regexp $fd_pool {NAME =~ {.*sync_stage0_reg.*}}]
+```
 
 ---
 
@@ -376,6 +387,9 @@ Write XDC sections in this order for minimum runtime impact:
 ```tcl
 # Check for unconstrained paths
 check_timing -file check_timing.rpt
+
+# Check pulse-width / min-period violations (catches HDIO HDIOLOGIC limits)
+report_pulse_width -all_violators -file pulse_width.rpt
 
 # Review timing exception coverage, conflicts, ignored constraints
 report_exceptions -coverage -file exceptions_coverage.rpt

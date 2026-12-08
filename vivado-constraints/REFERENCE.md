@@ -202,8 +202,10 @@ set_bus_skew -from <startpoints> -to <endpoints> [-through <pins|nets>] <value_n
 | `DCI_CASCADE` | set on IOBANK objects | Master/slave bank DCI |
 | `INTERNAL_VREF` | voltage value | Internal Vref for IO bank |
 | `IODELAY_GROUP` | group name | IDELAY/ODELAY grouping |
-| `IOB` | TRUE, FALSE | Pack FF into IOB |
-| `IOB_TRI_REG` | TRUE, FALSE | Tristate FF in HDIO IOB (UltraScale+) |
+| `IOB` | TRUE, FALSE | Pack FF into IOB (`FALSE` keeps fast-clocked HDIO FFs in CLB to avoid `HDIOLOGIC` min-period violations) |
+| `IOB_TRI_REG` | TRUE, FALSE | Tristate FF in HDIO IOB (UltraScale+; subject to HDIO max-clock / min-period limit) |
+
+> **UltraScale+ HDIO caution:** `HDIOLOGIC` FFs typically cap around 125 MHz (8.0 ns min period; confirm in the device datasheet). For clocks above that limit driving HDIO pins, set `IOB FALSE` so output/tristate FFs remain in nearby CLB slices and check `report_pulse_width -all_violators`.
 
 **Example: Complete I/O constraint set**
 ```tcl

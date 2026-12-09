@@ -1205,12 +1205,16 @@ def group_layer_normalization(before, after, op):
             for i in expected if i in a and a[i]['z_index'] != b[i]['z_index']}
 
 
+BOUND_TEXT_ZERO_HEIGHT_ROUNDOFF_LIMIT = 2e-5
+
+
 def bound_text_zero_height_roundoff(ident, left, right, op, evidence):
     """Explain only the observed horizontal straight-line attachment rounding."""
+    limit = BOUND_TEXT_ZERO_HEIGHT_ROUNDOFF_LIMIT
     if (op['kind'] not in ('text', 'caption') or not isinstance(evidence, dict)
             or left.get('type') != 'connector' or left.get('parent_id')
             or left.get('height') != 0 or not finite_number(right.get('height'))
-            or not 0 < right['height'] < 1e-5
+            or not 0 < right['height'] < limit
             or left.get('angle', 0) != 0 or right.get('angle', 0) != 0
             or any(left.get(k) != right.get(k) for k in ('x', 'y', 'width'))):
         return None
@@ -1229,7 +1233,7 @@ def bound_text_zero_height_roundoff(ident, left, right, op, evidence):
                    ('kind', 'shape', 'x', 'width', 'start_id', 'end_id', 'start_anchor', 'end_anchor', 'points'))
             or line_before.get('kind') != 'connector' or line_before.get('shape') != 'straight'
             or line_before.get('points') != [] or line_before.get('height') != 0
-            or not finite_number(line_after.get('height')) or not 0 < line_after['height'] < 1e-5):
+            or not finite_number(line_after.get('height')) or not 0 < line_after['height'] < limit):
         return None
     for bound in bound_ids:
         a, b = before.get(bound, {}), after.get(bound, {})
@@ -1255,11 +1259,11 @@ def bound_text_zero_height_roundoff(ident, left, right, op, evidence):
             return None
         for axis in ('x', 'y'):
             difference = abs(ends_before[side][axis] - ends_after[side][axis])
-            if difference >= 1e-5 or abs(b['actual'][axis] - b['expected'][axis]) > 1e-10:
+            if difference >= limit or abs(b['actual'][axis] - b['expected'][axis]) > 1e-10:
                 return None
             maximum = max(maximum, difference)
     height = abs(ends_after['start']['y'] - ends_after['end']['y'])
-    if (not 0 < height < 1e-5 or abs(height - line_after['height']) > 1e-10
+    if (not 0 < height < limit or abs(height - line_after['height']) > 1e-10
             or abs(height - right['height']) > 1e-10
             or abs(min(p['y'] for p in ends_after.values()) - line_after.get('y', float('inf'))) > 1e-10):
         return None

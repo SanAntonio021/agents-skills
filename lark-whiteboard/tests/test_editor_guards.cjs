@@ -3,9 +3,9 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('nod
 const production=fs.readFileSync(path.join(__dirname,'../scripts/editor.js'),'utf8');
 // Explicitly bypass only the production build pin in this synthetic fixture.
 const buildGuard="if (!['15acf339','73a62bde'].includes(signature))";
-const saveGuard="if(!['8a287314','45ddc75e','f0f97b1a'].includes(saveSignature))";
-assert.ok(production.includes(buildGuard));assert.ok(production.includes(saveGuard));
-const source=production.replace(buildGuard,'if (false)').replace(saveGuard,'if(false)');
+const saveContractGuard="if(failed.length)return{available:false,reason:'UNVERIFIED_NATIVE_SAVE_INTERFACE',signature:saveSignature,failed};";
+assert.ok(production.includes(buildGuard));assert.ok(production.includes(saveContractGuard));
+const source=production.replace(buildGuard,'if (false)');
 let contentCalls=0,selected=[];
 const shape=(id,locked=false)=>({id,type:13,page:{info:{locked,baseV2:{x:0,y:0,width:100,height:60},compositeShape:{shapeType:11},textV2:{text:id,fontSize:18}}}});
 const a=shape('a'),b=shape('b',true),group={id:'g',children:[a,b],page:{info:{baseV2:{x:0,y:0,width:200,height:60}}}};
@@ -15,9 +15,16 @@ const app={docState:{whiteboardToken:'BoardTest',docxToken:'DocTest',seq:0,saved
   nodeManager:{nodeMap:new Map([a,b,group,line].map(n=>[n.id,n]))},api:{graphicNodeToPageNode:n=>n.page,getSelectNodes:()=>selected},
   commandManager:{handlers:new Map(['Select','Move','TextFontSize'].map(k=>[k,{execute(){}}])),execute(name,args){if(name==='Select'){selected=args.nodeIds.map(id=>app.nodeManager.nodeMap.get(id));return;}contentCalls++;throw new Error('CONTENT_CALL_FAILED');}},
   actionManager:{execAction(){}},undoRedoManager:{undoStack:[]}};
-app.actionManager.ioManager={inited:true,pendingActions:[],docState:{appliedVersion:2},sendAction(){},sendPendingActions(){},
-  channelManager:{orderChannel:{localActions:[],localProcessing:false,localOffline:false,getBaseSeq(){},addLocalAction(){},flushLocalActions(){}}}};
-app.plugins=[{saveState:'saved',httpSavingSet:new Set(),hasUncommitData(){},updateSaveState(){}}];
+app.actionManager.ioManager={inited:true,pendingActions:[],docState:{appliedVersion:2},
+  sendAction(e){if(!this.inited){this.pendingActions.push(e);return;}TZ(this.docState.whiteboardToken,e),this.channelManager.sendAction(e);},
+  sendPendingActions(){this.pendingActions.forEach(e=>this.channelManager.sendAction(e));this.pendingActions=[];},
+  channelManager:{orderChannel:{localActions:[],localProcessing:false,localOffline:false,
+    getBaseSeq(){return this.docState.appliedVersion;},
+    addLocalAction(e){this.localActions.push(e);this.processLocalActions();},
+    flushLocalActions(){if(!this.localActions.length||this.localOffline)return;if(se(e))return;this.sendLocalAction(this.localActions[0]);this.rebaseSeq({});}}}};
+app.plugins=[{saveState:'saved',httpSavingSet:new Set(),
+  hasUncommitData(){return 'saving'===this.saveState;},
+  updateSaveState(){this.saveState='saved'===this.webScoketSaveState&&'saved'===this.httpSaveState?'saved':'saving';}}];
 let entered=true,entryCalls=0;
 const element={closest:()=>entered?{}:null,__reactFiberTest:{memoizedProps:{app,onDoubleClick:()=>entryCalls++},return:null}};
 const ctx={URL,Map,Set,location:{origin:'https://test.feishu.cn',pathname:'/docx/DocTest'},document:{querySelectorAll:()=>[element]}};
@@ -239,9 +246,15 @@ const arrangeApp={
       const lookup=arrangeApp.nodeManager.nodeMap;
       arrangementSelected=['c','a','b'].filter(id=>args.nodeIds.includes(id)).map(id=>lookup.get(id));}},
   actionManager:{execAction(){},ioManager:{inited:true,pendingActions:[],docState:{appliedVersion:2},
-    sendAction(){},sendPendingActions(){},channelManager:{orderChannel:{localActions:[],localProcessing:false,
-      localOffline:false,getBaseSeq(){},addLocalAction(){},flushLocalActions(){}}}}},
-  undoRedoManager:{undoStack:[]},plugins:[{saveState:'saved',httpSavingSet:new Set(),hasUncommitData(){},updateSaveState(){}}],
+    sendAction(e){if(!this.inited){this.pendingActions.push(e);return;}this.channelManager.sendAction(e);},
+    sendPendingActions(){this.pendingActions.forEach(e=>this.channelManager.sendAction(e));this.pendingActions=[];},
+    channelManager:{orderChannel:{localActions:[],localProcessing:false,localOffline:false,
+      getBaseSeq(){return this.docState.appliedVersion;},
+      addLocalAction(e){this.localActions.push(e);this.processLocalActions();},
+      flushLocalActions(){if(!this.localActions.length||this.localOffline)return;this.sendLocalAction(this.localActions[0]);this.rebaseSeq({});}}}}},
+  undoRedoManager:{undoStack:[]},plugins:[{saveState:'saved',httpSavingSet:new Set(),
+    hasUncommitData(){return 'saving'===this.saveState;},
+    updateSaveState(){this.saveState='saved'===this.webScoketSaveState&&'saved'===this.httpSaveState?'saved':'saving';}}],
   interactCtx:{}
 };
 const arrangeElement={closest:()=>({}),__reactFiberTest:{memoizedProps:{app:arrangeApp},return:null}};
@@ -278,4 +291,47 @@ assert.equal(aligned.arrangement_bounds.a.y,30);assert.equal(aligned.arrangement
 assert.equal(aligned.arrangement_bounds.c.y,30);
 assert.equal(arrangeB.page.info.baseV2.angle,90);
 console.log('PASS: missing arrangement bounds reject before content; native selection order is reported unchanged');
+
+// Native save semantic contract: minified helper renames and socket typo fix
+// stay accepted while keeping the observed hash, whereas breaking any of the
+// seven save-contract methods rejects before writing.
+const saveBeforeInspect=adapter({...req,operation:{kind:'inspect'}}).native_save;
+assert.equal(saveBeforeInspect.available,true);
+assert.equal(saveBeforeInspect.contract,'io-order-channel-v1');
+assert.match(saveBeforeInspect.signature,/^[0-9a-f]{1,8}$/);
+const origSend=io.sendAction,origFlush=channel.flushLocalActions,origUpdate=app.plugins[0].updateSaveState;
+io.sendAction=function sendAction(e){if(!this.inited){this.pendingActions.push(e);return;}AB(this.docState.whiteboardToken,e),this.channelManager.sendAction(e);};
+channel.flushLocalActions=function flushLocalActions(){if(!this.localActions.length||this.localOffline)return;if(cd(e)&&ef(e))return;this.sendLocalAction(this.localActions[0]);this.rebaseSeq({});};
+app.plugins[0].updateSaveState=function updateSaveState(){this.saveState='saved'===this.webSocketSaveState&&'saved'===this.httpSaveState?'saved':'saving';};
+const renamedInspect=adapter({...req,operation:{kind:'inspect'}}).native_save;
+assert.equal(renamedInspect.available,true);
+assert.equal(renamedInspect.contract,'io-order-channel-v1');
+assert.notEqual(renamedInspect.signature,saveBeforeInspect.signature);
+assert.match(renamedInspect.signature,/^[0-9a-f]{1,8}$/);
+io.sendAction=origSend;channel.flushLocalActions=origFlush;app.plugins[0].updateSaveState=origUpdate;
+
+const contractMutations=[
+  ['io.sendAction',io,'sendAction',function sendAction(e){this.channelManager.sendAction(e);}],
+  ['io.sendPendingActions',io,'sendPendingActions',function sendPendingActions(){this.pendingActions=[];}],
+  ['ch.getBaseSeq',channel,'getBaseSeq',function getBaseSeq(){return this.docState.seq;}],
+  ['ch.addLocalAction',channel,'addLocalAction',function addLocalAction(e){this.localActions.push(e);}],
+  ['ch.flushLocalActions',channel,'flushLocalActions',function flushLocalActions(){this.localActions=[];}],
+  ['p.hasUncommitData',app.plugins[0],'hasUncommitData',function hasUncommitData(){return false;}],
+  ['p.updateSaveState',app.plugins[0],'updateSaveState',function updateSaveState(){this.saveState='saved';}]
+];
+const callsBeforeContract=contentCalls;
+for(const [label,target,prop,broken] of contractMutations){
+  const savedFn=target[prop];
+  target[prop]=broken;
+  const inspectedSave=adapter({...req,operation:{kind:'inspect'}}).native_save;
+  assert.equal(inspectedSave.available,false);
+  assert.equal(inspectedSave.reason,'UNVERIFIED_NATIVE_SAVE_INTERFACE');
+  assert.deepEqual(Array.from(inspectedSave.failed),[label]);
+  const blockedWrite=run({kind:'font',id:'free',font_size:22});
+  assert.match(blockedWrite.adapter_error,/UNVERIFIED_NATIVE_SAVE_INTERFACE/);
+  assert.equal(blockedWrite.content_write_started,false);
+  target[prop]=savedFn;
+}
+assert.equal(contentCalls,callsBeforeContract);
+console.log('PASS: native save semantic contract tolerates minified renames and rejects broken save methods');
 

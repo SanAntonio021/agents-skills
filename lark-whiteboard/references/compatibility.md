@@ -197,3 +197,9 @@ Docx/Wiki路由实测：新建文档返回Docx URL，网页自动进入同源Wik
 - 删除后紧接撤销：单条连线、单个无绑定线的形状各两次通过（6→7→8、8→9→10、19→20→21、21→22→23），删除与撤销均为 `confirmed` + `passed`，撤销后重开通过；RAW 只在首次恢复时出现已记录的 `locked` 和翻转默认值，第二次与删除前完全相同。另有两次撤销在保存确认后验收失败，保留为失败，不为其增加例外：带两条绑定线的形状（删除 4→5、撤销 5→6）恢复后两条线的层号互换，原生删除记录按层号从高到低保存，撤销按该顺序插回；独立文本（删除 17→18、撤销 18→19）恢复后服务端 RAW 多出空的 `style`。
 - 放行范围：`delete` 与 `undo` 加入 `73a62bde` 固定白名单。`delete` 用于根层形状、连线和独立文本，级联集合须与 `delete_ids` 完全一致。`undo` 在该版本只跟在恰好移除一个形状或一条连线的删除之后；runner 把“下一步是撤销”告知页面入口，移除多个对象或移除独立文本的删除在选择和内容调用前拒绝，分别返回 `UNDO_NOT_VERIFIED_FOR_BUILD:multi_object_delete` 和 `UNDO_NOT_VERIFIED_FOR_BUILD:text_delete`。两种拒绝均已实测，`not_written`，服务端 RAW 不变。旧版 `15acf339` 的行为未改；`font` 等其余未放行操作仍拒绝。
 - 未覆盖：该版本尚未放行 `group`，隔离画板无法建立原生组合，整组删除和含组合的画板未验证，保留组的成员仍在写前拒绝；锁定对象、旋转对象、带中间路径点的折线和曲线、层号不是互不相同整数的画板未验证。未验证的情形出现差异时按既有保护检查失败处理，不扩大例外。
+
+2026-12-09 原生保存状态监测改用结构与字段契约校验（`io-order-channel-v1`）：
+
+- 页面主命令 `73a62bde`、文字输入 `28714419`、视口刷新 `4987781c` 均未变化；仅保存七接口（`io.sendAction`、`io.sendPendingActions`、`orderChannel.getBaseSeq`、`addLocalAction`、`flushLocalActions`、`hasUncommitData`、`updateSaveState`）的全文 FNV-1a 哈希由 `f0f97b1a` 变为 `a140a0e`。逐函数读取证实，七个函数的队列与状态逻辑及八个只读状态字段（`inited`、`pendingActions`、`localActions`、`localProcessing`、`localOffline`、`appliedVersion`、`httpSavingSet`、`saveState`）均未变化，仅前端重新打包导致局部压缩助记符重新分配。
+- 因适配器从不调用这七个保存函数，仅用于只读判断发送队列是否清空与版本是否推进，本次将 `nativeSave` 的写前校验由“固定原文哈希白名单”改为“结构与成员契约 `io-order-channel-v1` + 全部运行时状态字段类型校验”，同时继续保留观测哈希 `signature` 供 `save_fence` 同会话一致性检查与审计追溯，并在校验失败时在报错中保留具体 `reason`、`signature` 及失败方法列表；兼容历史已固定签名的回执。真正执行写入的命令、文字输入、视口刷新等接口仍保持原有固定指纹白名单不变。
+- 隔离测试画板实测（两矩形与一条两端绑定直线）：连续执行矩形改字 `before → after`、连线标签 `init → verified`、矩形改字 `after → before` 及连线标签 `verified → done`，均以 `contract=io-order-channel-v1`、`signature=a140a0e` 取得原生保存回执，版本依次由 3 推进至 7、待发队列清空；除首次第三步重开遇到一次传输超时（该步已确认保存、未重放）外，其余各步及补测均通过服务端 RAW 回读与独立重开验收，实际查看原生预览 `preview.png` 确认文字与绑定线完整可见，全部自有标签页均确认关闭。软件测试新增 7 个方法逐项破坏拒绝、压缩符号重命名兼容及契约栅栏检查，全部 319 项 Python 单测与 4 组 JS 单测通过。

@@ -184,22 +184,33 @@
       width:Math.max(...points.map(p=>p.x))-Math.min(...points.map(p=>p.x)),height:Math.max(...points.map(p=>p.y))-Math.min(...points.map(p=>p.y))});
     return[n.id,{available:true,angle:b.angle,world_corners:world,world_rect:rect(world),screen_corners:screen,screen_rect:screen?rect(screen):null}];
   }));
+  const nativeSaveContract = 'io-order-channel-v1';
   const nativeSave = () => {
     const io=a.actionManager.ioManager,ch=io?.channelManager?.orderChannel,
       plugins=(a.plugins||[]).filter(p=>typeof p.hasUncommitData==='function'&&typeof p.updateSaveState==='function');
     if(!io||!ch||plugins.length!==1)return{available:false,reason:'NATIVE_SAVE_INTERFACE_UNAVAILABLE'};
-    const p=plugins[0],functions=[io.sendAction,io.sendPendingActions,ch.getBaseSeq,ch.addLocalAction,ch.flushLocalActions,p.hasUncommitData,p.updateSaveState];
-    if(functions.some(f=>typeof f!=='function'))return{available:false,reason:'NATIVE_SAVE_INTERFACE_UNAVAILABLE'};
-    const sources=functions.map(f=>f.toString()).join('\n');let hash=2166136261;
+    const p=plugins[0],entries=[
+      ['io.sendAction',io.sendAction,s=>s.includes('this.inited')&&s.includes('this.pendingActions')&&s.includes('this.channelManager.sendAction')],
+      ['io.sendPendingActions',io.sendPendingActions,s=>s.includes('this.pendingActions')&&s.includes('this.channelManager.sendAction')],
+      ['ch.getBaseSeq',ch.getBaseSeq,s=>/\breturn\b/.test(s)&&/this\.docState\??\.appliedVersion/.test(s)],
+      ['ch.addLocalAction',ch.addLocalAction,s=>s.includes('this.localActions')&&s.includes('this.processLocalActions')],
+      ['ch.flushLocalActions',ch.flushLocalActions,s=>s.includes('this.localActions')&&s.includes('this.localOffline')&&s.includes('this.sendLocalAction')&&s.includes('this.rebaseSeq')],
+      ['p.hasUncommitData',p.hasUncommitData,s=>s.includes('this.saveState')&&/['"]saving['"]/.test(s)],
+      ['p.updateSaveState',p.updateSaveState,s=>s.includes('this.saveState')&&s.includes('this.httpSaveState')&&/this\.web(?:Scoket|Socket)SaveState/.test(s)&&/['"]saved['"]/.test(s)&&/['"]saving['"]/.test(s)]
+    ];
+    if(entries.some(([,f])=>typeof f!=='function'))return{available:false,reason:'NATIVE_SAVE_INTERFACE_UNAVAILABLE'};
+    const fnSources=entries.map(([,f])=>f.toString());
+    const sources=fnSources.join('\n');let hash=2166136261;
     for(let j=0;j<sources.length;j++){hash^=sources.charCodeAt(j);hash=Math.imul(hash,16777619);}
     const saveSignature=(hash>>>0).toString(16);
-    if(!['8a287314','45ddc75e','f0f97b1a'].includes(saveSignature))return{available:false,reason:'UNVERIFIED_NATIVE_SAVE_INTERFACE',signature:saveSignature};
+    const failed=entries.filter(([,,check],idx)=>!check(fnSources[idx])).map(([name])=>name);
+    if(failed.length)return{available:false,reason:'UNVERIFIED_NATIVE_SAVE_INTERFACE',signature:saveSignature,failed};
     const applied=io.docState?.appliedVersion;
     if(typeof io.inited!=='boolean'||!Array.isArray(io.pendingActions)||!Array.isArray(ch.localActions)
       ||typeof ch.localProcessing!=='boolean'||typeof ch.localOffline!=='boolean'
       ||!Number.isInteger(applied)||applied<0||!(p.httpSavingSet instanceof Set)
       ||!['saving','saved'].includes(p.saveState))return{available:false,reason:'NATIVE_SAVE_STATE_INVALID',signature:saveSignature};
-    return{available:true,signature:saveSignature,initialized:io.inited,applied_version:applied,
+    return{available:true,contract:nativeSaveContract,signature:saveSignature,initialized:io.inited,applied_version:applied,
       pending:io.pendingActions.length,ordered_pending:ch.localActions.length,processing:ch.localProcessing,
       offline:ch.localOffline,save_state:p.saveState,http_pending:p.httpSavingSet.size};
   };
@@ -225,7 +236,7 @@
   if(op.kind!=='enter'&&!readiness.entered)fail('EDITOR_NOT_ENTERED');
   const saveBefore=nativeSave();
   if(!saveBefore.available)fail(saveBefore.reason);
-  if(signature==='73a62bde'&&!['45ddc75e','f0f97b1a'].includes(saveBefore.signature))fail('EDITOR_SAVE_BUILD_MISMATCH');
+  if(saveBefore.contract!==nativeSaveContract)fail('EDITOR_SAVE_BUILD_MISMATCH');
   if(!nativeSaveReady(saveBefore))fail('UNSAVED_NATIVE_IO_STATE');
   if (a.docState.seq !== a.docState.savedSeq) fail('UNSAVED_PAGE_STATE');
   if (request.expected && stable(snapshot()) !== stable(request.expected)) fail('STALE_PAGE_SNAPSHOT');
@@ -670,7 +681,7 @@
   const changed=stable(before)!==stable(snapshot())||stable(beforeAlpha)!==stable(renderAlpha())||stable(beforeEnds)!==stable(lineEndpoints());
   return {...result(), before, content_write_started:contentWriteStarted,
     ...(arrangementOrder?{arrangement_order:arrangementOrder,arrangement_before_bounds:arrangementBeforeBounds}:{}),
-    save_fence:{signature:saveBefore.signature,before_applied_version:saveBefore.applied_version,requires_ack:contentWriteStarted&&changed},
+    save_fence:{contract:saveBefore.contract,signature:saveBefore.signature,before_applied_version:saveBefore.applied_version,requires_ack:contentWriteStarted&&changed},
     transaction_count:count,refreshed_group_ids:refreshedGroups,restored_path_ids:restoredPaths,verified_bindings:verifiedBindings,verified_curve_points:verifiedCurvePoints,
     ...(op.kind==='delete'?{undo_receipt:{depth:a.undoRedoManager.undoStack.length,top:stable(a.undoRedoManager.undoStack.at(-1))}}:{})};
   }catch(error){return{adapter_error:String(error.message),content_write_started:contentWriteStarted};}

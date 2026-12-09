@@ -3,9 +3,9 @@ const production=fs.readFileSync(path.join(__dirname,'../scripts/editor.js'),'ut
 assert.match(production,/OPERATION_NOT_VERIFIED_FOR_BUILD/);
 assert.match(production,/'connect','anchors','delete','undo'\]\.includes\(op\.kind\)/);
 const buildGuard="if (!['15acf339','73a62bde'].includes(signature))";
-const saveGuard="if(!['8a287314','45ddc75e','f0f97b1a'].includes(saveSignature))";
-assert.ok(production.includes(buildGuard));assert.ok(production.includes(saveGuard));
-const source=production.replace(buildGuard,'if(false)').replace(saveGuard,'if(false)');
+const saveContractGuard="if(failed.length)return{available:false,reason:'UNVERIFIED_NATIVE_SAVE_INTERFACE',signature:saveSignature,failed};";
+assert.ok(production.includes(buildGuard));assert.ok(production.includes(saveContractGuard));
+const source=production.replace(buildGuard,'if(false)');
 
 const cloneable=value=>{
   const copy=JSON.parse(JSON.stringify(value));
@@ -48,8 +48,13 @@ function fixture(endOffset=0){
       }
       throw new Error('UNEXPECTED_COMMAND:'+name);
     }},
-    actionManager:{ioManager:{inited:true,pendingActions:[],docState:{appliedVersion:1},sendAction(){},sendPendingActions(){},
-      channelManager:{orderChannel:{localActions:[],localProcessing:false,localOffline:false,getBaseSeq(){},addLocalAction(){},flushLocalActions(){}}}},
+    actionManager:{ioManager:{inited:true,pendingActions:[],docState:{appliedVersion:1},
+      sendAction(e){if(!this.inited){this.pendingActions.push(e);return;}this.channelManager.sendAction(e);},
+      sendPendingActions(){this.pendingActions.forEach(e=>this.channelManager.sendAction(e));this.pendingActions=[];},
+      channelManager:{orderChannel:{localActions:[],localProcessing:false,localOffline:false,
+        getBaseSeq(){return this.docState.appliedVersion;},
+        addLocalAction(e){this.localActions.push(e);this.processLocalActions();},
+        flushLocalActions(){if(!this.localActions.length||this.localOffline)return;this.sendLocalAction(this.localActions[0]);this.rebaseSeq({});}}}},
       execAction(action){
         if(action.type===0){activeGroup={actionLogs:[{type:0}]};undoStack.push(activeGroup);return;}
         if(action.type===6){updates++;activeGroup.actionLogs.push({type:6});
@@ -72,7 +77,9 @@ function fixture(endOffset=0){
         if(action.type===1){if(activeGroup)activeGroup.actionLogs.push({type:1});activeGroup=null;return;}
       }
     },
-    undoRedoManager:{undoStack},plugins:[{saveState:'saved',httpSavingSet:new Set(),hasUncommitData(){},updateSaveState(){}}]};
+    undoRedoManager:{undoStack},plugins:[{saveState:'saved',httpSavingSet:new Set(),
+      hasUncommitData(){return 'saving'===this.saveState;},
+      updateSaveState(){this.saveState='saved'===this.webScoketSaveState&&'saved'===this.httpSaveState?'saved':'saving';}}]};
   const element={closest:()=>({}),__reactFiberTest:{memoizedProps:{app},return:null}};
   const context={URL,Map,Set,location:{origin:'https://test.feishu.cn',pathname:'/docx/DocTest'},document:{querySelectorAll:()=>[element]}};
   const adapter=vm.runInNewContext('('+source+')',context);

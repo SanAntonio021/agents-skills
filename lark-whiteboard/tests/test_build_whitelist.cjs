@@ -11,14 +11,14 @@ assert.deepEqual(released,['enter','observe','canvas_preview','text','caption','
 console.log('PASS: newer build releases exactly the live-verified operation kinds');
 
 const buildGuard="if (!['15acf339','73a62bde'].includes(signature))";
-const saveGuard="if(!['8a287314','45ddc75e','f0f97b1a'].includes(saveSignature))";
+const saveContractGuard="if(failed.length)return{available:false,reason:'UNVERIFIED_NATIVE_SAVE_INTERFACE',signature:saveSignature,failed};";
 // Treat the synthetic app as the newer build so the per-build guards themselves run.
 const newerBuild="if(signature==='73a62bde'&&!['enter'";
 const newerUndo="if(signature==='73a62bde'&&op.undo_follows===true){";
-assert.ok(production.includes(buildGuard));assert.ok(production.includes(saveGuard));
+assert.ok(production.includes(buildGuard));assert.ok(production.includes(saveContractGuard));
 assert.equal(production.split(newerBuild).length,2);assert.equal(production.split(newerUndo).length,2);
 // Without the two replacements below the synthetic app counts as the older build.
-const olderSource=production.replace(buildGuard,'if(false)').replace(saveGuard,'if(false)');
+const olderSource=production.replace(buildGuard,'if(false)');
 const newerSource=olderSource.replace(newerBuild,"if(!['enter'").replace(newerUndo,"if(op.undo_follows===true){");
 
 function fixture(source=newerSource){
@@ -51,10 +51,17 @@ function fixture(source=newerSource){
       selected=[];
       undoStack.push({actionLogs:[{type:0},{type:3,ids:[...gone].sort()},{type:1}]});
     }},
-    actionManager:{execAction(){},ioManager:{inited:true,pendingActions:[],docState:{appliedVersion:1},sendAction(){},sendPendingActions(){},
-      channelManager:{orderChannel:{localActions:[],localProcessing:false,localOffline:false,getBaseSeq(){},addLocalAction(){},flushLocalActions(){}}}}},
+    actionManager:{execAction(){},ioManager:{inited:true,pendingActions:[],docState:{appliedVersion:1},
+      sendAction(e){if(!this.inited){this.pendingActions.push(e);return;}this.channelManager.sendAction(e);},
+      sendPendingActions(){this.pendingActions.forEach(e=>this.channelManager.sendAction(e));this.pendingActions=[];},
+      channelManager:{orderChannel:{localActions:[],localProcessing:false,localOffline:false,
+        getBaseSeq(){return this.docState.appliedVersion;},
+        addLocalAction(e){this.localActions.push(e);this.processLocalActions();},
+        flushLocalActions(){if(!this.localActions.length||this.localOffline)return;this.sendLocalAction(this.localActions[0]);this.rebaseSeq({});}}}}},
     undoRedoManager:{undoStack,redoStack:[],undo(){undoCalls++;undoStack.pop();for(const n of removedNodes)nodeMap.set(n.id,n);removedNodes=[];}},
-    plugins:[{saveState:'saved',httpSavingSet:new Set(),hasUncommitData(){},updateSaveState(){}}]};
+    plugins:[{saveState:'saved',httpSavingSet:new Set(),
+      hasUncommitData(){return 'saving'===this.saveState;},
+      updateSaveState(){this.saveState='saved'===this.webScoketSaveState&&'saved'===this.httpSaveState?'saved':'saving';}}]};
   const element={closest:()=>({}),__reactFiberTest:{memoizedProps:{app},return:null}};
   const context={URL,Map,Set,location:{origin:'https://test.feishu.cn',pathname:'/docx/DocTest'},document:{querySelectorAll:()=>[element]}};
   const adapter=vm.runInNewContext('('+source+')',context);

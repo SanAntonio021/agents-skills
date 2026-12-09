@@ -2343,6 +2343,9 @@ class Runner:
                 time.sleep(min(0.2, remaining))
         return mode
 
+    LEGACY_NATIVE_SAVE_SIGNATURES = ('8a287314', '45ddc75e', 'f0f97b1a')
+    VERIFIED_NATIVE_SAVE_CONTRACT = 'io-order-channel-v1'
+
     @staticmethod
     def native_save_ready(state, fence=None, minimum_applied_version=None):
         """The legacy page sequence can remain zero while an IO action is queued."""
@@ -2354,9 +2357,25 @@ class Runner:
         if receipt.get('available') is not True:
             if fence is None and receipt.get('reason') == 'NATIVE_SAVE_INTERFACE_UNAVAILABLE':
                 return False
-            raise VerificationError('Native save interface is unavailable or unverified')
-        if receipt.get('signature') not in ('8a287314', '45ddc75e', 'f0f97b1a'):
-            raise VerificationError('Native save interface is unavailable or unverified')
+            details = []
+            if isinstance(receipt.get('reason'), str) and receipt['reason']:
+                details.append(receipt['reason'])
+            if isinstance(receipt.get('signature'), str) and receipt['signature']:
+                details.append('signature=' + receipt['signature'])
+            if isinstance(receipt.get('failed'), list) and receipt['failed']:
+                details.append('failed=' + ','.join(str(x) for x in receipt['failed']))
+            suffix = ' (' + ', '.join(details) + ')' if details else ''
+            raise VerificationError('Native save interface is unavailable or unverified' + suffix)
+        signature = receipt.get('signature')
+        contract = receipt.get('contract')
+        valid_hex_sig = isinstance(signature, str) and bool(re.fullmatch(r'[0-9a-f]{1,8}', signature))
+        if contract is None:
+            if signature not in Runner.LEGACY_NATIVE_SAVE_SIGNATURES:
+                suffix = f' (signature={signature})' if isinstance(signature, str) and signature else ''
+                raise VerificationError('Native save interface is unavailable or unverified' + suffix)
+        elif contract != Runner.VERIFIED_NATIVE_SAVE_CONTRACT or not valid_hex_sig:
+            raise VerificationError(
+                f'Native save interface is unavailable or unverified (contract={contract}, signature={signature})')
         for key in ('applied_version', 'pending', 'ordered_pending', 'http_pending'):
             if type(receipt.get(key)) is not int or receipt[key] < 0:
                 raise VerificationError('Native save counters are invalid')
@@ -2368,6 +2387,7 @@ class Runner:
         required = minimum_applied_version
         if fence is not None:
             if (not isinstance(fence, dict) or fence.get('signature') != receipt['signature']
+                    or ('contract' in fence and fence.get('contract') != contract)
                     or type(fence.get('before_applied_version')) is not int or fence['before_applied_version'] < 0
                     or type(fence.get('requires_ack')) is not bool):
                 raise VerificationError('Native save fence is invalid')

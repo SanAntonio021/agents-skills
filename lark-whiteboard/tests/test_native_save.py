@@ -13,20 +13,22 @@ import test_local_edits
 
 
 def saved(version=8, **changes):
-    value = dict(available=True, signature='8a287314', initialized=True, applied_version=version,
-                 pending=0, ordered_pending=0, processing=False, offline=False,
+    value = dict(available=True, contract='io-order-channel-v1', signature='8a287314', initialized=True,
+                 applied_version=version, pending=0, ordered_pending=0, processing=False, offline=False,
                  save_state='saved', http_pending=0)
     value.update(changes)
     return value
 
 
-def fence(ack=True):
-    return dict(signature='8a287314', before_applied_version=8, requires_ack=ack)
+def fence(ack=True, **changes):
+    value = dict(contract='io-order-channel-v1', signature='8a287314', before_applied_version=8, requires_ack=ack)
+    value.update(changes)
+    return value
 
 
 class NativeSave(unittest.TestCase):
     def test_verified_save_builds_require_matching_fence_and_drained_queue(self):
-        for signature in ('8a287314', '45ddc75e', 'f0f97b1a'):
+        for signature in ('8a287314', '45ddc75e', 'f0f97b1a', 'a140a0e'):
             with self.subTest(signature=signature):
                 state = dict(native_save=saved(9, signature=signature))
                 barrier = dict(fence(), signature=signature)
@@ -34,9 +36,30 @@ class NativeSave(unittest.TestCase):
                 state['native_save']['ordered_pending'] = 1
                 self.assertFalse(Runner.native_save_ready(state, barrier))
                 state['native_save']['ordered_pending'] = 0
-                barrier['signature'] = next(value for value in ('8a287314', '45ddc75e', 'f0f97b1a') if value != signature)
+                barrier['signature'] = next(value for value in ('8a287314', '45ddc75e', 'f0f97b1a', 'a140a0e') if value != signature)
                 with self.assertRaisesRegex(VerificationError, 'fence is invalid'):
                     Runner.native_save_ready(state, barrier)
+
+    def test_legacy_pinned_receipts_remain_accepted_and_unverified_contract_is_rejected(self):
+        for signature in ('8a287314', '45ddc75e', 'f0f97b1a'):
+            receipt = saved(9, signature=signature)
+            del receipt['contract']
+            barrier = fence(signature=signature)
+            del barrier['contract']
+            self.assertTrue(Runner.native_save_ready({'native_save': receipt}, barrier))
+        legacy_unknown = saved(9, signature='a140a0e')
+        del legacy_unknown['contract']
+        with self.assertRaisesRegex(VerificationError, r'unverified.*a140a0e'):
+            Runner.native_save_ready({'native_save': legacy_unknown})
+        with self.assertRaisesRegex(VerificationError, r'contract=unknown'):
+            Runner.native_save_ready({'native_save': saved(9, contract='unknown', signature='a140a0e')})
+        with self.assertRaisesRegex(VerificationError, r'fence is invalid'):
+            Runner.native_save_ready({'native_save': saved(9, signature='a140a0e')},
+                                     fence(contract='other', signature='a140a0e'))
+        broken = dict(available=False, reason='UNVERIFIED_NATIVE_SAVE_INTERFACE',
+                      signature='deadbeef', failed=['ch.flushLocalActions'])
+        with self.assertRaisesRegex(VerificationError, r'UNVERIFIED_NATIVE_SAVE_INTERFACE.*deadbeef.*ch\.flushLocalActions'):
+            Runner.native_save_ready({'native_save': broken})
 
     def waiting_runner(self, clock, receipt):
         runner = Runner.__new__(Runner)

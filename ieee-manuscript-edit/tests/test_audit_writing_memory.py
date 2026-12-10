@@ -364,6 +364,19 @@ def test_full_vocab_validation_checks_schema_routes_and_mapping(tmp_path: Path) 
     }
 
 
+def test_full_vocab_validation_accepts_three_column_terms_and_variants(tmp_path: Path) -> None:
+    root = make_vocab_root(tmp_path)
+    write(
+        root / "术语.md",
+        "# 术语\n\n| 中文 | 英文 | 缩写 |\n|---|---|---|\n"
+        "| 杂散分量 | spurious component | SC; sc |\n",
+    )
+
+    result = audit.validate_vocab_root(root)
+
+    assert result["term_rows"] == 1
+
+
 def test_full_vocab_validation_rejects_unmapped_match_rule(tmp_path: Path) -> None:
     root = make_vocab_root(tmp_path)
     maintenance = (root / "维护.md").read_text(encoding="utf-8")

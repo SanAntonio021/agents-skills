@@ -17,7 +17,7 @@ metadata:
 
 建立或沿用写作上下文后、处理正文前，读取[文稿协作](../writing-router/references/collaborative-writing.md)，按其中的范围和例外选择处理方式，并将实际路径记入 `loaded_refs`。直接调用本技能时同样执行；本轮已读且处理方式未变时沿用。
 
-所有模式读取 [共同质量规则](../writing-router/references/common-quality.md)。中文正文首次起草、续写、局部修改或审查前，同时读取 [AI 气味目录](../writing-router/references/ai-smell-catalog.md)，按共同质量规则的“中文正文展示前检查”加载适用词表并逐批检查；同任务未变时沿用。英文仍在完整草稿、结构重写、终稿审校和 `audit_only` 时读取气味目录。
+所有模式读取 [共同质量规则](../writing-router/references/common-quality.md)。中文正文首次起草、续写、局部修改或审查前，同时读取 [AI 气味目录](../writing-router/references/ai-smell-catalog.md)，按共同质量规则的“中文正文展示前检查”加载适用词表并逐批检查；同任务未变时沿用。英文论文起草、中文转英文及局部改写每次展示正文前，读取气味目录和 [Sainani 句子审查](references/sainani-sentence-review.md)第 1–3 轮核心检查，处理冗余、主动动词与上下文重复；局部任务不扩展为整稿五轮审查。完整草稿、结构重写、终稿审校和 `audit_only` 仍读取完整检查。
 
 | 模式 | 必读 |
 |---|---|
@@ -27,7 +27,7 @@ metadata:
 
 中文论文不得加载英文写作细则，英文论文不得加载中文写作细则。只有用户明确要求同时核对中英文两版时，`language=mixed` 才读取两份，并分别记录范围。
 
-私有样稿按语言读取：中文使用 `D:\BaiduSyncdisk\.agents\writing-samples\ieee-manuscript-edit-zh.md`，英文使用 `D:\BaiduSyncdisk\.agents\writing-samples\ieee-manuscript-edit-en.md`。只读取当前语言、`status: approved` 的正文，候选区不作为写作依据。公开技能不保存个人论文段落。
+按当前用户主目录下的 `.agent-rules/local.md` 定位私有样稿索引 `writing-profile/index.md`，再沿相对链接读取当前语言且 `status: approved` 的论文样稿；中文和英文分开加载，候选区不作为写作依据。缺少本地定位文件或私有入口时沿用当前文体规则，不因此阻断写作。公开技能不保存个人论文段落。长期参照卡的选文与提炼按[标杆论文参照](references/benchmark-papers.md)执行。
 
 ## 中文主稿与英文同步
 
@@ -56,8 +56,16 @@ metadata:
 3. 材料不足时只修能确认的表达；缺实验事实、比较条件或引用时列出缺项，不替作者补结论。
 4. 按中文或英文规则处理章节职责、信息顺序和句子。
 5. 核对公式、数字、单位、引用、图表和缩写。
-6. 中文每批展示正文前按共同质量规则和气味目录检查，完整稿再检查跨节重复和一致性；英文仍在完整稿检查空话、同义反复、伪转折、状态升级和机械对称。学术结构本身不算 AI 味。
-7. 按 `style-vocab` 的检查时机处理对应语言的通用表、论文表和术语表：中文局部段落结合语境检查，完整正式稿才运行词表审计；英文沿用原有检查时机。不重复调用通用改写，检查过程不作为正文交付。
+6. 中文每批展示正文前按共同质量规则和气味目录检查，完整稿再检查跨节重复和一致性；英文论文每次展示起草、翻译或局部改写内容前，按气味目录和 Sainani 第 1–3 轮核心检查删冗、优先明确动词并检查上下文重复；完整稿再检查空话、同义反复、伪转折、状态升级和机械对称。学术结构本身不算 AI 味。
+7. 按 `style-vocab` 的检查时机处理对应语言的通用表、论文表和术语表：中文局部段落结合语境检查，完整正式稿才运行词表审计；英文词表沿用原有审计时机。每个模型生成的中英文论文正文在写入或合并主稿前，都须显式运行论文缩写严格白名单审计；项目 `术语.md` 存在时一并传入，不存在时使用有效公共表，不跳过检查。不重复调用通用改写，检查过程不作为正文交付。
+
+## 论文正文入稿检查
+
+无论正文由 Gemini、Claude、GPT 或其他模型起草，在写入或合并主稿前都要完成当批写作检查，并运行 `scripts/audit_manuscript_conventions.py` 的严格缩写模式。单个文件使用对应语言；中英文混排按 `mixed`，多文件 LaTeX 显式传入主文件和本次涉及的子文件。项目内存在 `术语.md` 时传入 `--project-terms`，暂缺时使用技能自带公共表。`parse_error`、`blocked` 或尚未解决的缩写类 `unresolved` 均须先处理；表外缩写经用户确认登记后重跑。非阻断的语言审阅候选仍按报告类别人工判断。
+
+```text
+python -B -X utf8 scripts/audit_manuscript_conventions.py --input <稿件路径> --language en --strict-acronyms --format json
+```
 
 ## 按需参考
 
@@ -67,6 +75,7 @@ metadata:
 - IEEE 结构、引用和图表：[IEEE 结构与风格](references/ieee-structure-and-style.md)。
 - 目标 IEEE 模板：[官方模板缓存](references/ieee-official-template-cache.md)。
 - 术语长期维护：[写作记忆结构](references/writing-memory-schema.md)。
+- 标杆论文选文与提炼：[标杆论文参照](references/benchmark-papers.md)。
 - 分节起草、重写或跨节检查：[分节审查](references/section-by-section-review.md)。
 - 审稿回复（Response Letter）正文的起草、重排和审校：[审稿回复写作规范](references/response-letter.md)。
 

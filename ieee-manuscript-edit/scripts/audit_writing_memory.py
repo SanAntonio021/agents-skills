@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Sequence
 
+import terminology_table
+
 
 AUDIT_VERSION = "2.0"
 # Transitional fallback for Windows machines that still have the former fixed-location copy.
@@ -74,7 +76,6 @@ DOCUMENT_KINDS = (
     "other",
 )
 STYLE_HEADER = ("不建议", "建议", "例外")
-TERM_HEADER = ("中文", "英文")
 OVERRIDE_HEADER = ("条目", "匹配")
 
 
@@ -348,17 +349,10 @@ def validate_vocab_root(vocab_root: Path) -> dict[str, int]:
         style_rule_count += len(rows)
         active_sources.update(source for _, source, _, _ in rows)
 
-    term_rows = load_exact_table(vocab_root / "术语.md", TERM_HEADER)
-    seen_zh: set[str] = set()
-    seen_en: set[str] = set()
-    for line_number, cells in term_rows:
-        chinese, english = (cell.strip() for cell in cells)
-        if not chinese or not english:
-            raise AuditError(f"empty term in {vocab_root / '术语.md'}:{line_number}")
-        if chinese in seen_zh or english.casefold() in seen_en:
-            raise AuditError(f"duplicate term in {vocab_root / '术语.md'}:{line_number}")
-        seen_zh.add(chinese)
-        seen_en.add(english.casefold())
+    try:
+        term_rows = terminology_table.validate_vocab_terms(vocab_root / "术语.md")
+    except terminology_table.TerminologyError as exc:
+        raise AuditError(str(exc)) from exc
 
     maintenance_path = vocab_root / "维护.md"
     if not maintenance_path.is_file():

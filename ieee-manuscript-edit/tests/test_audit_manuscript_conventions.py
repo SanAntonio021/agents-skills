@@ -713,6 +713,7 @@ def test_json_schema_sorting_and_cli_output_are_stable_and_read_only(tmp_path: P
     report = json.loads(first.stdout)
 
     assert first.returncode == 1
+    assert report["schema_version"] == "1.0"
     assert first.stdout == second.stdout
     assert source.read_bytes() == before
     assert set(report) == REQUIRED_REPORT_KEYS
@@ -1106,6 +1107,8 @@ def test_visible_non_english_text_is_unresolved(tmp_path: Path) -> None:
     source = write_text(tmp_path, "chinese.md", "# Results\n\n系统保持稳定。\n")
     report = audit.audit_path(source)
 
+    assert report["schema_version"] == "1.0"
+    assert set(report) == REQUIRED_REPORT_KEYS
     assert findings(report, "unresolved", "INPUT_NON_ENGLISH_TEXT")
     assert report["status"] == "has_findings"
 

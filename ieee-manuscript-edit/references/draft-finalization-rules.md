@@ -5,20 +5,22 @@
 ## 输入与职责边界
 
 - 终稿精修可处理本技能原有的 Markdown、Word 和 LaTeX 文稿。
-- “终稿规范化”确定性审计 v1 只处理英文 Markdown 和单文件 LaTeX。
-- 多文件 LaTeX、Word/PDF 解析、中文论文和图像语义自动识别不在审计脚本 v1 范围内。
+- 确定性审计 `1.0` 保留原有英文 Markdown 与单文件 LaTeX 路径。
+- 严格缩写审计 `2.0` 支持中英文或混合稿、多 Markdown 输入和显式传入的多文件 LaTeX 工程；Word/PDF 解析和图像语义自动识别仍不在脚本范围内。
 - 终稿文字审校不等于全文科学审查。`paper-review` 负责用户要求的全文内容审查或模拟审稿；`journal-submission` 负责投稿合规检查与提交；`latex-paper` 负责模板、工程转换和编译；`style-vocab` 负责词级偏好。
 
 ## 固定处理顺序
 
-1. 修改前记录输入文件 SHA-256，并确认引用、citation keys、数字、单位、公式和图表编号的基线。
-2. 对 `.md` 或单文件 `.tex` 先运行只读审计：
+1. 修改前记录输入文件 SHA-256，并核对引用、citation keys、数字、单位、公式和图表编号的初始状态。
+2. 对 `.md` 或 `.tex` 先运行只读审计。论文正文在写入或合并主稿前显式启用严格缩写模式；项目 `术语.md` 存在时一并传入：
 
    ```text
-   python -X utf8 scripts/audit_manuscript_conventions.py --input <path> --format json
+   python -B -X utf8 scripts/audit_manuscript_conventions.py --input <path> --language en --strict-acronyms --format json
    ```
 
-3. 按 `safe_findings`、`review_candidates`、`protected_qualifiers`、`unresolved` 四类处理。退出码 `1` 仅表示存在发现；退出码 `2` 才是解析错误。
+   多文件 LaTeX 需重复传入 `--input`，第一个文件为根文件。脚本只按 `\input`/`\include` 展开本次明确传入的子文件，不读取未列入参数的文件。项目术语表暂缺时照常使用技能自带公共表。
+
+3. 按 `blocking_findings`、`safe_findings`、`review_candidates`、`protected_qualifiers`、`unresolved` 分类处理。严格模式退出码 `1` 表示存在非阻断发现，`2` 表示解析错误，`3` 表示阻断缩写；只有不存在 `parse_error`、`blocked` 或尚未解决的缩写类 `unresolved` 时，严格缩写门槛才通过。
 4. 先修引用和数据问题，再统一术语、缩写和图注，最后压缩元话语与重复内容。
 5. 所有修改完成后重新运行审计；最终工具报告的哈希、行号和计数只能来自修改后的文件。普通交付按共同质量规则分点给出必要问题，不落盘留存临时审计报告（如需脚本暂存则走系统临时目录并在核对后删除），用户追问明细时再提供。
 
@@ -70,7 +72,7 @@
 以下内容默认保护：
 
 - 实验假设、适用条件和测试范围；
-- 比较基准、公平比较条件和归一化口径；
+- 比较基准、公平比较条件和归一化方式；
 - 不确定性、误差条、标准差、置信区间和样本量；
 - 已知限制、未覆盖场景和证据边界；
 - 防止普遍化过度的限定，例如 `under the tested conditions`。
@@ -122,4 +124,4 @@ Markdown 的 ATX/Setext 标题、表格、原始 HTML 的 `table`/`pre`/`code`/`
 9. 拟合斜率只用于比较功率增长趋势或功率依赖关系；互调来源主要由频率关系、谱线位置和实验链路支撑。
 10. 中英双语场景下，英文稿按目标期刊风格二次重写。
 
-如果用户明确要求对齐个人论文文风，先读取 `D:\BaiduSyncdisk\.agents\writing-profile\index.md`；只有 `paper` 样稿标为 `approved` 时才读取当前语言的对应片段。只借句式密度、术语分层和信息推进方式，具体内容仍以当前稿件为准。
+如果用户明确要求采用个人论文文风，按当前用户主目录下的 `.agent-rules/local.md` 定位私有样稿索引 `writing-profile/index.md`，再沿相对链接读取当前语言且 `status: approved` 的片段。本机缺少定位文件或私有入口时沿用当前文体规则，不因此阻断写作。只借句式密度、术语分层和信息推进方式，具体内容仍以当前稿件为准。

@@ -218,11 +218,21 @@ class ParagraphQualityTests(unittest.TestCase):
             path = SKILLS_ROOT / genre / "SKILL.md"
             text = read_text(path)
             with self.subTest(entry=genre):
-                line = next(line for line in text.splitlines()
-                            if "中文正文首次起草、续写、局部修改或审查前" in line)
+                if genre in {"writing-router", "ieee-manuscript-edit"}:
+                    line = next(
+                        line for line in text.splitlines()
+                        if "中文正文" in line and "首次起草、续写、局部修改或审查前" in line
+                    )
+                    self.assertIn("英文论文起草", line)
+                    self.assertIn("Sainani", line)
+                else:
+                    line = next(
+                        line for line in text.splitlines()
+                        if "中文正文首次起草、续写、局部修改或审查前" in line
+                    )
+                    self.assertIn("英文仍", line)
                 self.assertIn("中文正文展示前检查", line)
                 self.assertIn("读取", line)
-                self.assertIn("英文在" if genre == "writing-router" else "英文仍", line)
                 self.assertIn((SKILLS_ROOT / CATALOG).resolve(), linked_paths(path))
                 self.assertLess(text.index(line), text.index("## 完成条件"))
 
@@ -234,7 +244,7 @@ class ParagraphQualityTests(unittest.TestCase):
         section = text.split(heading, 1)[1].split("\n## ", 1)[0]
         for fragment in [
             "首次起草、续写、局部修改或审查前", "每次展示正文前", "loaded_refs",
-            "标题和图表说明", "不扩展到普通讨论回复", "上下文已缺失",
+            "标题和图表说明", "不扩展到普通对话讨论回复", "上下文已缺失",
             "先核对数字、公式、术语、完成状态和成立条件", "没有损失就删除",
             "对照材料检查实际增删", "合理推断不能写成已确认安排",
             "润色和摘要只处理既有信息", "将建议与已有事实分开",
@@ -359,6 +369,43 @@ class ParagraphQualityTests(unittest.TestCase):
         self.assertIn('不为这些操作启动完整报告审计', report)
         self.assertIn('不能把未验收自动接成该交期结论的转折', report)
         self.assertIn('不要求在交付正文时宣布结果', vocab)
+
+    def test_paper_entrypoint_requires_local_english_checks_and_strict_acronym_gate(self):
+        paper_path = SKILLS_ROOT / "ieee-manuscript-edit/SKILL.md"
+        paper = read_text(paper_path)
+        english = read_text(SKILLS_ROOT / "ieee-manuscript-edit/references/english-paper.md")
+        final_audit = read_text(SKILLS_ROOT / "ieee-manuscript-edit/references/final-audit.md")
+        router = read_text(ROUTER / "SKILL.md")
+
+        self.assertIn("英文论文起草", paper)
+        self.assertIn("Sainani", paper)
+        self.assertIn("上下文重复", paper)
+        self.assertIn("Before displaying any English paper prose", english)
+        self.assertIn("Sainani", english)
+        self.assertIn("repetition against the surrounding context", english)
+        self.assertIn("英文论文起草", router)
+        self.assertIn("Sainani", router)
+        self.assertIn("上下文重复", router)
+        self.assertIn("--strict-acronyms", paper)
+        self.assertIn("--project-terms", paper)
+        self.assertIn("writing or merging", english)
+        self.assertIn("2.0", final_audit)
+        self.assertIn("parse_error", final_audit)
+        self.assertIn("blocked", final_audit)
+
+    def test_public_paper_guidance_has_no_machine_specific_drive_paths(self):
+        relative_paths = [
+            "ieee-manuscript-edit/SKILL.md",
+            "ieee-manuscript-edit/references/draft-finalization-rules.md",
+            "ieee-manuscript-edit/references/benchmark-papers.md",
+            "writing-router/references/common-quality.md",
+        ]
+        drive_path = re.compile(r"(?<![A-Za-z])[A-Za-z]:[\\/]")
+        for relative in relative_paths:
+            with self.subTest(path=relative):
+                self.assertIsNone(drive_path.search(read_text(SKILLS_ROOT / relative)))
+        self.assertIn(".agent-rules/local.md", read_text(SKILLS_ROOT / relative_paths[0]))
+        self.assertIn(".agent-rules/local.md", read_text(SKILLS_ROOT / relative_paths[1]))
 
 
 if __name__ == "__main__":

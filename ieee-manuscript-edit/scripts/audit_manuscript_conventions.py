@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
 
+import terminology_table
+
 
 SCHEMA_VERSION = "1.0"
 FORMAT_BY_SUFFIX = {".md": "markdown", ".markdown": "markdown", ".tex": "latex"}
@@ -435,11 +437,33 @@ def parse_markdown_headings(text: str) -> list[MarkdownHeading]:
             r"^ {0,3}(?P<marks>#{1,6})(?:[ \t]+|$)(?P<title>.*)$",
             raw,
         )
-        if not match:
-            continue
-        title = re.sub(r"[ \t]+#+[ \t]*$", "", match.group("title")).strip()
+        if match:
+            title = re.sub(r"[ \t]+#+[ \t]*$", "", match.group("title")).strip()
+            level = len(match.group("marks"))
+        else:
+            match = re.match(r"^ {0,3}\*\*(?P<title>[^*\n]+)\*\*[ \t]*$", raw)
+            if not match:
+                continue
+            title = match.group("title").strip()
+            if title.casefold() not in {
+                "abstract",
+                "摘要",
+                "keywords",
+                "key words",
+                "关键词",
+                "关键字",
+                "references",
+                "bibliography",
+                "acknowledgments",
+                "acknowledgements",
+                "参考文献",
+                "致谢",
+                "鸣谢",
+            }:
+                continue
+            level = 2
         headings.append(
-            MarkdownHeading(start, end, end, len(match.group("marks")), title)
+            MarkdownHeading(start, end, end, level, title)
         )
         atx_lines.add(index)
 
@@ -473,7 +497,11 @@ def markdown_named_section_ranges(
     text: str, headings: Sequence[MarkdownHeading] | None = None
 ) -> list[tuple[int, int]]:
     parsed = list(headings or parse_markdown_headings(text))
-    excluded = re.compile(r"^(?:references|bibliography|acknowledg(?:e)?ments?)$", re.I)
+    excluded = re.compile(
+        r"^(?:references|bibliography|acknowledg(?:e)?ments?|keywords|key\s*words|"
+        r"关键词|关键字|参考文献|致谢|鸣谢)$",
+        re.I,
+    )
     ranges: list[tuple[int, int]] = []
     for index, heading in enumerate(parsed):
         title = heading.title.strip(" *_`")
@@ -559,7 +587,7 @@ def parse_markdown(
         (
             item
             for item in headings
-            if item.title.strip(" *_`").lower() == "abstract"
+            if item.title.strip(" *_`").casefold() in {"abstract", "摘要"}
         ),
         None,
     )
@@ -574,7 +602,7 @@ def parse_markdown(
         abstract_range = (start, end)
     else:
         inline = re.search(
-            r"(?im)^\s*(?:\*\*)?abstract(?:\*\*)?\s*[\-:\u2014]\s*",
+            r"(?im)^\s*(?:\*\*)?(?:abstract|摘要)(?:\*\*)?\s*[\-:\u2014：]\s*",
             prose_visible,
         )
         if inline:
@@ -586,6 +614,17 @@ def parse_markdown(
         start, end = abstract_range
         scopes.append(Scope("abstract", "abstract", masked[start:end], start))
         replace_range(body_buffer, start, end)
+
+    if not abstract_range:
+        inline_abstract = re.search(
+            r"(?im)^\s*(?:\*\*)?摘要(?:\*\*)?\s*[：:]\s*",
+            prose_visible,
+        )
+        if inline_abstract:
+            start = inline_abstract.end()
+            end = find_paragraph_end(text, start)
+            scopes.append(Scope("abstract", "abstract", masked[start:end], start))
+            replace_range(body_buffer, inline_abstract.start(), end)
 
     caption_ranges: list[tuple[int, int]] = []
     image_pattern = re.compile(
@@ -609,6 +648,19 @@ def parse_markdown(
         raw_index += 1
         start, end = match.span("caption")
         kind = "table_caption" if text[start:end].lstrip().lower().startswith("table") else "caption"
+        scopes.append(Scope(f"{kind}:{raw_index}", kind, text[start:end], start))
+        caption_ranges.append(match.span())
+
+    chinese_caption = re.compile(
+        r"(?im)^\s*(?P<caption>(?P<label>[图表])\s*\d+(?:\s*[（(][A-Za-z0-9]+[）)])?"
+        r"\s*(?:[：:.、]|\s)\s*.+?)\s*$"
+    )
+    for match in chinese_caption.finditer(masked):
+        if any(start <= match.start() < end for start, end in caption_ranges):
+            continue
+        raw_index += 1
+        start, end = match.span("caption")
+        kind = "table_caption" if match.group("label") == "表" else "caption"
         scopes.append(Scope(f"{kind}:{raw_index}", kind, text[start:end], start))
         caption_ranges.append(match.span())
 
@@ -831,7 +883,10 @@ def latex_command_call_end(text: str, start: int, name_end: int) -> int:
 
 
 def latex_excluded_tail_start(text: str) -> int | None:
-    excluded = re.compile(r"^(?:references|bibliography|acknowledg(?:e)?ments?)$", re.I)
+    excluded = re.compile(
+        r"^(?:references|bibliography|acknowledg(?:e)?ments?|参考文献|致谢|鸣谢)$",
+        re.I,
+    )
     section = re.compile(r"\\section\*?(?![A-Za-z@])")
     starts: list[int] = []
     for match in section.finditer(text):
@@ -2367,7 +2422,1035 @@ def audit_path(path: Path) -> dict[str, object]:
     }
 
 
+STRICT_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?![A-Za-z0-9])")
+STRICT_PAREN_RE = re.compile(r"[（(](?P<inside>[^()（）\n]{1,180})[）)]")
+STRICT_STANDARD_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:IEEE|ITU-R|ITU-T|3GPP|ETSI|ISO|IEC|RFC|GB/T)\s+"
+    r"(?:(?:Std\.?|TR|TS|EN|Rec\.?)\s+)?(?:[A-Z]{1,3}\.?\s*)?"
+    r"[0-9]+(?:[.-][0-9A-Za-z]+)*(?![A-Za-z0-9])"
+)
+STRICT_MODULATION_RE = re.compile(
+    r"(?<![A-Za-z0-9])\d{1,4}-(?:QAM|PSK|APSK|PAM|FSK|ASK)(?![A-Za-z0-9])"
+)
+STRICT_MODEL_CONTEXT = re.compile(
+    r"(?i)(?:Keysight|Ceyear|Rohde\s*&\s*Schwarz|AWG|VNA|amplifier|mixer|"
+    r"synthesizer|oscilloscope|示波器|功放|混频器|放大器|信号源|倍频器)"
+)
+STRICT_NON_MODEL_ID_CONTEXT = re.compile(
+    r"(?i)(?:\b(?:grants?|funding|funded|awards?|contracts?)\b|"
+    r"\bproject\s+(?:no\.?|number|id)\b|资助|基金|项目编号|合同编号)"
+)
+STRICT_COMPOUND_SUFFIXES = {
+    "based", "assisted", "aided", "enabled", "driven", "free", "like",
+    "level", "band", "domain", "mode", "type", "only",
+}
+STRICT_UNITS = (
+    r"[munpkMGT]?Hz", r"dB(?:m|i|c|r|W)?", r"[kMG]?Baud",
+    r"[kMG]?Sa/s", r"[kMG]?bit/s", r"[kMG]?bps", r"[KMGTPE]iB", r"[kMG]?B",
+    r"[munpkM]?W", r"[munpkM]?V", r"[munpkM]?A", r"[munpkM]?s",
+    r"[munpk]?m", r"hPa", r"Pa", r"K", r"rad", r"sr", r"ppm", r"ppb",
+)
+STRICT_UNIT_RE = re.compile(
+    r"(?<![A-Za-z0-9])(?:" + "|".join(STRICT_UNITS) + r")(?![A-Za-z0-9])"
+)
+STRICT_BASE_EXEMPT = {
+    "IEEE", "DOI", "URL", "PDF", "ASCII", "UTF", "JSON", "XML", "HTML",
+    "ORCID", "SI", "ITU-R", "ITU-T", "3GPP", "ETSI", "ISO", "IEC", "RFC", "GB/T",
+}
+STRICT_ROMAN = {"I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX"}
+STRICT_ROMAN_CONTEXT = re.compile(
+    r"(?i)(?:Section|Sec\.|Part|Table|Fig\.|Figure|Chapter|Appendix|Phase|Stage|Type|Class|No\.|第)\s*$"
+)
+STRICT_MACRO_COMMANDS = {
+    "ac": "first", "acp": "first", "gls": "first", "glspl": "first",
+    "acl": "long", "glsentrylong": "long", "acf": "first_once", "glsfirst": "first_once",
+    "acs": "short", "glsentryshort": "short",
+}
+
+
+@dataclass(frozen=True)
+class StrictDocument:
+    path: Path
+    text: str
+    payload: bytes
+    source_map: SourceMap
+    scopes: tuple[Scope, ...]
+    parser_unresolved: tuple[dict[str, object], ...]
+
+
+@dataclass(frozen=True)
+class StrictUnit:
+    scope_id: str
+    kind: str
+    text: str
+    start_offset: int
+    document: StrictDocument
+
+
+@dataclass(frozen=True)
+class StrictOccurrence:
+    token: str
+    start: int
+    end: int
+    kind: str = "text"
+    macro_key: str | None = None
+
+
+@dataclass(frozen=True)
+class LatexInclude:
+    start: int
+    end: int
+    evidence: str
+    target: Path
+
+
+def normalize_expansion(value: str) -> str:
+    value = value.replace("–", "-").replace("—", "-").replace("−", "-")
+    value = re.sub(r"\\(?:text|mathrm|textrm|emph|mbox)\s*\{([^{}]*)\}", r"\1", value)
+    value = re.sub(r"[{}*_`$]", "", value)
+    value = re.sub(r"\s+", " ", value).strip().casefold()
+    return value
+
+
+def mask_strict_units(text: str) -> str:
+    masked = mask_matches(text, (STRICT_STANDARD_RE, STRICT_MODULATION_RE, STRICT_UNIT_RE))
+    masked = mask_matches(masked, (re.compile(r"(?<![A-Za-z0-9])(?:O2|H2O|CO2|N2|O3)(?![A-Za-z0-9])"),))
+    masked = mask_matches(masked, (re.compile(r"(?<![A-Za-z0-9])S[1-4][1-4](?![A-Za-z0-9])"),))
+    return masked
+
+
+def strict_candidate_occurrences(
+    text: str,
+    aliases: set[str],
+) -> list[StrictOccurrence]:
+    visible = mask_strict_units(text)
+    candidates: list[StrictOccurrence] = []
+    for match in STRICT_TOKEN_RE.finditer(visible):
+        token = match.group(0)
+        if re.fullmatch(r"([A-Z])\d+-\1\d+", token):
+            continue
+        pieces = token.split("-")
+        if len(pieces) > 1 and pieces[-1].casefold() in STRICT_COMPOUND_SUFFIXES:
+            prefix_end = match.start() + len("-".join(pieces[:-1]))
+            prefix = "-".join(pieces[:-1])
+            if prefix in aliases or sum(char.isupper() for char in prefix) >= 2:
+                candidates.append(StrictOccurrence(prefix, match.start(), prefix_end))
+            continue
+        if len(pieces) > 1:
+            acronym_parts = [
+                (index, piece)
+                for index, piece in enumerate(pieces)
+                if piece in aliases or sum(char.isupper() for char in piece) >= 2
+            ]
+            if len(acronym_parts) == 1:
+                part_index, part = acronym_parts[0]
+                other_parts = [
+                    piece
+                    for index, piece in enumerate(pieces)
+                    if index != part_index
+                ]
+                if all(re.fullmatch(r"[a-z]+", piece) for piece in other_parts):
+                    start = match.start() + sum(
+                        len(piece) + 1 for piece in pieces[:part_index]
+                    )
+                    candidates.append(StrictOccurrence(part, start, start + len(part)))
+                    continue
+        if token in STRICT_BASE_EXEMPT:
+            continue
+        if token in aliases or sum(char.isupper() for char in token) >= 2:
+            if re.search(r"\d{3,}", token):
+                prefix = re.split(r"[.!?。！？\n]", visible[: match.start()])[-1]
+                suffix = re.split(r"[.!?。！？\n]", visible[match.end() :])[0]
+                context = " ".join(prefix.split()[-3:] + suffix.split()[:3])
+                if STRICT_NON_MODEL_ID_CONTEXT.search(context):
+                    continue
+                if STRICT_MODEL_CONTEXT.search(context) or token in aliases:
+                    continue
+                candidates.append(StrictOccurrence(token, match.start(), match.end(), "model_review"))
+                continue
+            if token in STRICT_ROMAN:
+                prefix = visible[max(0, match.start() - 24) : match.start()]
+                if STRICT_ROMAN_CONTEXT.search(prefix):
+                    continue
+            candidates.append(StrictOccurrence(token, match.start(), match.end()))
+    return candidates
+
+
+def strict_parenthetical_abbreviations(
+    text: str, aliases: set[str]
+) -> list[tuple[re.Match[str], StrictOccurrence]]:
+    found: list[tuple[re.Match[str], StrictOccurrence]] = []
+    for parenthetical in STRICT_PAREN_RE.finditer(text):
+        inside = parenthetical.group("inside")
+        token_matches = [
+            match for match in STRICT_TOKEN_RE.finditer(inside)
+            if match.group(0) in aliases or sum(char.isupper() for char in match.group(0)) >= 2
+        ]
+        if not token_matches:
+            continue
+        token_match = token_matches[-1]
+        token = token_match.group(0)
+        start = parenthetical.start("inside") + token_match.start()
+        end = parenthetical.start("inside") + token_match.end()
+        found.append((parenthetical, StrictOccurrence(token, start, end, "definition")))
+    return found
+
+
+def strict_expansion_candidates(
+    text: str, parenthetical: re.Match[str], occurrence: StrictOccurrence
+) -> list[str]:
+    inside = parenthetical.group("inside")
+    local_start = occurrence.start - parenthetical.start("inside")
+    inside_prefix = inside[:local_start].strip(" \t,，;；:：")
+    candidates: list[str] = []
+    if inside_prefix:
+        candidates.append(inside_prefix)
+    before = text[: parenthetical.start()]
+    boundary = max(before.rfind(mark) for mark in ".;:!?。！？\n") + 1
+    trailing = before[boundary:].strip(" \t,，;；:：")
+    if trailing:
+        candidates.append(trailing)
+    return candidates
+
+
+def strict_match_expansion(
+    candidates: Sequence[str], entry: terminology_table.TermEntry
+) -> tuple[bool, bool, str]:
+    """Return (matched, ambiguous_chinese, normalized_observed_form)."""
+    normalized_english = terminology_table.normalized_english(
+        normalize_expansion(entry.english)
+    )
+    normalized_chinese = re.sub(r"\s+", "", entry.chinese)
+    for candidate in candidates:
+        normalized = normalize_expansion(candidate)
+        english_words = re.findall(r"[A-Za-z0-9]+(?:[-/][A-Za-z0-9]+)*", candidate)
+        if normalized and normalized.endswith(normalized_english):
+            return True, False, normalized_english
+        if normalized_chinese and re.sub(r"\s+", "", candidate).endswith(normalized_chinese):
+            return True, False, normalized_english
+        for other in (entry.english, entry.chinese):
+            if other and normalized.endswith(normalize_expansion(other)):
+                return True, False, normalized_english
+        if re.search(r"[\u3400-\u9fff]", candidate):
+            return False, True, normalized
+        if len(english_words) >= 2:
+            return False, False, normalized
+    return False, False, ""
+
+
+def parse_latex_acronym_declarations(
+    text: str,
+) -> tuple[dict[str, tuple[str, str]], list[tuple[int, int]], list[tuple[int, str]]]:
+    declarations: dict[str, tuple[str, str]] = {}
+    ranges: list[tuple[int, int]] = []
+    unresolved: list[tuple[int, str]] = []
+
+    def read_group(source: str, start: int, opening: str, closing: str) -> tuple[str, int] | None:
+        if start >= len(source) or source[start] != opening:
+            return None
+        depth = 1
+        cursor = start + 1
+        while cursor < len(source):
+            if source[cursor] == opening and not is_escaped(source, cursor):
+                depth += 1
+            elif source[cursor] == closing and not is_escaped(source, cursor):
+                depth -= 1
+                if depth == 0:
+                    return source[start + 1 : cursor], cursor + 1
+            cursor += 1
+        return None
+
+    command = re.compile(r"\\(?P<name>newacronym|DeclareAcronym)(?![A-Za-z@])")
+    for match in command.finditer(text):
+        cursor = match.end()
+        while cursor < len(text) and text[cursor].isspace():
+            cursor += 1
+        if match.group("name") == "newacronym":
+            if cursor < len(text) and text[cursor] == "[":
+                option = read_group(text, cursor, "[", "]")
+                if option is None:
+                    unresolved.append((match.start(), r"unclosed optional \newacronym options"))
+                    continue
+                cursor = option[1]
+                while cursor < len(text) and text[cursor].isspace():
+                    cursor += 1
+            groups: list[str] = []
+            end = cursor
+            for _ in range(3):
+                group = read_group(text, end, "{", "}")
+                if group is None:
+                    break
+                groups.append(group[0].strip())
+                end = group[1]
+                while end < len(text) and text[end].isspace():
+                    end += 1
+            if len(groups) != 3:
+                unresolved.append((match.start(), r"unsupported or malformed \newacronym declaration"))
+                continue
+            key, short, long = groups
+            declarations[key] = (short, long)
+            ranges.append((match.start(), end))
+            continue
+
+        key_group = read_group(text, cursor, "{", "}")
+        if key_group is None:
+            unresolved.append((match.start(), r"malformed \DeclareAcronym key"))
+            continue
+        option_group = read_group(text, key_group[1], "{", "}")
+        if option_group is None:
+            unresolved.append((match.start(), r"malformed \DeclareAcronym properties"))
+            continue
+        properties: dict[str, str] = {}
+        fields: list[str] = []
+        field_start = 0
+        brace_depth = 0
+        for index, char in enumerate(option_group[0]):
+            if char == "{" and not is_escaped(option_group[0], index):
+                brace_depth += 1
+            elif char == "}" and not is_escaped(option_group[0], index):
+                brace_depth -= 1
+            elif char == "," and brace_depth == 0:
+                fields.append(option_group[0][field_start:index])
+                field_start = index + 1
+        fields.append(option_group[0][field_start:])
+        for field in fields:
+            key_value = field.split("=", 1)
+            if len(key_value) != 2:
+                continue
+            property_name, value = (part.strip() for part in key_value)
+            if property_name in {"short", "long"}:
+                value = value.strip()
+                if value.startswith("{") and value.endswith("}"):
+                    value = value[1:-1].strip()
+                properties[property_name] = value
+        if set(properties) != {"short", "long"}:
+            unresolved.append((match.start(), r"unsupported nested \DeclareAcronym properties"))
+            continue
+        declarations[key_group[0].strip()] = (properties["short"], properties["long"])
+        ranges.append((match.start(), option_group[1]))
+    return declarations, ranges, unresolved
+
+
+def load_strict_terms(
+    vocab_root: Path | None, project_terms: Path | None
+) -> tuple[tuple[terminology_table.TermEntry, ...], dict[str, object], dict[str, object]]:
+    default_root = Path(__file__).resolve().parents[2] / "style-vocab" / "vocab"
+    root = vocab_root.resolve() if vocab_root else default_root
+    global_path = root / "术语.md"
+    global_table: terminology_table.ParsedTable | None = None
+    project_table: terminology_table.ParsedTable | None = None
+    global_source: dict[str, object] = {"path": None, "sha256": None, "rows": 0}
+    project_source: dict[str, object] = {"path": None, "sha256": None, "rows": 0}
+    if global_path.is_file():
+        global_table = terminology_table.parse_table(global_path)
+        payload = global_path.read_bytes()
+        global_source = {
+            "path": str(global_path.resolve()),
+            "sha256": sha256_bytes(payload),
+            "rows": len(global_table.entries),
+        }
+    if project_terms is not None:
+        project_path = project_terms.resolve()
+        project_table = terminology_table.parse_table(project_path)
+        payload = project_path.read_bytes()
+        project_source = {
+            "path": str(project_path),
+            "sha256": sha256_bytes(payload),
+            "rows": len(project_table.entries),
+        }
+    if global_table is None and project_table is None:
+        raise terminology_table.TerminologyError("neither a valid global nor project terminology table is available")
+    if global_table is None:
+        global_table = terminology_table.ParsedTable((), (), 3)
+    return terminology_table.merge_tables(global_table, project_table), global_source, project_source
+
+
+def build_strict_alias_map(
+    entries: Sequence[terminology_table.TermEntry],
+) -> dict[str, terminology_table.TermEntry]:
+    aliases: dict[str, terminology_table.TermEntry] = {}
+    for entry in entries:
+        for alias in entry.abbreviations:
+            if alias in aliases:
+                raise terminology_table.TerminologyError(
+                    f"abbreviation conflict for {alias}: '{aliases[alias].chinese}' and '{entry.chinese}'"
+                )
+            aliases[alias] = entry
+    return aliases
+
+
+class StrictDocumentInputError(ValueError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def read_strict_document(path: Path) -> StrictDocument:
+    suffix = path.suffix.lower()
+    if suffix not in FORMAT_BY_SUFFIX:
+        raise StrictDocumentInputError(
+            "unsupported_format", f"unsupported input format: {path}"
+        )
+    payload = path.read_bytes()
+    text = payload.decode("utf-8-sig")
+    if not text.strip():
+        raise StrictDocumentInputError("empty_input", f"empty input: {path}")
+    resolved = path.resolve()
+    source_map = SourceMap(text)
+    if FORMAT_BY_SUFFIX[suffix] == "markdown":
+        scopes, parser_unresolved = parse_markdown(text, source_map, str(resolved))
+    else:
+        scopes, parser_unresolved = parse_latex(text, source_map, str(resolved))
+    return StrictDocument(
+        resolved,
+        text,
+        payload,
+        source_map,
+        tuple(scopes),
+        tuple(parser_unresolved),
+    )
+
+
+def latex_include_targets(document: StrictDocument) -> list[LatexInclude]:
+    result: list[LatexInclude] = []
+    for finding in document.parser_unresolved:
+        if finding.get("rule_id") != "LATEX_EXTERNAL_FILE":
+            continue
+        evidence = str(finding.get("evidence", ""))
+        match = re.fullmatch(r"\\(?:input|include)(?![A-Za-z@])\s*\{(?P<target>[^{}]+)\}", evidence)
+        if match is None:
+            continue
+        line_number = int(finding.get("line", 1))
+        line_start = document.source_map.line_starts[line_number - 1]
+        local_start = document.text.find(evidence, line_start)
+        if local_start < 0:
+            continue
+        start = local_start
+        end = local_start + len(evidence)
+        target = Path(match.group("target").strip())
+        if not target.suffix:
+            target = target.with_suffix(".tex")
+        result.append(
+            LatexInclude(start, end, evidence, (document.path.parent / target).resolve())
+        )
+    return result
+
+
+def build_strict_units(
+    documents: Sequence[StrictDocument],
+) -> tuple[list[StrictUnit], list[dict[str, object]], list[dict[str, object]]]:
+    by_path = {document.path: document for document in documents}
+    unresolved: list[dict[str, object]] = []
+    body_units: list[StrictUnit] = []
+    visited: set[Path] = set()
+    active: list[Path] = []
+
+    def body_scope(document: StrictDocument) -> Scope:
+        return next(
+            (scope for scope in document.scopes if scope.kind == "body"),
+            Scope("body", "body", document.text, 0),
+        )
+
+    def append_latex_body(document: StrictDocument) -> None:
+        if document.path in active:
+            chain = " -> ".join(str(item) for item in active + [document.path])
+            raise ValueError(f"LaTeX input cycle: {chain}")
+        active.append(document.path)
+        visited.add(document.path)
+        scope = body_scope(document)
+        includes = latex_include_targets(document)
+        cursor = 0
+        for include in includes:
+            if include.start > cursor:
+                body_units.append(
+                    StrictUnit("body", "body", scope.text[cursor : include.start], cursor, document)
+                )
+            if include.target in by_path:
+                append_latex_body(by_path[include.target])
+            else:
+                unresolved.append(
+                    unresolved_finding(
+                        str(document.path),
+                        document.source_map,
+                        include.start,
+                        "LATEX_EXTERNAL_FILE",
+                        "The referenced LaTeX file was not supplied in this audit input set.",
+                        include.evidence,
+                    )
+                )
+            cursor = include.end
+        if cursor < len(scope.text):
+            body_units.append(
+                StrictUnit("body", "body", scope.text[cursor:], cursor, document)
+            )
+        active.pop()
+
+    for document in documents:
+        body = body_scope(document)
+        if FORMAT_BY_SUFFIX[document.path.suffix.lower()] == "latex":
+            continue
+        body_units.append(StrictUnit("body", "body", body.text, body.start_offset, document))
+
+    root_tex = next(
+        (document for document in documents if FORMAT_BY_SUFFIX[document.path.suffix.lower()] == "latex"),
+        None,
+    )
+    if root_tex is not None:
+        append_latex_body(root_tex)
+        for document in documents:
+            if FORMAT_BY_SUFFIX[document.path.suffix.lower()] != "latex":
+                continue
+            if document.path not in visited:
+                unresolved.append(
+                    unresolved_finding(
+                        str(document.path), document.source_map, 0, "LATEX_INPUT_UNLINKED",
+                        "This supplied LaTeX file is not included from the first LaTeX input.",
+                        document.path.name,
+                    )
+                )
+
+    units = list(body_units)
+    for document in documents:
+        multiple = len(documents) > 1
+        prefix = document.path.name + "#" if multiple else ""
+        for scope in document.scopes:
+            if scope.kind == "body":
+                continue
+            units.append(
+                StrictUnit(prefix + scope.scope_id, scope.kind, scope.text, scope.start_offset, document)
+            )
+    return units, unresolved, []
+
+
+def strict_parse_error_report(
+    paths: Sequence[Path], language: str, strict_acronyms: bool,
+    code: str, message: str, error_path: Path | None = None, line: int | None = None,
+) -> dict[str, object]:
+    error: dict[str, object] = {"code": code, "message": message}
+    if error_path is not None:
+        error["path"] = str(error_path.resolve())
+    if line is not None:
+        error["line"] = line
+    categories = {name: [] for name in ("blocking_findings", *CATEGORY_NAMES)}
+    return {
+        "schema_version": "2.0",
+        "status": "parse_error",
+        "mode": {"language": language, "strict_acronyms": strict_acronyms},
+        "inputs": [],
+        "terms_sources": {"global_terms": None, "project_terms": None},
+        "scopes": [],
+        **categories,
+        "counts": {"blocking_findings": 0, **{name: 0 for name in CATEGORY_NAMES}, "total": 0},
+        "error": error,
+    }
+
+
+def strict_make_finding(
+    category: str,
+    rule_id: str,
+    unit: StrictUnit,
+    offset: int,
+    token: str,
+    message: str,
+    evidence: str,
+) -> dict[str, object]:
+    finding = make_finding(
+        rule_id,
+        "acronym",
+        str(unit.document.path),
+        unit.document.source_map,
+        unit.start_offset + offset,
+        unit.scope_id,
+        message,
+        evidence,
+    )
+    finding["_category"] = category
+    finding["_group_token"] = token
+    return finding
+
+
+def merge_strict_findings(findings: Sequence[dict[str, object]]) -> dict[str, list[dict[str, object]]]:
+    grouped: dict[tuple[str, str, str], list[dict[str, object]]] = {}
+    for finding in findings:
+        key = (
+            str(finding.get("rule_id", "")),
+            str(finding.get("scope", "")),
+            str(finding.get("_group_token", "")),
+        )
+        grouped.setdefault(key, []).append(finding)
+    result = {name: [] for name in ("blocking_findings", *CATEGORY_NAMES)}
+    for items in grouped.values():
+        first = dict(items[0])
+        category = str(first.pop("_category"))
+        token = str(first.pop("_group_token"))
+        for item in items[1:]:
+            item_evidence = str(item.get("evidence", ""))
+            if item_evidence and item_evidence not in str(first.get("evidence", "")):
+                first["evidence"] = str(first.get("evidence", "")) + " | " + item_evidence
+        if len(items) > 1:
+            first["evidence"] = f"{first.get('evidence', token)} (count={len(items)})"
+        result[category].append(first)
+    for category in result:
+        result[category] = stable_sort(result[category])
+    return result
+
+
+def strict_acronym_findings(
+    units: Sequence[StrictUnit],
+    aliases: dict[str, terminology_table.TermEntry],
+    declarations_by_path: dict[Path, dict[str, tuple[str, str]]],
+) -> dict[str, list[dict[str, object]]]:
+    raw_findings: list[dict[str, object]] = []
+    alias_set = set(aliases)
+    definitions: list[tuple[int, StrictOccurrence, str, bool]] = []
+    definitions_by_unit: dict[int, dict[int, tuple[str, bool, str]]] = {}
+
+    for unit_index, unit in enumerate(units):
+        markdown = FORMAT_BY_SUFFIX.get(unit.document.path.suffix.lower()) == "markdown"
+        visible = mask_inline_markup(unit.text, markdown=markdown)
+        parentheticals = strict_parenthetical_abbreviations(visible, alias_set)
+        unit_definitions: dict[int, tuple[str, bool, str]] = {}
+        for parenthetical, occurrence in parentheticals:
+            candidates = strict_expansion_candidates(visible, parenthetical, occurrence)
+            entry = aliases.get(occurrence.token)
+            if entry is None:
+                continue
+            matched, ambiguous_chinese, observed = strict_match_expansion(candidates, entry)
+            unit_definitions[occurrence.start] = (occurrence.token, matched, observed)
+            definitions.append((unit_index, occurrence, observed or "", matched))
+            if not matched:
+                if ambiguous_chinese:
+                    raw_findings.append(
+                        strict_make_finding(
+                            "unresolved", "ACR_EXPANSION_UNRESOLVED", unit, occurrence.start,
+                            occurrence.token,
+                            "The Chinese expansion boundary cannot be determined reliably.",
+                            visible[parenthetical.start() : parenthetical.end()],
+                        )
+                    )
+                else:
+                    raw_findings.append(
+                        strict_make_finding(
+                            "blocking_findings", "ACR_EXPANSION_MISMATCH", unit,
+                            occurrence.start, occurrence.token,
+                            "The explicit expansion does not match the approved terminology entry.",
+                            visible[parenthetical.start() : parenthetical.end()],
+                        )
+                    )
+        definitions_by_unit[unit_index] = unit_definitions
+
+    forms_by_token: dict[str, set[str]] = {}
+    valid_definitions_by_scope: dict[str, set[str]] = {}
+    for unit_index, occurrence, observed, matched in definitions:
+        unit = units[unit_index]
+        if observed:
+            forms_by_token.setdefault(occurrence.token, set()).add(observed)
+        if matched:
+            valid_definitions_by_scope.setdefault(unit.scope_id, set()).add(occurrence.token)
+    document_units: dict[Path, StrictUnit] = {}
+    for unit in units:
+        document_units.setdefault(unit.document.path, unit)
+    for path, declarations in declarations_by_path.items():
+        unit = document_units.get(path)
+        if unit is None:
+            continue
+        macro_scope = f"{path.name}#macro-declarations"
+        for key, (short, long) in declarations.items():
+            short_text = re.sub(r"\\[A-Za-z@]+\*?", "", short)
+            token = " ".join(match.group(0) for match in STRICT_TOKEN_RE.finditer(short_text))
+            entry = aliases.get(token)
+            if entry is None:
+                raw_findings.append(
+                    strict_make_finding(
+                        "blocking_findings", "ACR_NOT_WHITELISTED", unit, 0, token or key,
+                        "The LaTeX acronym declaration is not in the approved terminology whitelist.",
+                        f"{short} ({key})",
+                    )
+                )
+                continue
+            matched, _, observed = strict_match_expansion([long], entry)
+            if not matched:
+                raw_findings.append(
+                    strict_make_finding(
+                        "blocking_findings", "ACR_EXPANSION_MISMATCH", unit, 0, token,
+                        "The LaTeX acronym declaration does not match the approved terminology entry.",
+                        f"{long} ({token})",
+                    )
+                )
+                continue
+            forms_by_token.setdefault(token, set()).add(observed or normalize_expansion(long))
+            valid_definitions_by_scope.setdefault(macro_scope, set()).add(token)
+    conflicting = {token for token, forms in forms_by_token.items() if len(forms) > 1}
+    for token in sorted(conflicting):
+        first = next((item for item in definitions if item[1].token == token), None)
+        if first is None:
+            continue
+        first_index, first_occurrence, _, _ = first
+        raw_findings.append(
+            strict_make_finding(
+                "blocking_findings", "ACR_CONFLICTING_MAPPING", units[first_index],
+                first_occurrence.start, token,
+                "The manuscript contains conflicting explicit expansions for one acronym.",
+                f"{token}: " + " | ".join(sorted(forms_by_token[token])),
+            )
+        )
+
+    known_scope_definitions = {
+        token: {scope for scope, tokens in valid_definitions_by_scope.items() if token in tokens}
+        for token in alias_set
+    }
+    seen_in_scope: dict[str, set[str]] = {}
+    # Process each scope in logical document order. The body scope is shared by
+    # all supplied manuscript files and follows the LaTeX include expansion.
+    for unit_index, unit in enumerate(units):
+        markdown = FORMAT_BY_SUFFIX.get(unit.document.path.suffix.lower()) == "markdown"
+        visible = mask_inline_markup(unit.text, markdown=markdown)
+        declarations = declarations_by_path.get(unit.document.path, {})
+        candidate_text = list(visible)
+        events: list[StrictOccurrence] = []
+        for macro in re.finditer(r"\\(?P<name>[A-Za-z@]+)\s*\{(?P<key>[^{}]+)\}", unit.text):
+            name = macro.group("name")
+            key = macro.group("key").strip()
+            if name not in STRICT_MACRO_COMMANDS and not name.startswith(("ac", "gls")):
+                continue
+            if name not in STRICT_MACRO_COMMANDS or key not in declarations:
+                raw_findings.append(
+                    strict_make_finding(
+                        "unresolved", "ACR_MACRO_UNRESOLVED", unit, macro.start(), key,
+                        "The acronym macro variant or key is not supported by a visible declaration.",
+                        macro.group(0),
+                    )
+                )
+                replace_range(candidate_text, macro.start(), macro.end())
+                continue
+            short, long = declarations[key]
+            short_text = re.sub(r"\\[A-Za-z@]+\*?", "", short)
+            token = " ".join(match.group(0) for match in STRICT_TOKEN_RE.finditer(short_text))
+            if name in {"acp", "glspl"} and token + "s" in alias_set:
+                token += "s"
+            events.append(StrictOccurrence(token, macro.start(), macro.end(), "macro:" + name, key))
+            replace_range(candidate_text, macro.start(), macro.end())
+        events.extend(strict_candidate_occurrences("".join(candidate_text), alias_set))
+        events.sort(key=lambda item: (item.start, item.end))
+        scope_seen = seen_in_scope.setdefault(unit.scope_id, set())
+        valid_definitions = definitions_by_unit.get(unit_index, {})
+        for occurrence in events:
+            token = occurrence.token
+            if occurrence.kind == "model_review":
+                raw_findings.append(
+                    strict_make_finding(
+                        "review_candidates", "ACR_MODEL_REVIEW", unit,
+                        occurrence.start, token,
+                        "A numeric equipment-like token lacks enough instrument context for automatic exemption.",
+                        token,
+                    )
+                )
+                continue
+            entry = aliases.get(token)
+            if entry is None:
+                if token not in STRICT_BASE_EXEMPT:
+                    raw_findings.append(
+                        strict_make_finding(
+                            "blocking_findings", "ACR_NOT_WHITELISTED", unit,
+                            occurrence.start, token,
+                            "Acronym is not in the approved global or project terminology whitelist.",
+                            token,
+                        )
+                    )
+                continue
+            definition = valid_definitions.get(occurrence.start)
+            if occurrence.kind.startswith("macro:"):
+                mode = occurrence.kind.split(":", 1)[1]
+                prior = token in scope_seen
+                is_definition = mode in {"first", "first_once"} and not prior
+                if mode == "long":
+                    continue
+            else:
+                is_definition = definition is not None and definition[1]
+                prior = token in scope_seen
+            if is_definition:
+                if prior:
+                    raw_findings.append(
+                        strict_make_finding(
+                            "review_candidates", "ACR_REDUNDANT_EXPANSION", unit,
+                            occurrence.start, token,
+                            "The acronym has already been defined in this scope.", token,
+                        )
+                    )
+                scope_seen.add(token)
+                continue
+            if token in scope_seen or token in STRICT_BASE_EXEMPT:
+                continue
+            other_scopes = known_scope_definitions.get(token, set()) - {unit.scope_id}
+            if other_scopes:
+                raw_findings.append(
+                    strict_make_finding(
+                        "safe_findings", "ACR_SCOPE_REDEFINITION", unit,
+                        occurrence.start, token,
+                        "This independent scope uses a defined acronym before defining it locally.",
+                        token,
+                    )
+                )
+            else:
+                raw_findings.append(
+                    strict_make_finding(
+                        "blocking_findings", "ACR_UNDEFINED", unit,
+                        occurrence.start, token,
+                        "The approved acronym is used before its first definition in this scope.",
+                        token,
+                    )
+                )
+            scope_seen.add(token)
+
+    for unit_index, unit in enumerate(units):
+        definitions_here = definitions_by_unit.get(unit_index, {})
+        for start, (token, matched, _) in definitions_here.items():
+            if not matched:
+                continue
+            entry = aliases.get(token)
+            if entry is None:
+                continue
+            scope_text = mask_inline_markup(
+                unit.text,
+                markdown=FORMAT_BY_SUFFIX.get(unit.document.path.suffix.lower()) == "markdown",
+            )
+            if unit.kind == "abstract":
+                count = sum(1 for item in strict_candidate_occurrences(scope_text, alias_set) if item.token == token)
+                if count == 1:
+                    raw_findings.append(
+                        strict_make_finding(
+                            "safe_findings", "ACR_ABSTRACT_SINGLE_USE", unit,
+                            start, token,
+                            "An acronym used once in the abstract can remain written in full.",
+                            scope_text[max(0, start - 50) : start + len(token)],
+                        )
+                    )
+
+    return merge_strict_findings(raw_findings)
+
+
+def strict_language_scopes(
+    document: StrictDocument, language: str, prefix: str
+) -> list[Scope]:
+    selected: list[Scope] = []
+    for scope in document.scopes:
+        scope_id = prefix + scope.scope_id
+        if language == "zh":
+            continue
+        if language == "en":
+            selected.append(Scope(scope_id, scope.kind, scope.text, scope.start_offset))
+            continue
+        offset = 0
+        for paragraph in re.finditer(r"[^\n]+(?:\n(?!\s*$)[^\n]+)*", scope.text):
+            text = paragraph.group(0)
+            if not re.search(r"[\u3400-\u4dbf\u4e00-\u9fff]", text):
+                selected.append(
+                    Scope(
+                        f"{scope_id}:paragraph:{len(selected) + 1}",
+                        scope.kind,
+                        text,
+                        scope.start_offset + paragraph.start(),
+                    )
+                )
+            offset = paragraph.end()
+        if not offset and scope.text and not re.search(
+            r"[\u3400-\u4dbf\u4e00-\u9fff]", scope.text
+        ):
+            selected.append(Scope(scope_id, scope.kind, scope.text, scope.start_offset))
+    return selected
+
+
+def audit_strict_paths(
+    paths: Sequence[Path],
+    language: str,
+    vocab_root: Path | None,
+    project_terms: Path | None,
+) -> dict[str, object]:
+    normalized_paths = [path.resolve() for path in paths]
+    if len(set(normalized_paths)) != len(normalized_paths):
+        return strict_parse_error_report(
+            paths, language, True, "duplicate_input", "The same input file was supplied more than once."
+        )
+    documents: list[StrictDocument] = []
+    for path in paths:
+        try:
+            documents.append(read_strict_document(path))
+        except UnicodeDecodeError as exc:
+            try:
+                payload = path.read_bytes()
+                line = payload[: exc.start].count(b"\n") + 1
+            except OSError:
+                line = None
+            return strict_parse_error_report(
+                paths, language, True, "invalid_utf8", str(exc), path, line
+            )
+        except OSError as exc:
+            return strict_parse_error_report(
+                paths, language, True, "input_unreadable", str(exc), path
+            )
+        except StrictDocumentInputError as exc:
+            return strict_parse_error_report(
+                paths, language, True, exc.code, str(exc), path
+            )
+        except (IndexError, ValueError) as exc:
+            return strict_parse_error_report(
+                paths, language, True, "structure_parse_failed", str(exc), path
+            )
+
+    try:
+        entries, global_source, project_source = load_strict_terms(vocab_root, project_terms)
+        aliases = build_strict_alias_map(entries)
+    except (terminology_table.TerminologyError, OSError, UnicodeError) as exc:
+        path = project_terms if project_terms and not project_terms.is_file() else None
+        return strict_parse_error_report(
+            paths, language, True, "invalid_terms_file", str(exc), path
+        )
+
+    declarations_by_path: dict[Path, dict[str, tuple[str, str]]] = {}
+    macro_unresolved: list[dict[str, object]] = []
+    for document in documents:
+        if FORMAT_BY_SUFFIX[document.path.suffix.lower()] != "latex":
+            continue
+        declaration_source, _ = mask_latex_opaque(document.text)
+        declarations, _, issues = parse_latex_acronym_declarations(declaration_source)
+        declarations_by_path[document.path] = declarations
+        for offset, message in issues:
+            macro_unresolved.append(
+                unresolved_finding(
+                    str(document.path), document.source_map, offset,
+                    "ACR_MACRO_UNRESOLVED", message, document.text[offset : offset + 80],
+                )
+            )
+
+    try:
+        units, input_unresolved, _ = build_strict_units(documents)
+    except ValueError as exc:
+        return strict_parse_error_report(
+            paths, language, True, "latex_input_cycle", str(exc)
+        )
+
+    parser_unresolved: list[dict[str, object]] = list(input_unresolved) + macro_unresolved
+    for document in documents:
+        for finding in document.parser_unresolved:
+            if finding.get("rule_id") == "LATEX_EXTERNAL_FILE":
+                evidence = str(finding.get("evidence", ""))
+                if re.search(r"\\(?:input|include)(?![A-Za-z@])\s*\{", evidence):
+                    continue
+            parser_unresolved.append(finding)
+
+    acronym_categories = strict_acronym_findings(units, aliases, declarations_by_path)
+    extra_safe: list[dict[str, object]] = []
+    extra_review: list[dict[str, object]] = []
+    extra_protected: list[dict[str, object]] = []
+    extra_unresolved = list(parser_unresolved)
+    for document in documents:
+        multiple = len(documents) > 1
+        prefix = document.path.name + "#" if multiple else ""
+        scopes = strict_language_scopes(document, language, prefix)
+        if language == "en":
+            extra_unresolved.extend(
+                audit_supported_language(scopes, str(document.path), document.source_map)
+            )
+        if not scopes:
+            continue
+        caption_findings = audit_captions(scopes, str(document.path), document.source_map)
+        defensive, protected = audit_language_boundaries(
+            scopes, str(document.path), document.source_map
+        )
+        negation = audit_negation_chains(
+            scopes, document.text, str(document.path), document.source_map
+        )
+        repetition_safe, repetition_review = audit_repetition(
+            scopes, document.text, str(document.path), document.source_map
+        )
+        extra_safe.extend(repetition_safe)
+        extra_review.extend(caption_findings + defensive + negation + repetition_review)
+        extra_protected.extend(protected)
+
+    categories: dict[str, list[dict[str, object]]] = {
+        "blocking_findings": stable_sort(acronym_categories["blocking_findings"]),
+        "safe_findings": stable_sort(acronym_categories["safe_findings"] + extra_safe),
+        "review_candidates": stable_sort(acronym_categories["review_candidates"] + extra_review),
+        "protected_qualifiers": stable_sort(extra_protected),
+        "unresolved": stable_sort(acronym_categories["unresolved"] + extra_unresolved),
+    }
+    counts = {name: len(items) for name, items in categories.items()}
+    counts["total"] = sum(counts.values())
+    if counts["blocking_findings"]:
+        status = "blocked"
+    elif counts["total"]:
+        status = "has_findings"
+    else:
+        status = "clean"
+
+    inputs = [
+        {
+            "path": str(document.path),
+            "sha256": sha256_bytes(document.payload),
+            "format": FORMAT_BY_SUFFIX[document.path.suffix.lower()],
+        }
+        for document in documents
+    ]
+    scope_records: list[dict[str, object]] = []
+    for document in documents:
+        prefix = document.path.name + "#" if len(documents) > 1 else ""
+        for scope in document.scopes:
+            scope_records.append(
+                {
+                    "id": "body" if scope.kind == "body" else prefix + scope.scope_id,
+                    "kind": scope.kind,
+                    "path": str(document.path),
+                    "start_line": document.source_map.point(scope.start_offset)[0],
+                }
+            )
+    return {
+        "schema_version": "2.0",
+        "status": status,
+        "mode": {"language": language, "strict_acronyms": True},
+        "inputs": inputs,
+        "terms_sources": {"global_terms": global_source, "project_terms": project_source},
+        "scopes": scope_records,
+        **categories,
+        "counts": counts,
+        "error": None,
+    }
+
+
 def markdown_report(report: dict[str, object]) -> str:
+    if report["schema_version"] == "2.0":
+        inputs = report["inputs"]
+        lines = [
+            "# Manuscript Convention Audit",
+            "",
+            f"- Schema version: `{report['schema_version']}`",
+            f"- Status: `{report['status']}`",
+            f"- Language: `{report['mode']['language']}`",
+            "- Inputs: " + ", ".join(f"`{item['path']}`" for item in inputs),
+        ]
+        if report["status"] == "parse_error":
+            error = report["error"]
+            lines.extend(["", "## Error", "", f"- `{error['code']}` {error['message']}"])
+            return "\n".join(lines) + "\n"
+        headings = (
+            ("Blocking Findings", "blocking_findings"),
+            ("Safe Findings", "safe_findings"),
+            ("Review Candidates", "review_candidates"),
+            ("Protected Qualifiers", "protected_qualifiers"),
+            ("Unresolved", "unresolved"),
+        )
+        for title, key in headings:
+            lines.extend(["", f"## {title}", ""])
+            entries = report[key]
+            if not entries:
+                lines.append("- None.")
+                continue
+            for item in entries:
+                lines.append(
+                    f"- [{item['path']}:{item['line']}] `{item['rule_id']}` ({item['scope']}) "
+                    f"{item['message']} Evidence: {item['evidence']}"
+                )
+        return "\n".join(lines) + "\n"
+
     input_info = report["input"]
     lines = [
         "# Manuscript Convention Audit",
@@ -2411,19 +3494,39 @@ def markdown_report(report: dict[str, object]) -> str:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", required=True, type=Path, help="UTF-8 Markdown or single-file LaTeX manuscript")
+    parser.add_argument("--input", required=True, action="append", type=Path, help="UTF-8 Markdown or LaTeX manuscript input. Repeat for additional files.")
+    parser.add_argument("--language", choices=("en", "zh", "mixed"), help="Manuscript language mode. Omission preserves the legacy English audit.")
+    parser.add_argument("--strict-acronyms", action="store_true", help="Require every acronym to appear in the terminology whitelist.")
+    parser.add_argument("--project-terms", type=Path, help="Project terminology Markdown table.")
+    parser.add_argument("--vocab-root", type=Path, help="Directory containing the shared 术语.md table.")
     parser.add_argument("--format", dest="output_format", choices=("json", "markdown"), default="json")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    report = audit_path(args.input)
+    language = args.language or "en"
+    is_legacy = (
+        len(args.input) == 1
+        and args.language in (None, "en")
+        and not args.strict_acronyms
+        and args.project_terms is None
+        and args.vocab_root is None
+    )
+    if is_legacy:
+        report = audit_path(args.input[0])
+    else:
+        report = audit_strict_paths(
+            args.input,
+            language,
+            args.vocab_root,
+            args.project_terms,
+        )
     if args.output_format == "json":
         print(json.dumps(report, ensure_ascii=False, indent=2))
     else:
         print(markdown_report(report), end="")
-    return {"clean": 0, "has_findings": 1, "parse_error": 2}[str(report["status"])]
+    return {"clean": 0, "has_findings": 1, "parse_error": 2, "blocked": 3}[str(report["status"])]
 
 
 if __name__ == "__main__":

@@ -6,7 +6,7 @@
 
 1. 核对当前文件和范围；使用审计工具时保留其输入 SHA-256 和定位信息，复用版本未变且覆盖本轮范围的检查。
 2. 核对论点、支撑材料与章节作用的对应关系，检查摘要、正文、图表和结论。
-3. 检查数字、单位、公式、变量、实验条件、比较基线和引用。
+3. 检查数字、单位、公式、变量、实验条件、比较依据和引用。
 4. 检查缩写作用域、图注自解释、术语一致性和交叉引用。按当前稿件建立旧术语清单与正式术语清单，搜索本轮范围内的标题、摘要、正文、图表、算法及附录；旧词命中逐项判断并修正，再核对正式称谓是否统一。正式术语清单同时收集实际变体；句首大小写、名词与动名词、作定语时的连字符等，先判断语义和语法是否一致，不机械要求字符串完全相同。中英文同时审校时分别检查，不以通用词表或肉眼通读代替稿件专属清单。
 5. 检查全文重复和 AI 气味；先保护科学限定，再处理句式。
 6. 获准修改后检查受影响内容，完整稿按 `style-vocab` 的时机复扫；工具结果对应修改后文件，不能沿用失效的哈希或行号。只读审校不产生替换稿。文字修改与回填时机按[主稿与交付](../../writing-router/references/collaborative-writing.md#主稿与交付)：默认先修改 Markdown，本批内容确认后再衔接 [latex-paper](../../latex-paper/SKILL.md) 集中同步与编译。中英文之间的同步范围继续沿用本技能现有约定。
@@ -27,11 +27,19 @@
 
 ## 工具边界
 
-规范审计脚本只适用于英文 Markdown 和单文件 LaTeX：
+规范审计脚本保留 `1.0` 兼容路径，原有调用仍用于单个英文 Markdown 或单文件 LaTeX：
 
 ```text
-python -X utf8 scripts/audit_manuscript_conventions.py --input <path> --format json
+python -B -X utf8 scripts/audit_manuscript_conventions.py --input <path> --format json
 ```
+
+缩写严格白名单使用 `2.0` 模式，适用于中文、英文或混合稿，也支持多个 Markdown 输入和显式传入的多文件 LaTeX 工程。对本次要写入或合并的论文正文，必须显式加入 `--strict-acronyms` 和 `--language zh|en|mixed`。多文件 LaTeX 以第一个输入为根文件，并将所有本次需要的 `.tex` 子文件逐一重复传入 `--input`；脚本只按根文件的 `\input`/`\include` 展开已传入文件，不会暗中读取其他文件。项目术语表存在时传入 `--project-terms <path>`，否则使用随技能发布的公共术语表。
+
+```text
+python -B -X utf8 scripts/audit_manuscript_conventions.py --input <主稿或 Markdown> --input <其他相关文件> --language en --strict-acronyms --project-terms <项目术语.md> --format json
+```
+
+严格模式的 `2.0` 报告返回固定键集合。退出码 `0` 为 `clean`，`1` 为有非阻断发现，`2` 为解析错误，`3` 为存在阻断缩写发现。写入主稿前须排除 `blocked`、`parse_error` 和未解决的缩写类 `unresolved`；其他语言审阅候选按类别人工处理，保护限定语不自动删除。表外缩写需经用户确认后加入对应术语表，再重新运行审计。
 
 中英文词表审计使用 [style-vocab 的现有命令](../../style-vocab/SKILL.md#检查)：`--file`、`--language`、`--document-kind` 及适用的词表目录；不要使用规范审计脚本的参数调用词表脚本。
 

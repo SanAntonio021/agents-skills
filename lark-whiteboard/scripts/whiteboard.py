@@ -2756,12 +2756,18 @@ class Runner:
         Only that answer is retried, and only while the caller's absolute
         deadline has time left; without such a deadline the single 15-second
         wait is kept. Other proxy or transport errors propagate unchanged.
+        A failed wait leaves `load_waiting_for` (the stage) and the attempts made so far on
+        the page record; a successful wait clears the stage marker.
         """
         attempts = 0
+        if isinstance(page, dict):
+            page['load_waiting_for'] = stage
         while True:
             remaining = self.require_time()
             slice_ms = 15000 if remaining is None else max(250, min(15000, int(remaining * 1000)))
             attempts += 1
+            if attempts > 1 and isinstance(page, dict):
+                page.setdefault('load_wait_attempts', {})[stage] = attempts
             try:
                 result = self.call(base + '/wait', {'selector': selector, 'timeoutMs': slice_ms})
             except urllib.error.HTTPError as error:
@@ -2773,8 +2779,8 @@ class Runner:
                     raise VerificationError(
                         'Document page element did not appear before the loading deadline: ' + stage) from error
                 continue
-            if attempts > 1 and isinstance(page, dict):
-                page.setdefault('load_wait_attempts', {})[stage] = attempts
+            if isinstance(page, dict):
+                page.pop('load_waiting_for', None)
             return result
 
     def _open_page(self):

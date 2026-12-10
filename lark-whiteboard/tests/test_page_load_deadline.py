@@ -60,6 +60,7 @@ class PageLoadDeadline(unittest.TestCase):
         page = runner.report['pages'][0]
         self.assertEqual(page['open_status'], 'ready')
         self.assertEqual(page['load_wait_attempts'], {'outline_link': 5})
+        self.assertNotIn('load_waiting_for', page)
         self.assertEqual(clock.now, 60)
         self.assertEqual(len(self.waits(runner)), 7)
         self.assertTrue(all(data['timeoutMs'] <= 15000 for data in self.waits(runner)))
@@ -76,6 +77,19 @@ class PageLoadDeadline(unittest.TestCase):
         self.assertEqual([data['timeoutMs'] for data in self.waits(runner)], [15000, 15000, 10000])
         self.assertFalse(any(path.endswith('/click') for path, _ in runner.calls))
         self.assertNotEqual(runner.report['pages'][0]['open_status'], 'ready')
+        page = runner.report['pages'][0]
+        self.assertEqual(page['load_waiting_for'], 'outline_link')
+        self.assertEqual(page['load_wait_attempts'], {'outline_link': 3})
+
+    def test_transport_timeout_still_names_the_stage_that_was_awaited(self):
+        clock = Clock()
+        runner = self.open_runner(clock, slow_waits=1, error=TimeoutError('read timed out'))
+        with patch('whiteboard.time.monotonic', clock.monotonic), patch('whiteboard.time.sleep', clock.sleep):
+            with self.assertRaises(TimeoutError):
+                runner.open_page()
+        page = runner.report['pages'][0]
+        self.assertEqual(page['load_waiting_for'], 'outline_link')
+        self.assertNotEqual(page['open_status'], 'ready')
 
     def test_other_proxy_errors_are_not_retried(self):
         for error in (proxy_error(409, 'WAIT_CANCELLED'), proxy_error(408, 'OTHER_CODE'), proxy_error(504, 'UNKNOWN_RESULT')):

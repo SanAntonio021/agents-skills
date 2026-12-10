@@ -124,6 +124,8 @@ lark-cli whiteboard +export --whiteboard-token <board> --output-type preview --o
 python -B <skill>/scripts/whiteboard.py --request request.json --output-dir <new-evidence-directory> --proxy-url <proxyUrl>
 ```
 
+`--output-dir` 必须是尚不存在的新目录，不要预先创建；目录已存在时脚本在写入前报 `FileExistsError`，结果为 `not_written`，换一个新名字重跑即可。
+
 从已安装运行副本调用脚本时使用 `python -B`（避免生成 `__pycache__` 影响运行副本核验）。在单条命令结束即回收子进程树的宿主终端中，将 `web-access` 的 `check-deps.mjs` 前检与 `whiteboard.py` 放在同一脚本或命令进程内连续执行（或按 `web-access` 生命周期说明通过常驻后台进程保活 Proxy），避免前检命令退出后 Proxy 断开导致连接失败。
 
 `operations: []` 用于只读检查。每次运行创建独立后台标签，任务凭据只在内存中，正常完成后关闭自有标签。
@@ -199,6 +201,8 @@ python -B <skill>/scripts/whiteboard.py --request request.json --output-dir <new
 CLI raw 导出曲线经过点但省略 Bezier 控制向量；曲线控制点变化先由独立新页见证完整点列及首末点，确认保存后再关闭原写入页并执行普通重开验收。直接给游离四点曲线改两个控制向量会丢失 edited 状态，而人工拖动会写入可保存的经过点。`path` 保留原有两端绑定限制，游离曲线用 `curve_point`；一层组合内仍按成员 ID 调用并保护父组和其他成员。
 短文档或目标画板位于文档前部、首屏即可加载时（哪怕文档中有多个画板），请求只传 `block_id`（画板文档块 ID）、不要传 `section_id`：只传 `block_id` 时 runner 直接等待准确画板块并滚动到视口中央，而飞书短文档默认折叠左侧目录栏，页面不存在 `a[href="#<section_id>"]` 目录链接，传 `section_id` 会在 `outline_link` 一直等到超时失败。
 仅当长文档中目标画板位于首屏之外、需要借助目录跳转触发懒加载时（例如长文档后半章节，或在画板前插入大量正文后超出初始加载范围、只传 `block_id` 报 `board_block` 等待超时），才同时提供 `section_id`（已有目录标题块 ID）与 `block_id`。两者都缺少时 runner 只等待页面上第一个画板容器，多画板或长文档场景容易定位错画板或超时。
+`block_id` 与 `section_id` 的取法：对目标文档运行 `lark-cli docs +fetch --doc <文档 URL 或 token> --detail with-ids`，在返回的 XML 里找到 `<whiteboard id="…" token="<board>">`，其 `id` 就是 `block_id`，`token` 就是 `whiteboard_token`；`section_id` 取该画板之前最近一个标题块（如 `<h2 id="…">`）的 `id`。文档里有多块画板时各取各的，按 `token` 对应，不凭相似文字或顺序猜。
+
 传入 `section_id` 时 runner 点击页面真实存在的该目录链接触发懒加载，再滚动到准确画板块。二者不代替 `whiteboard_token`，进入后仍核对画板和文档身份；目录链接或目标块不存在时停止，不跳到相似章节、不改整板覆盖。
 长文档在后台标签页中加载较慢，目录链接、画板块和画布容器可能几十秒后才出现。这三处等待按 15 秒分片，在 `--timeout` 的加载期限内继续等待；只在 Proxy 明确返回 `WAIT_TIMEOUT` 时重试，其他错误立即停止。文档模式切换前等待页面加载完成也沿用同一期限。遇到 `initial_load` 阶段等待超时失败时，先看报错和 `pages[].load_wait_attempts` 落在哪一环：卡在 `outline_link` 且目标在短文档或目录栏折叠时，去掉 `section_id` 只留 `block_id` 重试；长文档卡在 `board_block` 且未传 `section_id` 时，补传对应章节的 `section_id`；定位参数无误仅页面加载偏慢时，再把 `--timeout` 调大（如 600～900 秒）重试，不改用整板覆盖。结果中 `pages[].load_wait_attempts` 记录重试过的环节和次数，`editor_entry` 的 `ready_wait_ms` 记录等待加载完成的耗时。Proxy 返回 HTTP 错误使运行结束时，结果另带 `http_status`、`proxy_error_code` 和 `proxy_endpoint`（仅接口名），用来区分等待超时、自有标签页已不存在（`TARGET_NOT_FOUND`）等原因；这类失败按 `save_status` 判断是否已写入，再从最新 raw 只补未完成的操作。
 

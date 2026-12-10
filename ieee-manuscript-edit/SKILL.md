@@ -52,7 +52,7 @@ metadata:
 ## 流程
 
 1. 锁定当前文件、语言、章节、目标期刊或通用文体以及用户允许的改动范围。
-2. 建立受保护事实清单和“论点—证据—章节功能”关系。
+2. 建立受保护事实清单和“论点—证据—章节功能”关系；起草自研算法或硬件章节前，直接核对实际实现源码（模块维度、分支条件、信号变频正负号且不同物理量不共用同一符号）、标准频段起止边界，并将板卡内部非顺序通道代号统一映射为按频率或逻辑排序的论文编号。
 3. 材料不足时只修能确认的表达；缺实验事实、比较条件或引用时列出缺项，不替作者补结论。
 4. 按中文或英文规则处理章节职责、信息顺序和句子。
 5. 核对公式、数字、单位、引用、图表和缩写。
@@ -67,7 +67,7 @@ metadata:
 - IEEE 结构、引用和图表：[IEEE 结构与风格](references/ieee-structure-and-style.md)。
 - 目标 IEEE 模板：[官方模板缓存](references/ieee-official-template-cache.md)。
 - 术语长期维护：[写作记忆结构](references/writing-memory-schema.md)。
-- 分节重写：[分节审查](references/section-by-section-review.md)。
+- 分节起草、重写或跨节检查：[分节审查](references/section-by-section-review.md)。
 - 审稿回复（Response Letter）正文的起草、重排和审校：[审稿回复写作规范](references/response-letter.md)。
 
 目标期刊或会议未知时，只能称“通用科学与工程论文精修”。具体模板符合性必须依据用户给出的模板、官方作者指南或技能内对应官方模板。

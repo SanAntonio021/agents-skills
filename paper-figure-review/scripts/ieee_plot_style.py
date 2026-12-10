@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import logging
 import math
 import os
 import re
@@ -32,6 +33,7 @@ from matplotlib.collections import PathCollection
 from matplotlib.colors import to_hex
 from matplotlib.font_manager import FontProperties, fontManager
 from matplotlib.ft2font import FT2Font
+from matplotlib.mathtext import MathTextParser
 from matplotlib.legend import Legend
 from matplotlib.lines import Line2D
 from matplotlib.text import Text
@@ -556,7 +558,12 @@ def save_exact_size_figure(
     formats: Sequence[str] = ("pdf", "png"),
     dpi: int = 600,
 ) -> list[Path]:
-    """Compatibility exact-size exporter without the formal palette gate."""
+    """Export an exact-size figure after checking visible glyph coverage."""
+
+    fig.canvas.draw()
+    glyph_report = _check_visible_glyph_coverage(fig)
+    if glyph_report["errors"]:
+        raise FigurePreflightError(glyph_report)
 
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -1564,6 +1571,65 @@ def _mathtext_profile_is_approved(family: str) -> bool:
     return all(mpl.rcParams[key] == value for key, value in expected.items())
 
 
+class _MissingMathGlyphHandler(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        message = record.getMessage()
+        if "does not have a glyph" in message:
+            self.messages.append(message)
+
+
+def _check_visible_glyph_coverage(fig) -> dict[str, Any]:
+    """Check resolved text fonts and freshly parsed mathtext before export."""
+
+    errors: list[str] = []
+    cmaps: dict[str, dict[int, int]] = {}
+    parser = MathTextParser("path")
+    handler = _MissingMathGlyphHandler()
+    logger = logging.getLogger("matplotlib.mathtext")
+    logger.addHandler(handler)
+    try:
+        for text in fig.findobj(Text):
+            if not text.get_visible() or not text.get_text().strip():
+                continue
+            if text.axes is not None and not text.axes.get_visible():
+                continue
+            value, is_math = text._preprocess_math(text.get_text())
+            if is_math == "TeX":
+                continue
+            if is_math:
+                # A fresh parser avoids a canvas/cache hit hiding the original
+                # missing-glyph log after mathtext substitutes a dummy symbol.
+                parsed = parser.parse(value, dpi=fig.dpi, prop=text.get_fontproperties())
+                for font, _size, codepoint, *_position in parsed.glyphs:
+                    if font.get_char_index(codepoint) == 0:
+                        _append_unique(errors, f"{font.family_name} is missing U+{codepoint:04X} in {value!r}")
+            else:
+                path = fontManager.findfont(text.get_fontproperties(), fallback_to_default=False)
+                if path not in cmaps:
+                    cmaps[path] = FT2Font(path).get_charmap()
+                for character in value:
+                    if not character.isspace() and ord(character) not in cmaps[path]:
+                        _append_unique(
+                            errors,
+                            f"{text.get_fontproperties().get_name()} is missing "
+                            f"U+{ord(character):04X} {character!r} in {value!r}",
+                        )
+    finally:
+        logger.removeHandler(handler)
+    for message in handler.messages:
+        _append_unique(errors, message)
+    errors = [
+        "Missing glyph. " + message + " Use a character or math command present in the selected font "
+        "(for example, \\times or the middle dot U+00B7)."
+        for message in errors
+    ]
+    return {"ok": not errors, "errors": errors, "metrics": {"glyph_coverage_ok": not errors}}
+
+
 def _visible_axis_gridlines(axis, which: str) -> list[Line2D]:
     getter = axis.get_major_ticks if which == "major" else axis.get_minor_ticks
     return [tick.gridline for tick in getter() if tick.gridline.get_visible()]
@@ -1708,6 +1774,10 @@ def preflight_single_column_figure(
 
     fig.canvas.draw()
     renderer = fig.canvas.get_renderer()
+    glyph_report = _check_visible_glyph_coverage(fig)
+    metrics["glyph_coverage"] = glyph_report["metrics"]
+    for glyph_error in glyph_report["errors"]:
+        _append_unique(errors, glyph_error)
     margins = _measure_rendered_ink(fig)
     metrics["outer_ink_margin_pt"] = margins
     lower = IEEE_SINGLE_COLUMN_MARGIN_PT - IEEE_SINGLE_COLUMN_MARGIN_TOLERANCE_PT
@@ -1999,7 +2069,7 @@ def export_ieee_single_column(
         grid_mode=selected_grid_mode,
         raise_on_error=False,
     )
-    if mode == "formal" and report["errors"]:
+    if not report["metrics"]["glyph_coverage"]["glyph_coverage_ok"] or (mode == "formal" and report["errors"]):
         raise FigurePreflightError(report)
     destination = Path(output_dir) / ("drafts" if mode == "draft" else "")
     destination.mkdir(parents=True, exist_ok=True)

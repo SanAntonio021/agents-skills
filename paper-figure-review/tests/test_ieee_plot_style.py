@@ -468,6 +468,68 @@ def test_preflight_rejects_mathtext_font_fallback_drift():
     assert any("math text" in error for error in report["errors"])
 
 
+@pytest.mark.parametrize(
+    ("expression", "expected_ok"),
+    [(r"$a \cdot b$", False), (r"$a \times b$", True), ("a · b", True)],
+)
+def test_glyph_coverage_preflight_rejects_missing_math_glyphs(expression, expected_ok):
+    fig, ax, resolution = _simple_figure()
+    if resolution.family != "Times New Roman":
+        pytest.skip("Times New Roman is required to reproduce its missing U+22C5 glyph")
+    ax.set_xlabel(expression)
+    style.repair_single_column_figure(fig, [ax], font_resolution=resolution)
+    report = style.preflight_single_column_figure(fig, [ax], font_resolution=resolution)
+    assert report["ok"] is expected_ok, report
+    if expected_ok:
+        assert report["metrics"]["glyph_coverage"]["glyph_coverage_ok"]
+    else:
+        assert any("u+22c5" in error.lower() and "cdot" in error for error in report["errors"])
+        repeated = style.preflight_single_column_figure(fig, [ax], font_resolution=resolution)
+        assert any("cdot" in error for error in repeated["errors"])
+        assert mpl.rcParams["mathtext.rm"] == "Times New Roman"
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected_ok"),
+    [(r"$a \cdot b$", False), (r"$a \times b$", True), ("a · b", True)],
+)
+def test_exact_size_export_checks_glyph_coverage(tmp_path, expression, expected_ok):
+    fig, ax, resolution = _simple_figure(width=style.IEEE_DOUBLE_COLUMN_IN)
+    if resolution.family != "Times New Roman":
+        pytest.skip("Times New Roman is required to reproduce its missing U+22C5 glyph")
+    ax.set_xlabel(expression)
+    if expected_ok:
+        paths = style.save_exact_size_figure(fig, "glyph", tmp_path, formats=("png",))
+        assert paths == [tmp_path / "glyph.png"]
+        assert paths[0].is_file()
+    else:
+        with pytest.raises(style.FigurePreflightError, match=r"(?i)cdot.*U\+22c5"):
+            style.save_exact_size_figure(fig, "glyph", tmp_path, formats=("png",))
+        assert not (tmp_path / "glyph.png").exists()
+
+
+def test_plain_text_glyph_coverage_uses_the_text_font(tmp_path):
+    fig, ax, resolution = _simple_figure()
+    if resolution.family != "Times New Roman":
+        pytest.skip("Times New Roman is required to reproduce its missing U+22C5 glyph")
+    ax.set_xlabel("a \u22c5 b")
+    with pytest.raises(style.FigurePreflightError, match=r"U\+22C5"):
+        style.save_exact_size_figure(fig, "missing_text", tmp_path, formats=("png",))
+    ax.set_xlabel("a \u00b7 b")
+    assert style.save_exact_size_figure(fig, "middle_dot", tmp_path, formats=("png",))
+
+
+@pytest.mark.parametrize("mode", ["draft", "formal"])
+def test_single_column_export_blocks_missing_glyph_in_both_modes(tmp_path, mode):
+    fig, ax, resolution = _simple_figure()
+    if resolution.family != "Times New Roman":
+        pytest.skip("Times New Roman is required to reproduce its missing U+22C5 glyph")
+    ax.set_xlabel(r"$a \cdot b$")
+    with pytest.raises(style.FigurePreflightError, match=r"(?i)cdot.*U\+22c5"):
+        style.export_ieee_single_column(fig, "missing_math", tmp_path, mode=mode)
+    assert not list(tmp_path.iterdir())
+
+
 def test_unvalidated_matplotlib_version_needs_specific_user_approval(monkeypatch):
     fig, ax, resolution = _simple_figure()
     style.repair_single_column_figure(fig, [ax], font_resolution=resolution)

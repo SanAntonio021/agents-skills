@@ -112,7 +112,7 @@ description: 审查、规范化和重画 IEEE 论文图件及中文工程/测试
 1. 调用 `use_ieee_single_column_style()`：画布宽 `3.5 in`，所有可见文字 `8 pt` 衬线字体，四边 `0.7 pt` 黑框，四边向内刻度。字体统一范围包括正文标签、图例、刻度数字、负号、科学计数倍率、上标和 Matplotlib mathtext；不能只检查外层 `Text` 对象后允许公式字形回退到 DejaVu 或 Computer Modern。
 2. Times New Roman 优先从本机查找并进程级注册；四个字形文件不完整时使用技能内固定 SHA-256 的 Liberation Serif 2.1.5，不修改系统字体目录，不静默回退。
 3. 数据、标签、图例和坐标范围设置完成后，在完整横纵主网格 `major_xy` 与无网格 `none` 之间显式选择，再调用 `repair_single_column_figure()`；它修字体、框线、刻度、语义网格、纵轴显示坐标对齐、面板标签间距、上下堆叠面板的 `4 pt` 内容安全间距、3 pt 可见墨迹留白和未锁定坐标的 marker 留量。
-4. 调用 `preflight_single_column_figure()` 检查字体完整性、mathtext 无回退配置、尺寸、所选网格模式、文字碰撞、裁切、越界 marker、锁定坐标冲突和最终视觉确认状态；导出后继续检查 PDF/SVG 实际字体名。复杂图无法在不改变数据语义的前提下修复时，保留结构化冲突报告。
+4. 调用 `preflight_single_column_figure()` 检查字体完整性、mathtext 无回退配置、实际文本与数学字形覆盖、尺寸、所选网格模式、文字碰撞、裁切、越界 marker、锁定坐标冲突和最终视觉确认状态，缺字即拦截并提示改用字体已含字形；导出后继续检查 PDF/SVG 实际字体名。复杂图无法在不改变数据语义的前提下修复时，保留结构化冲突报告。
 5. `export_ieee_single_column(mode="draft")` 写入系统临时目录（`<task-temp>`）下的 `drafts/`；未记录配色、未完成智能体视觉复核或未验证 Matplotlib 版本都可以先出 draft。
 6. `mode="formal"` 只在预检通过、配色已依据用户要求或合理默认记录并冻结、字体已解析，且 plot profile 记录了最终尺寸视觉确认原因和时间后执行导出，完成检查后交付到约定的正式位置并删除系统临时目录。PDF/SVG/PNG 始终使用 `bbox_inches=None`、`pad_inches=0.0`，并在 manifest 中记录物理尺寸和 SHA-256。
 
@@ -206,7 +206,7 @@ figure_id: Fig. X
 1. 明确总宽度：单栏通常 `3.5 in`，双栏通常 `7.16 in`，以目标期刊模板为准。
 2. 明确同一行子图数量、子图间距、是否要给外部图题或手动标注留空间。
 3. 用 `compute_panel_size(total_width, ncols, total_gutter_in, height_ratio)` 计算单张子图尺寸；`height_ratio` 根据数据密度和最终可读性决定。
-4. 如果子图要在 PPT、Illustrator 或 LaTeX 中精确拼版，保存时用 `save_exact_size_figure()`，它使用 `bbox_inches=None` 和 `pad_inches=0.0`。不要用 `bbox_inches="tight"` 做最终拼版图，因为它会改变真实外框尺寸。
+4. 如果子图要在 PPT、Illustrator 或 LaTeX 中精确拼版，保存时用 `save_exact_size_figure()`，它使用 `bbox_inches=None` 和 `pad_inches=0.0`，并在写出前核对实际数学字形覆盖，缺字即拦截。不要用 `bbox_inches="tight"` 做最终拼版图，因为它会改变真实外框尺寸。
 5. 用 `apply_axes_box()`、`apply_compact_axis_spacing()` 和带显式 `grid_mode` 的 `apply_ieee_grid()` 统一坐标轴区域、轴题距离、刻度数字距离和网格样式。
 6. 在项目内保存 plot profile。profile 至少记录 `figsize`、`subplots_adjust`、`labelpad`、tick pad、legend anchor、线宽、字体、坐标范围、输出格式、dpi、源脚本、数据文件和输出文件。
 

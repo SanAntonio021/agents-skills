@@ -79,6 +79,7 @@ lark-cli docs +update --doc "xx" --command block_delete --start-block-id blkFirs
 - 连续 `block_replace` 标题时，服务端可能返回 `Document operation failed: Document engine internal error`（错误码 5000000）。这次写入不要当成已经改完。隔几秒用原命令原样重试，不要改内容、换 block 或改走别的指令。重试仍失败就重新 fetch，按当前正文决定下一次写入。
 - 同一 block 有多处修改时，应合并为一次 `block_replace`，避免连续使用旧 ID。
 - 他人可能同时编辑同一文档时（版本号在两次读取之间跳变，或已知有其他对话在改）：每次写前重新 fetch，按内容而非先前记下的 ID 定位目标 block，并核对它的当前文字仍与修改计划一致；不一致就基于新内容重新诊断，不强行写入。只替换本次要改的 block，不为改一句整节重写。回读时核对本次写入的内容在位、目标 block 外的结构未被本次操作改动；他人新增、删除或改写的内容不回退，也不当作本次写入失败。
+- 删除有序列表中间项后，回读 `seq-marker`。若确认跳号由后续列表项的显式 `seq` 引起，且单项 `block_replace` 设置 `seq="auto"` 后回读仍保留旧序号，可对同一父节点下最小必要的连续列表项范围执行 `block_replace`。首项按预期续号或重起号设置 `seq`，其余项省略 `seq`，再回读编号和边界内容。区间内含有需保留的评论、链接、资源或记录时，不对该范围整体替换。
 
 ## 返回值
 

@@ -19,10 +19,10 @@
 
 ## 完整来源快照
 
-完整官方下载包和全部解压内容保存在：
+完整官方下载包和全部解压内容保存在维护仓库根目录（`<agents-root>`）下：
 
 ```text
-D:\BaiduSyncdisk\.agents\downloads\ieee-official-templates\<snapshot-date>
+<agents-root>\downloads\ieee-official-templates\<snapshot-date>
 ```
 
 每个快照用 `manifest.sha256` 固定文件集合和内容。该快照只作来源追溯与恢复，不是技能运行依赖。

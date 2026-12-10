@@ -4,13 +4,7 @@
 
 ## 资源位置
 
-技能源码内位置：
-
-```text
-D:\BaiduSyncdisk\.agents\skills\ieee-manuscript-edit\assets\ieee-official-templates
-```
-
-通用写法：
+技能内位置：
 
 ```text
 <skill-root>\assets\ieee-official-templates
@@ -26,10 +20,10 @@ D:\BaiduSyncdisk\.agents\skills\ieee-manuscript-edit\assets\ieee-official-templa
 
 ## 完整原包
 
-本机完整快照放在：
+本机完整快照放在维护仓库根目录（`<agents-root>`）下：
 
 ```text
-D:\BaiduSyncdisk\.agents\downloads\ieee-official-templates\<snapshot-date>
+<agents-root>\downloads\ieee-official-templates\<snapshot-date>
 ```
 
 每个快照包含官方下载 ZIP、解压内容、来源说明和逐文件 SHA-256。该目录只用于来源追溯与恢复，技能运行不得依赖它。

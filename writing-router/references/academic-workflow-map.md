@@ -2,7 +2,7 @@
 
 更新时间：2026-07-26
 
-这份文件给 `writing-router` 做路由参考。它不替代下游 skill，也不要求一次改多个 skill。
+这份文件给 `writing-router` 做路由参考。它不替代下游 skill，也不要求一次改多个 skill。下文的 `<agents-root>` 指维护仓库根目录。
 
 ## 基本判断
 
@@ -47,7 +47,7 @@
 ## brycewang-stanford/Awesome-Journal-Skills
 
 本地镜像（sparse checkout）：
-`D:\BaiduSyncdisk\.agents\upstream\brycewang-Awesome-Journal-Skills`
+`<agents-root>\upstream\brycewang-Awesome-Journal-Skills`
 
 按期刊拆解的投稿全流程库。2026-07-10 已完成第一轮吸收：
 
@@ -67,7 +67,7 @@
 ## Imbad0202/academic-research-skills
 
 本地镜像：
-`D:\BaiduSyncdisk\.agents\upstream\Imbad0202-academic-research-skills`
+`<agents-root>\upstream\Imbad0202-academic-research-skills`
 
 适合作为轻量学术流程样板。
 
@@ -89,7 +89,7 @@
 ## K-Dense-AI/scientific-agent-skills
 
 本地镜像：
-`D:\BaiduSyncdisk\.agents\upstream\K-Dense-AI-scientific-agent-skills`
+`<agents-root>\upstream\K-Dense-AI-scientific-agent-skills`
 
 这是综合科学技能库，范围很大。默认只挑和太赫兹通信、工程硬件、科研写作、申报论证接近的部分。
 

@@ -34,7 +34,7 @@ python -B <skill-root>\scripts\officecli_bridge.py validate input.docx
 python -B <skill-root>\scripts\officecli_bridge.py mutate input.docx draft.docx batch --input commands.json
 ```
 
-The bridge pins OfficeCLI `1.0.163` and verifies its existence, SHA-256, and reported version before
+The bridge pins OfficeCLI `1.0.164` and verifies its existence, SHA-256, and reported version before
 every invocation. Normal document work never downloads or repairs it. To repair the default local
 binary, run the following only when current authorization covers repair or an upgrade:
 `python -B <skill-root>\scripts\repair_officecli.py --repair`.

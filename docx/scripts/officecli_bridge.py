@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import Iterable, Sequence
 
 
-OFFICECLI_VERSION = "1.0.163"
-OFFICECLI_SHA256 = "8C351BFF88728B538F2754BBFD3A09EA2CF6199C78A9E4FEECA717D0135A9F56"
-DEFAULT_EXE = Path(r"D:\BaiduSyncdisk\.agents\tools\officecli\v1.0.163\officecli.exe")
+OFFICECLI_VERSION = "1.0.164"
+OFFICECLI_SHA256 = "FE24634F2472E95C7A23B98B0A0E9575E59620AA5661C5B3F0600C506972D102"
+DEFAULT_EXE = Path(r"D:\BaiduSyncdisk\.agents\tools\officecli\v1.0.164\officecli.exe")
 OFFICE_PROCESSES = {
     ".pptx": "POWERPNT.EXE",
     ".potx": "POWERPNT.EXE",
@@ -235,7 +235,7 @@ def ensure_new_output(path_text: str) -> Path:
 
 
 def office_command(exe: Path, verb: str, file_path: Path, args: Sequence[str]) -> list[str]:
-    # OfficeCLI 1.0.163 compact queries are plain text and reject --json.
+    # OfficeCLI 1.0.164 compact queries are plain text and reject --json.
     json_flags = [] if verb == "query" and "--compact" in args else ["--json"]
     return [str(exe), *json_flags, verb, str(file_path), *args]
 

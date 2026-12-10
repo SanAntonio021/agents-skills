@@ -17,7 +17,7 @@ description: 将会议转写和用户补充整理成讨论型、行动型或混�
 
 读取 [共同质量规则](../writing-router/references/common-quality.md)。中文正文首次起草、续写、局部修改或审查前，同时读取 [AI 气味目录](../writing-router/references/ai-smell-catalog.md)，按共同质量规则的“中文正文展示前检查”加载适用词表并逐批检查；同任务未变时沿用。英文仍在完整纪要、结构重写、终稿审校或 `audit_only` 时读取气味目录。
 
-私有样稿为 `D:\BaiduSyncdisk\.agents\writing-samples\meeting-notes.md`；只读取 `status: approved` 的正文，候选区不作为写作依据。
+个人样稿按[共同质量规则的“个人样稿”](../writing-router/references/common-quality.md#8-个人样稿)定位，只加载已获批的 `meeting_notes` 样稿。
 
 ## 事实边界
 

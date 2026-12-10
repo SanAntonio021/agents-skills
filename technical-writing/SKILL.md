@@ -25,7 +25,7 @@ description: 中文技术方案、对外器件与分系统指标单、会前技�
 
 读取 [共同质量规则](../writing-router/references/common-quality.md)。中文正文首次起草、续写、局部修改或审查前，同时读取 [AI 气味目录](../writing-router/references/ai-smell-catalog.md)，按共同质量规则的“中文正文展示前检查”加载适用词表并逐批检查；同任务未变时沿用。英文仍在完整草稿、结构重写、终稿审校或 `audit_only` 时读取气味目录。
 
-私有样稿入口为 `D:\BaiduSyncdisk\.agents\writing-profile\index.md`；只有 `technical` 样稿获批时才加载对应文件。
+个人样稿按[共同质量规则的“个人样稿”](../writing-router/references/common-quality.md#8-个人样稿)定位，只加载已获批的 `technical` 样稿。
 
 ## 共同写法
 

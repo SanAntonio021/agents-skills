@@ -17,7 +17,7 @@ description: 中文工程项目书、申请书正文、专家答复和终稿审�
 
 读取 [共同质量规则](../writing-router/references/common-quality.md)。中文正文首次起草、续写、局部修改或审查前，同时读取 [AI 气味目录](../writing-router/references/ai-smell-catalog.md)，按共同质量规则的“中文正文展示前检查”加载适用词表并逐批检查；同任务未变时沿用。英文仍在完整草稿、结构重写、终稿审校和只审不改任务时读取气味目录。
 
-私有样稿为 `D:\BaiduSyncdisk\.agents\writing-samples\project-writing.md`；只读取 `status: approved` 的正文，候选区不作为写作依据。公开的本技能不保存个人项目样稿。
+个人样稿按[共同质量规则的“个人样稿”](../writing-router/references/common-quality.md#8-个人样稿)定位，只加载已获批的 `project` 样稿；公开的本技能不保存个人项目样稿。
 
 ## `proposal`
 
@@ -41,7 +41,7 @@ description: 中文工程项目书、申请书正文、专家答复和终稿审�
 
 1. 先给明确答复或判断；
 2. 写支撑答复的事实、数据、计算或已有工作；
-3. 说明正文将改在哪里、改成什么口径；
+3. 说明正文改在哪一处、改成怎样的表述；
 4. 仍缺证据时直说缺哪一项，不用礼貌套话或防御性长段落代替证据。
 
 若模板要求“意见—回复—修改位置”，保留模板。没有模板时不强制三栏或三段。专家原话、指标和否定范围属于受保护内容。

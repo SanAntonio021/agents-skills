@@ -83,6 +83,36 @@ class BatchFont(unittest.TestCase):
         with self.assertRaises(VerificationError):
             check_scope(before, partial, op)
 
+    def test_batch_font_protects_non_font_fields_and_allows_standalone_text_height(self):
+        raw = board()
+        raw['nodes'].append({
+            'id': 't1', 'type': 'text_shape', 'x': 20, 'y': 260, 'width': 180, 'height': 36, 'z_index': 5,
+            'text': {'text': 'Note', 'font_size': 16},
+        })
+        before = projection(raw)
+        after = copy.deepcopy(before)
+        for node in after:
+            if node['id'] in ('s1', 't1'):
+                node['font_size'] = 20
+            if node['id'] == 't1':
+                node['height'] = 48.5
+        op = {'kind': 'font', 'ids': ['s1', 't1'], 'font_size': 20}
+        check_scope(before, after, op)
+        for field, value in (('height', 95), ('x', 25), ('text', 'Changed')):
+            with self.subTest(shape_damage=field):
+                damaged = copy.deepcopy(after)
+                for node in damaged:
+                    if node['id'] == 's1':
+                        node[field] = value
+                with self.assertRaises(VerificationError):
+                    check_scope(before, damaged, op)
+        bad_text = copy.deepcopy(after)
+        for node in bad_text:
+            if node['id'] == 't1':
+                node['width'] = 190
+        with self.assertRaises(VerificationError):
+            check_scope(before, bad_text, op)
+
 
 class AlignmentModes(unittest.TestCase):
     def aligned(self, kind):

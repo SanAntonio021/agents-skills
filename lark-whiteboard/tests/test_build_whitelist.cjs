@@ -6,7 +6,7 @@ const production=fs.readFileSync(path.join(__dirname,'../scripts/editor.js'),'ut
 const listed=production.match(/if\(signature==='73a62bde'&&!\[([\s\S]*?)\]\.includes\(op\.kind\)\)fail\('OPERATION_NOT_VERIFIED_FOR_BUILD:'\+op\.kind\);/);
 assert.ok(listed);
 const released=listed[1].split(',').map(item=>item.trim().replace(/^'|'$/g,''));
-assert.deepEqual(released,['enter','observe','canvas_preview','text','caption','caption_position',
+assert.deepEqual(released,['enter','observe','canvas_preview','text','font','caption','caption_position',
   'move','resize','bring_to_front','reconnect','connect','anchors','delete','undo']);
 console.log('PASS: newer build releases exactly the live-verified operation kinds');
 
@@ -15,11 +15,13 @@ const saveContractGuard="if(failed.length)return{available:false,reason:'UNVERIF
 // Treat the synthetic app as the newer build so the per-build guards themselves run.
 const newerBuild="if(signature==='73a62bde'&&!['enter'";
 const newerUndo="if(signature==='73a62bde'&&op.undo_follows===true){";
+const newerFont="if(signature==='73a62bde'&&!Number.isInteger(op.font_size))";
 assert.ok(production.includes(buildGuard));assert.ok(production.includes(saveContractGuard));
 assert.equal(production.split(newerBuild).length,2);assert.equal(production.split(newerUndo).length,2);
-// Without the two replacements below the synthetic app counts as the older build.
+assert.equal(production.split(newerFont).length,2);
+// Without the three replacements below the synthetic app counts as the older build.
 const olderSource=production.replace(buildGuard,'if(false)');
-const newerSource=olderSource.replace(newerBuild,"if(!['enter'").replace(newerUndo,"if(op.undo_follows===true){");
+const newerSource=olderSource.replace(newerBuild,"if(!['enter'").replace(newerUndo,"if(op.undo_follows===true){").replace(newerFont,"if(!Number.isInteger(op.font_size))");
 
 function fixture(source=newerSource){
   let selected=[],selections=0,contentCalls=0,undoCalls=0,removedNodes=[];
@@ -42,6 +44,11 @@ function fixture(source=newerSource){
       .map(k=>[k,{execute(){}}])),execute(name,args){
       if(name==='Select'){selections++;selected=args.nodeIds.map(id=>nodeMap.get(id));return;}
       contentCalls++;
+      if(name==='TextFontSize'){
+        for(const n of selected)n.page.info.textV2.fontSize=args.fontSize;
+        undoStack.push({actionLogs:[{type:0},{type:6,ids:selected.map(n=>n.id).sort(),fontSize:args.fontSize},{type:1}]});
+        return;
+      }
       if(name!=='Delete')throw new Error('UNEXPECTED_COMMAND:'+name);
       // Selected objects and the lines bound to them leave together in one undo group.
       const gone=new Set(selected.map(n=>n.id));
@@ -73,8 +80,7 @@ function fixture(source=newerSource){
 
 // Kinds without a live trial on the newer build stop before selection or content.
 const blocked=fixture();
-for(const operation of [{kind:'font',id:'left',font_size:22},{kind:'font',ids:['left','right'],font_size:22},
-                        {kind:'style',id:'left',style:{fill_color:'#ffffff'}},{kind:'arrow',id:'incoming',end:'none'},
+for(const operation of [{kind:'style',id:'left',style:{fill_color:'#ffffff'}},{kind:'arrow',id:'incoming',end:'none'},
                         {kind:'caption_format',id:'incoming',font_size:20},{kind:'line_type',id:'incoming',shape:'polyline'},
                         {kind:'path',id:'incoming',points:[]},{kind:'curve_point',id:'incoming',point:{x:1,y:1}},
                         {kind:'group',ids:['left','right']},{kind:'ungroup',id:'left'},
@@ -87,6 +93,28 @@ for(const operation of [{kind:'font',id:'left',font_size:22},{kind:'font',ids:['
 assert.equal(blocked.selections,0);assert.equal(blocked.contentCalls,0);assert.equal(blocked.undoCalls,0);
 assert.deepEqual(blocked.ids(),['incoming','left','middle','note','outgoing','right','spare']);
 console.log('PASS: unreleased kinds on the newer build reject before selection and content');
+
+// Integer single and batch font edits pass the newer build guard; fractional font sizes stop before selection.
+const fontLive=fixture();
+for(const badOp of [{kind:'font',id:'left',font_size:15.5},{kind:'font',ids:['left','note'],font_size:14.25}]){
+  const refused=fontLive.run(badOp);
+  assert.equal(refused.adapter_error,'FONT_SIZE_NOT_INTEGER_FOR_BUILD');
+  assert.equal(refused.content_write_started,false);
+}
+assert.equal(fontLive.selections,0);assert.equal(fontLive.contentCalls,0);
+const fontSingle=fontLive.run({kind:'font',id:'left',font_size:14});
+assert.equal(fontSingle.adapter_error,undefined);
+assert.equal(fontSingle.content_write_started,true);
+assert.equal(fontSingle.transaction_count,1);
+assert.equal(fontSingle.nodes.find(n=>n.id==='left').font_size,14);
+const fontBatch=fontLive.run({kind:'font',ids:['left','right','note'],font_size:16});
+assert.equal(fontBatch.adapter_error,undefined);
+assert.equal(fontBatch.content_write_started,true);
+assert.equal(fontBatch.transaction_count,1);
+for(const id of ['left','right','note'])assert.equal(fontBatch.nodes.find(n=>n.id===id).font_size,16);
+assert.equal(fontBatch.nodes.find(n=>n.id==='middle').font_size,18);
+assert.equal(fontLive.selections,2);assert.equal(fontLive.contentCalls,2);
+console.log('PASS: integer single/batch font edits pass on the newer build while fractional sizes reject before selection');
 
 // A declared scope that omits or adds an object still stops before selection.
 const scope=fixture();
@@ -163,4 +191,7 @@ assert.deepEqual(Array.from(olderCascade.nodes,n=>n.id),['left','note','right','
 const olderText=older.run({kind:'delete',ids:['note'],delete_ids:['note'],undo_follows:true});
 assert.equal(olderText.adapter_error,undefined);
 assert.deepEqual(Array.from(olderText.nodes,n=>n.id),['left','right','spare']);
-console.log('PASS: the undo pairing limit applies to the newer build only');
+const olderFrac=older.run({kind:'font',id:'left',font_size:15.5});
+assert.equal(olderFrac.adapter_error,undefined);
+assert.equal(olderFrac.nodes.find(n=>n.id==='left').font_size,15.5);
+console.log('PASS: the undo and integer font limits apply to the newer build only');

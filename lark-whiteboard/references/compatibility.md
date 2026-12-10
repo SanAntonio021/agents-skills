@@ -203,3 +203,12 @@ Docx/Wiki路由实测：新建文档返回Docx URL，网页自动进入同源Wik
 - 页面主命令 `73a62bde`、文字输入 `28714419`、视口刷新 `4987781c` 均未变化；仅保存七接口（`io.sendAction`、`io.sendPendingActions`、`orderChannel.getBaseSeq`、`addLocalAction`、`flushLocalActions`、`hasUncommitData`、`updateSaveState`）的全文 FNV-1a 哈希由 `f0f97b1a` 变为 `a140a0e`。逐函数读取证实，七个函数的队列与状态逻辑及八个只读状态字段（`inited`、`pendingActions`、`localActions`、`localProcessing`、`localOffline`、`appliedVersion`、`httpSavingSet`、`saveState`）均未变化，仅前端重新打包导致局部压缩助记符重新分配。
 - 因适配器从不调用这七个保存函数，仅用于只读判断发送队列是否清空与版本是否推进，本次将 `nativeSave` 的写前校验由“固定原文哈希白名单”改为“结构与成员契约 `io-order-channel-v1` + 全部运行时状态字段类型校验”，同时继续保留观测哈希 `signature` 供 `save_fence` 同会话一致性检查与审计追溯，并在校验失败时在报错中保留具体 `reason`、`signature` 及失败方法列表；兼容历史已固定签名的回执。真正执行写入的命令、文字输入、视口刷新等接口仍保持原有固定指纹白名单不变。
 - 隔离测试画板实测（两矩形与一条两端绑定直线）：连续执行矩形改字 `before → after`、连线标签 `init → verified`、矩形改字 `after → before` 及连线标签 `verified → done`，均以 `contract=io-order-channel-v1`、`signature=a140a0e` 取得原生保存回执，版本依次由 3 推进至 7、待发队列清空；除首次第三步重开遇到一次传输超时（该步已确认保存、未重放）外，其余各步及补测均通过服务端 RAW 回读与独立重开验收，实际查看原生预览 `preview.png` 确认文字与绑定线完整可见，全部自有标签页均确认关闭。软件测试新增 7 个方法逐项破坏拒绝、压缩符号重命名兼容及契约栅栏检查，全部 319 项 Python 单测与 4 组 JS 单测通过。
+
+2026-12-09 新版编辑器字号编辑隔离验收（主命令 `73a62bde`、保存契约 `io-order-channel-v1`）：
+
+- 在自建隔离文档的空白画板上，用 CLI RAW 写入并回读 3 个形状、1 个独立文本框和 2 条两端绑定直线（含 1 条水平直连与 1 条斜直连）。试跑只使用系统临时目录中的工作副本，全部验收完成后才更新源码。未改动入口对 `font` 返回 `OPERATION_NOT_VERIFIED_FOR_BUILD:font`、`save_status=not_written`，服务端 RAW 不变。
+- 工作副本实测全部返回 `confirmed` + `passed`，每步均为单事务、保存版本依次由 3 推进至 11，服务端 RAW 回读与独立新页重开均通过，两条绑定线端点及未请求对照模块保持不变，全部自有标签页确认关闭：单形状连续改字号（`18 → 14 → 22`）；独立文本框改字号（`16 → 22 → 14`，原生自适应高度 `44 → 63.712 → 20.272`，原点与宽度不变）；形状与独立文本混合批量 `ids` 改字号（统一改为 `15`）；同一请求内先 `text` 改长文案再 `font` 缩小字号（`15 → 13`）；同字号幂等（`13 → 13`）。实际查看原生画布 `preview.png` 与服务端白底预览，文字字号变化及换行完整可见、无裁切。
+- 同期小数字号探针（`13 → 15.5`）在原生页面写入 `15.5`，但 CLI RAW 导出截断为整数 `15`，导致 `save_readback` 超时（`save_status=unknown`，原页按规则释放保留，该失败记录保留、未重放）。因此 `73a62bde` 的 `font` 仅放行 4～999 的整数字号；非整数字号在 `Select` 与内容写入前以 `FONT_SIZE_NOT_INTEGER_FOR_BUILD` 拒绝。旧版 `15acf339` 行为未改。
+- 同步收紧 `check_intent` 对批量 `ids` 字号编辑的逐对象投影保护，与单对象保持一致（仅独立文本放行正有限高度变化，形状几何与文字严格不变）。
+- 正式源码改动后，全新上下文独立子智能体在另一块新建隔离画板（2 形状、1 独立文本框、1 条绑定直线）完成 3 项端到端试跑：同请求内先改长文字再缩为 `13` 号字（`v: 3 → 4 → 5`）、三对象混合批量改为 `15` 号字（`v: 5 → 6`，独立文本高度由 `40` 自适应为 `21.72`），两项均 `confirmed` + `passed` 且重开一致，主智能体实看原生 `preview.png` 确认字号变化与无截断；小数字号 `14.5` 在写前以 `FONT_SIZE_NOT_INTEGER_FOR_BUILD` 拒绝（`not_written`，前后服务端 RAW SHA-256 完全一致），全部自有标签页确认关闭。软件测试 321 项 Python 单测（844 子用例）与 4 组 JS 单测通过。
+- 未覆盖：该版本尚未放行 `group`，组内成员改字号及带旋转对象改字号未验证。

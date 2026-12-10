@@ -137,7 +137,7 @@ python -B <skill>/scripts/whiteboard.py --request request.json --output-dir <new
 | kind | 参数 |
 |---|---|
 | text | id, text（形状自身文字或独立文本框；独立文本框仅接受非空字符串，原生清空会删除节点，入口写前拒绝） |
-| font | id 或 ids 二选一，加 font_size；一次把多个对象改成同一字号 |
+| font | id 或 ids 二选一，加 font_size；一次把多个对象改成同一字号。编辑器版本 `73a62bde` 下仅接受 4～999 的整数字号（非整数字号写前拒绝） |
 | resize | id, width, height |
 | move | ids, dx, dy |
 | arrow | id, start/end；取值见下方箭头列表 |

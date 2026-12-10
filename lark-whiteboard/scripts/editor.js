@@ -226,7 +226,7 @@
   // Current signature must be recorded by a live compatibility test, never accepted dynamically.
   if (!['15acf339','73a62bde'].includes(signature)) fail('UNVERIFIED_EDITOR_BUILD:' + signature);
   // Each newer build exposes only the operations exercised in its live trial.
-  if(signature==='73a62bde'&&!['enter','observe','canvas_preview','text','caption','caption_position',
+  if(signature==='73a62bde'&&!['enter','observe','canvas_preview','text','font','caption','caption_position',
     'move','resize','bring_to_front','reconnect','connect','anchors','delete','undo'].includes(op.kind))fail('OPERATION_NOT_VERIFIED_FOR_BUILD:'+op.kind);
   const readiness=entryState();
   // Embedded preview uses BLOCK mode; final permission is available after entry.
@@ -434,6 +434,7 @@
     case 'font': {
       const targets=(op.ids||[op.id]);if(!targets.length)fail('FONT_TARGET_REQUIRED');
       targets.forEach(textNode);number(op.font_size,true);
+      if(signature==='73a62bde'&&!Number.isInteger(op.font_size))fail('FONT_SIZE_NOT_INTEGER_FOR_BUILD');
       selected(targets);cmd('TextFontSize',{fontSize:op.font_size});break;
     }
     case 'move': {

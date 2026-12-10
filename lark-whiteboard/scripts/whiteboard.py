@@ -747,21 +747,23 @@ def check_intent(before, after, op, delta=None, *, from_raw=False, arrangement_e
         font_targets = op['ids'] if 'ids' in op else [ident]
         require(all(i in b and caption_position_equivalent(b[i].get('font_size'), op['font_size'])
                     for i in font_targets))
-    if kind in ('text', 'font') and 'id' in op:
+    if kind in ('text', 'font'):
         validate_local_operation(before, op)
-        require(ident in b)
-        old, new = a[ident], b[ident]
-        editable = {'text' if kind == 'text' else 'font_size'}
-        if old['kind'] == 'text':
-            editable.add('height')
-            require(finite_number(new.get('height'), True))
-        require(equivalent({k:v for k,v in old.items() if k not in editable},
-                           {k:v for k,v in new.items() if k not in editable}))
-        for field in {'x', 'y', 'width', 'height'} - editable:
-            require(finite_number(old.get(field)) and finite_number(new.get(field))
-                    and abs(old[field] - new[field]) <= 1e-3)
-        if kind == 'text':
-            require(caption_position_equivalent(old.get('font_size'), new.get('font_size')))
+        targets = op['ids'] if kind == 'font' and 'ids' in op else [ident]
+        for target_id in targets:
+            require(target_id in b)
+            old, new = a[target_id], b[target_id]
+            editable = {'text' if kind == 'text' else 'font_size'}
+            if old['kind'] == 'text':
+                editable.add('height')
+                require(finite_number(new.get('height'), True))
+            require(equivalent({k:v for k,v in old.items() if k not in editable},
+                               {k:v for k,v in new.items() if k not in editable}))
+            for field in {'x', 'y', 'width', 'height'} - editable:
+                require(finite_number(old.get(field)) and finite_number(new.get(field))
+                        and abs(old[field] - new[field]) <= 1e-3)
+            if kind == 'text':
+                require(caption_position_equivalent(old.get('font_size'), new.get('font_size')))
     if kind == 'line_type':
         require(isinstance(op.get('shape'), str) and op['shape'] in LINE_SHAPES and a.get(ident, {}).get('kind') == 'connector')
         require(all(equivalent(b[ident].get(k), a[ident].get(k)) for k in ('start_id', 'end_id', 'start_anchor', 'end_anchor')))

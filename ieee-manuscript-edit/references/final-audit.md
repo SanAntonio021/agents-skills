@@ -33,7 +33,7 @@
 python -B -X utf8 scripts/audit_manuscript_conventions.py --input <path> --format json
 ```
 
-缩写严格白名单使用 `2.0` 模式，适用于中文、英文或混合稿，也支持多个 Markdown 输入和显式传入的多文件 LaTeX 工程。对本次要写入或合并的论文正文，必须显式加入 `--strict-acronyms` 和 `--language zh|en|mixed`。多文件 LaTeX 以第一个输入为根文件，并将所有本次需要的 `.tex` 子文件逐一重复传入 `--input`；脚本只按根文件的 `\input`/`\include` 展开已传入文件，不会暗中读取其他文件。项目术语表存在时传入 `--project-terms <path>`，否则使用随技能发布的公共术语表。
+缩写严格白名单使用 `2.0` 模式，适用于中文、英文或混合稿，也支持多个 Markdown 输入和显式传入的多文件 LaTeX 工程。对本次要写入或合并的论文正文，必须显式加入 `--strict-acronyms` 和 `--language zh|en|mixed`。多文件 LaTeX 以第一个输入为根文件，并将所有本次需要的 `.tex` 子文件逐一重复传入 `--input`；脚本只按根文件的 `\input`/`\include` 展开已传入文件，不读取未传入的文件。项目术语表存在时传入 `--project-terms <path>`，否则使用随技能发布的公共术语表。
 
 ```text
 python -B -X utf8 scripts/audit_manuscript_conventions.py --input <主稿或 Markdown> --input <其他相关文件> --language en --strict-acronyms --project-terms <项目术语.md> --format json

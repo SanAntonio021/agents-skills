@@ -47,3 +47,15 @@ Node/Presentations runtime, image-first mandatory drafting requirement, and
 bundled XSD validator were not copied; `scripts/pptx_paper_schematic.py` is
 independently implemented in Python and delegates XSD and native PowerPoint
 verification to the local `pptx` skill.
+
+## jing1312 nature-figure-skill (conceptual checklist reference)
+
+- Project: nature-figure-skill
+- Source: https://github.com/jing1312/nature-figure-skill
+- Reference commit: `cb233215d6d9dbb25956c27c19b86377c1e9353e`
+- License: MIT (`Copyright (c) 2026 Yuan Yizhe`; `Copyright (c) 2026 jing1312`)
+
+Only the structure of its pre-submission figure checklist was referenced when
+writing `references/nature-figure-spec.md`. No code, templates, palettes or the
+FigureForge editor were copied. All hard requirements in that file are taken
+from the official Nature research figure guide.

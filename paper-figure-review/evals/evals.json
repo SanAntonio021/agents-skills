@@ -182,6 +182,11 @@
       "id": "chinese-acceptance-report-data-figures",
       "prompt": "我要把 6 组外场测试原始波形和解调结果画成中文结题验收测试报告里的入稿图（功率谱和星座图共 12 张），后面直接贴进 Word。目前还没定具体样式，帮我规划并重画。",
       "expected_output": "按中文工程与测试验收报告数据图口径处理：中文用宋体（SimSun）、全部英文/数字/单位/公式用 Times New Roman（核对导出图无无衬线或 DejaVu 回退），300 DPI 白底、四边实框与向内刻度；不在画布顶部写总标题，改在配套 README 或 figure_index.md 中提供可直接复制的推荐 Word 图题；图内只展示客观实测数据和测试表要求的核心字段，不加“判定：符合”等结论角标或正文未定义的额外诊断指标；因为需要批量重画多张图且用户尚未定版样式，先出 1 张代表图确认字体、标注密度和版式后再批量生成全部 12 张。"
+    },
+    {
+      "id": "nature-communications-multipanel-data-figure",
+      "prompt": "这组功率扫描的 CSV 要画成投 Nature Communications 的正文多子图数据图，帮我按期刊要求出图。",
+      "expected_output": "识别目标为 Nature 系列期刊，读取 references/nature-figure-spec.md，不套用 IEEE 的 Times New Roman、四边框、朝内刻度和网格规则，也不调用 ieee_plot_style 单栏辅助函数；按双栏 183 mm（单栏 89 mm）、图高不超过 170 mm、Arial/Helvetica 5–7 pt、8 pt 粗体小写子图编号、轴线刻度齐全且单位加括号、无背景网格、色盲友好配色和黑色文字图例出图；正文图导出可编辑矢量 PDF/SVG（pdf.fonttype=42），PNG 只作预览；导出后核对页面尺寸、内嵌字体、字号范围和重叠。"
     }
   ]
 }

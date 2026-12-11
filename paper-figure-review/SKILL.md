@@ -1,16 +1,16 @@
 ---
 name: paper-figure-review
-description: 审查、规范化和重画 IEEE 论文图件及中文工程/测试验收报告数据图，包括数据图、频谱图、BER/SNR/EVM/链路预算图、地图链路图、系统框图、机制图、实验平台图及多子图。Use when 用户要审图、改图、出结题验收/测试报告入稿图、精确尺寸导出、plot profile 或有效 dpi 检查。纯字体、尺寸、线宽和格式修改检查实际图、可读性、单位及数据表达未变；改数据、选取、数值、科学表述或明确要求溯源时，核验相关批次、样本数及图表文一致性，不因普通改图扩展审计。保留可编辑源，按目标刊物或报告规范检查真实导出。
+description: 审查、规范化和重画 IEEE 论文图件、Nature 系列期刊（含 Nature Communications）投稿图件及中文工程/测试验收报告数据图，包括数据图、频谱图、BER/SNR/EVM/链路预算图、地图链路图、系统框图、机制图、实验平台图及多子图。Use when 用户要审图、改图、出结题验收/测试报告入稿图、精确尺寸导出、plot profile 或有效 dpi 检查。纯字体、尺寸、线宽和格式修改检查实际图、可读性、单位及数据表达未变；改数据、选取、数值、科学表述或明确要求溯源时，核验相关批次、样本数及图表文一致性，不因普通改图扩展审计。保留可编辑源，按目标刊物或报告规范检查真实导出。
 ---
 
 # 论文图件规范
 
 ## 作用
 
-这份 skill 负责把论文图从“能看”推进到“适合 IEEE 论文投稿”：
+这份 skill 负责把论文图从“能看”推进到“适合目标期刊投稿”：
 
-- 审查已画好的图是否符合 IEEE 论文风格
-- 有原始数据时，按 IEEE 风格重画数据图
+- 审查已画好的图是否符合目标期刊的图件要求：默认按 IEEE；目标是 Nature 系列期刊时按下文“Nature 系列期刊基线”
+- 有原始数据时，按目标期刊的风格重画数据图
 - 对机制图、系统框图和实验平台图做技术表达与版式规范化
 - 输出可投稿图件、可编辑源文件和简短审查意见
 
@@ -39,7 +39,7 @@ description: 审查、规范化和重画 IEEE 论文图件及中文工程/测试
 在已授权的修改范围内，按用途处理：
 
 - **测试结果图**：按上述分工选择 Origin 或已指定图源，保证数据、坐标、单位、字体、物理尺寸和线宽规范；默认完成一套图，保留草稿检查和正式导出。
-- **科研示意图**：系统框图、原理图和技术路线图先沿用现有可编辑源；简单框图用 PPT、SVG 等原生对象，复杂设备或场景画面可交给 `research-schematic-imagegen` 制作底图，用户要 Visio 源时交 `visiomaster`，图在飞书画板里时交 `lark-whiteboard`，文字、箭头和框线尽量单独编辑。复用已确定的技术含义、样式和文件修改授权，本技能核对最终技术关系、投稿尺寸及可读性，不重复要求确认配色或草稿，也不把整张位图称为可编辑图。
+- **科研示意图**：系统框图、原理图和技术路线图先沿用现有可编辑源；简单框图用 PPT、SVG 等原生对象，复杂设备或场景画面可交给 `research-schematic-imagegen` 制作底图（投 Nature 系列期刊的图不得使用生成式 AI，此时改用可编辑矢量原生绘制），用户要 Visio 源时交 `visiomaster`，图在飞书画板里时交 `lark-whiteboard`，文字、箭头和框线尽量单独编辑。复用已确定的技术含义、样式和文件修改授权，本技能核对最终技术关系、投稿尺寸及可读性，不重复要求确认配色或草稿，也不把整张位图称为可编辑图。
 - **混合图**：逐个面板判断用途，数据面板保留结果图规范，示意面板按设计路线制作，再统一字体、颜色含义、编号、尺寸与对齐；拼版不能改变数据坐标或数值。
 - 照片和截图保持真实，只在授权范围内裁剪、标注和检查分辨率。
 
@@ -52,7 +52,7 @@ description: 审查、规范化和重画 IEEE 论文图件及中文工程/测试
 - 不使用自由发挥式 AI 生成替代技术图。机制图、系统图优先用 PowerPoint、draw.io、SVG、TikZ、Mermaid 或 Matplotlib 等可编辑源。
 - 测试结果图以清楚读数和比较为先，避免装饰性背景、厚边框和过饱和配色；科研示意图可以有更鲜明的构图与视觉层次，同时满足论文最终尺寸的可读性，不用装饰代替技术表达。
 - 同一物理量跨工况比较时，即使分布在不同文件或总览图中，也必须统一横纵轴范围、刻度间隔、线性/对数尺度、单位及绘图区尺寸；不能仅统一单张图内的子图后任由各工况自动缩放。频谱还须统一或匹配窗函数、频率分辨率、平均方式及功率/PSD归一化，星座须统一幅度归一化与等比例坐标。先保留共同范围的全图，再按需要增加统一窗口的局部放大；不裁去异常。确需不同范围时显著注明，不用视觉斜率或点云大小直接判断优劣。交付前读取实际导出图的坐标设置并跨工况核对，不能只看绘图代码。
-- 只要进入投稿或定稿阶段，就用 IEEE Author Center 或目标期刊/会议最新版要求复核格式；本 skill 的默认值是工作基线，不替代目标刊物最终说明。
+- 只要进入投稿或定稿阶段，就用 IEEE Author Center、Nature 图件指南或目标期刊/会议最新版要求复核格式；本 skill 的默认值是工作基线，不替代目标刊物最终说明。
 
 ## 可复现图源版本保护
 
@@ -67,9 +67,23 @@ description: 审查、规范化和重画 IEEE 论文图件及中文工程/测试
 - 不得把完整原始照片直接嵌入原先裁剪后的 PDF 照片框；这会改变作者已确认的构图。
 - 以作者导出的原生 PDF 作为视觉基线，只替换照片层，保留原生矢量文字、透明度和连接线。
 
+## Nature 系列期刊基线
+
+目标期刊是 Nature、Nature Communications 或其他 Nature 子刊时，按本节处理，不套用下面的 IEEE 基线、单栏 IEEE 辅助函数和网格规则。官方要求、本技能默认做法、Matplotlib 设置和交付前检查见 [Nature 系列期刊图件规范](references/nature-figure-spec.md)。以下硬性要求直接执行：
+
+- 栏宽：单栏 `89 mm`，双栏 `183 mm`；图高不超过 `170 mm`
+- 字体：Arial 或 Helvetica 等无衬线字体（氨基酸序列用 Courier，希腊字母等可用 Symbol）；最终尺寸下除子图编号外所有文字 `5-7 pt`
+- 子图编号：`8 pt` 粗体、正体、小写 `a`, `b`, `c`，不加括号
+- 坐标轴：必须有轴线和刻度，轴名带括号单位；不画背景网格
+- 配色：色盲友好，避免红绿搭配和彩虹色标；图例用色块或线条配黑色文字，不用彩色文字代替图例
+- 正文图交付可编辑矢量 PDF/EPS/AI 或纯 SVG，文字不转曲（Matplotlib 设 `pdf.fonttype = 42`）；JPEG、TIFF、PNG 不作正文图。Extended Data 图另按规范文件交 JPEG/TIFF/EPS
+- 任何投稿图件都不得使用生成式 AI，包括 AI 生成的示意图底图；照片、截图、凝胶等图像数据的拼接、调整和重复面板按规范文件的“图像完整性”核对
+
+投具体子刊前，再看该刊投稿说明；与官方图件指南冲突时以该刊为准。
+
 ## IEEE 默认基线
 
-默认按 IEEE 工程类论文图件处理：
+目标期刊未指定或是 IEEE 期刊/会议时，按 IEEE 工程类论文图件处理：
 
 - 单栏宽度：`3.5 in` / `89 mm`
 - 双栏宽度：`7.16 in` / `182 mm`
@@ -123,7 +137,7 @@ Python 数据图统一通过 `scripts/invoke_paper_figure_python.ps1` 运行。�
 skill 的 `scripts/` 到 `PYTHONPATH`。它会校验 Python 3.12.x、Matplotlib 3.11.1 和 SciencePlots
 2.2.2；运行时缺失、损坏、版本不符或脚本失败时直接返回非零，不能回退到系统 Python，也不能静默安装依赖。
 
-选用 Python 的测试结果图走现有 `ieee_plot_style.py` 规范路线，不因首次绘图自动生成两套草稿。
+选用 Python 的 IEEE 测试结果图走现有 `ieee_plot_style.py` 规范路线（Nature 系列期刊按上文“Nature 系列期刊基线”，不走此路线），不因首次绘图自动生成两套草稿。
 用户明确要求比较数据图样式时，才额外生成同数据、同尺寸的 SciencePlots
 `science + ieee + no-latex` 候选，用于比较视觉层级、线型、配色和留白。
 科研示意图不调用这项数据图样式比较。
@@ -148,7 +162,7 @@ exact-size 导出；不得把 SciencePlots 的 rcParams 原样带入 formal。�
 2. 查看图件。
    对图片路径使用视觉读取；对 PDF、PPTX、SVG、draw.io、Python、MATLAB、Origin 等源文件优先读取源文件。
 3. 缩到最终尺寸判断可读性。
-   单栏图按 3.5 in 宽检查，双栏图按 7.16 in 宽检查。重点看坐标轴、图例、子图编号、单位和关键标注。
+   按目标期刊的栏宽检查：IEEE 单栏 3.5 in、双栏 7.16 in；Nature 系列单栏 89 mm、双栏 183 mm。重点看坐标轴、图例、子图编号、单位和关键标注。
 4. 按三档给结论。
    使用 `必须改`、`建议改`、`可保留`，不要只说“挺好”或“需要优化”。
 5. 按请求决定是否修改。
@@ -181,13 +195,13 @@ figure_id: Fig. X
 已按任务要求选用 Python/Matplotlib 且有原始数据时：
 
 1. 读取原始数据，不手动改数据点。
-2. 单栏图使用 `use_ieee_single_column_style()`、`repair_single_column_figure()`、`preflight_single_column_figure()` 和 `export_ieee_single_column()`；`use_ieee_style()`、`save_ieee_figure()` 只为旧通用脚本保留。
+2. IEEE 单栏图使用 `use_ieee_single_column_style()`、`repair_single_column_figure()`、`preflight_single_column_figure()` 和 `export_ieee_single_column()`；`use_ieee_style()`、`save_ieee_figure()` 只为旧通用脚本保留。
 3. 第一次为一篇论文出图时，用 `propose_figure_color_map()` 按数据角色给出候选，复用已有配色或采用合适默认，用 `freeze_figure_color_map()` 冻结全文映射。
 4. 无序类别使用 Tol high-contrast、bright 或 muted，并配合线型和 marker；连续量使用 `cividis` 或 `viridis`；阈值、参考线和普通 Delta 标注默认黑色。
-5. 先生成 draft 并按最终 `3.5 in` 尺寸检查；只有 profile 中记录配色依据和实际视觉检查后才生成 formal PDF/SVG/PNG。
+5. 先生成 draft 并按最终刊登尺寸检查（IEEE 单栏 `3.5 in`）；只有 profile 中记录配色依据和实际视觉检查后才生成 formal PDF/SVG/PNG。
 6. 保留重画脚本、数据来源说明、plot profile 和导出 manifest，保证论文修改时可复现；manifest 至少记录
    `runtime`（运行时路径、Python/Matplotlib/SciencePlots 版本和 `draft_variant`）以及
-   `formal_style_source=ieee_plot_style.py`。
+   `formal_style_source=ieee_plot_style.py`；Nature 系列期刊图记录 `references/nature-figure-spec.md`。
 
 阈值、规范线和普通参考线统一贴线标注：默认放在坐标框内的右端、略高于线条，且不单独占用图例；右端拥挤时沿线移动到空白端并保持相同规则。
 
@@ -224,7 +238,7 @@ figure_id: Fig. X
 
 1. 先判断数据角色：主结果、对照/基线、阈值/规范线、理论曲线、拟合/趋势、不确定性区间、异常/告警、背景区域、多面板共享变量。
 2. 先用位置和几何形态表达关系：坐标轴、排序、分组、子图拆分、直接标注、线宽层级。
-3. 再加冗余编码：线型、marker、填充纹理、灰度深浅、透明度；黑白打印时仍应能读。
+3. 再加冗余编码：线型、marker、填充纹理、灰度深浅、透明度；黑白打印时仍应能读。Nature 系列期刊不用填充纹理（官方列为避免项），改用实色、线型和 marker。
 4. 最后选颜色。颜色方案要服务于数据关系，不先套固定 palette；一旦本篇论文确定某个优先级颜色，就在不同图中保持一致。
 
 通用优先级表，具体颜色见 `references/data-plot-color-priority.md`：
@@ -240,7 +254,7 @@ figure_id: Fig. X
 | 有序强度、热力图、谱图 | 连续色图 + colorbar | `viridis`、`cividis`、`gray` 等感知均匀 sequential colormap | 避免 `jet`、rainbow 和红绿单通道 |
 | 正负偏差、增益/损耗差值热图 | 以中心值分开的 diverging colormap | Tol `nightfall` | 必须明确中心值，如 `0`、`baseline` 或 `no change`；普通 Delta 数值或参考线仍用黑色 |
 | 多子图共享变量 | 同一变量同一颜色/线型/marker | 沿用全篇色表 | 不因某个子图曲线数量不同而重新排序颜色 |
-| 双 Y 轴图 | 轴题、刻度、对应 spine 和数据关联 | 可让左右轴颜色跟对应数据一致 | 上下边框通常保持黑色，避免图框过花 |
+| 双 Y 轴图 | 轴题、刻度、对应 spine 和数据关联 | 可让左右轴颜色跟对应数据一致；Nature 系列期刊文字保持黑色，用图例或线型关联 | 上下边框通常保持黑色，避免图框过花 |
 
 缺少项目色表时，调用 `propose_figure_color_map()` 建立候选 `figure color map`。采用已明确配色或合理默认后调用 `freeze_figure_color_map()`，同一物理变量的颜色、线型和 marker 在全文保持不变。
 
@@ -295,7 +309,7 @@ figure_id: Fig. X
 - 画系统图前先找 2-4 张已发表参考图，不凭感觉定版式。优先找近 5 年内 IEEE Transactions / IEEE Letters、Nature/Science 子刊或同领域顶级期刊里的相似系统图；记录论文、DOI、图号/图注和可借鉴点。
 - 参考图只借鉴版式、端口标注、线型、箭头强弱和信息密度，不直接照抄图形；涉及相似系统图的检索结果，临时查看副本放系统临时目录并在用完后删除；论文、DOI 和图号记入论文目录 `figures/` 下的 `figure_index.md`，供论文图修改时追溯。
 - 不按作者姓名、机构或国籍推断“英语母语”。需要英文和图件质量时，用期刊层级、同行评审、图注写法和图件成熟度作为判断依据。
-- 若找不到近 5 年内高度相似的 IEEE 期刊图，要明确降级来源：更早但经典的期刊图、IEEE 会议、厂商应用笔记、教材或专利只能作为次级参考，不能替代投稿图风格依据；找不到时直接说明，不要硬凭感觉画。
+- 参考来源按目标期刊选：投 Nature 系列时优先找同系列期刊的同类图，下文 IEEE 降级规则相应换成该系列。若找不到近 5 年内高度相似的 IEEE 期刊图，要明确降级来源：更早但经典的期刊图、IEEE 会议、厂商应用笔记、教材或专利只能作为次级参考，不能替代投稿图风格依据；找不到时直接说明，不要硬凭感觉画。
 - 端口编号按实物、正文和照片保持一致；功能名称另标。例如 `Port 2` 可以同时标为 `isolated port` 或 `terminated port`。
 - 如果论文图要和实验照片对照，端口的空间方位优先贴近实物安装关系。偏心引出线可以保留，只要不改变技术含义。
 - directional coupler、bidirectional coupler、bridge coupler 等器件不要只画成装饰性大矩形。优先用简洁的传输线、端口和耦合方向表达，再配短标签说明功能。
@@ -355,7 +369,8 @@ figure_id: Fig. X
 ## 来源与吸收边界
 
 - IEEE 图件格式以 IEEE Author Center 和目标期刊/会议说明为最终准绳。
-- K-Dense `scientific-visualization` 固定到提交 `13385c7c4db02fdcc84a020752c07cce91ef780e`；只吸收角色配色、精确尺寸导出 manifest 和预检方法，不复制其 Arial、开放坐标轴、向外刻度或外边距参数。
+- K-Dense `scientific-visualization` 固定到提交 `13385c7c4db02fdcc84a020752c07cce91ef780e`；只吸收角色配色、精确尺寸导出 manifest 和预检方法，IEEE 模式不复制其 Arial、开放坐标轴、向外刻度或外边距参数。
+- Nature 系列期刊模式的硬性要求只以 Nature 官方图件指南（research-figure-guide.nature.com，2026-12-11 核对）为准。`jing1312/nature-figure-skill`（MIT，提交 `cb233215d6d9dbb25956c27c19b86377c1e9353e`）只参考其出图检查清单的结构，不复制代码、模板或 FigureForge 编辑器，也不采用其 600 dpi TIFF 常规输出；SciencePlots、`nature-figure-craft` 等其他候选与官方字号、栏宽或网格要求不一致，未吸收。
 - Paul Tol 的 high-contrast、bright、muted 和 nightfall 静态色值用于候选配色；不把颜色当作唯一识别编码。
 - Liberation Serif 2.1.5 是 Times New Roman 缺失时的固定备用字体，来源提交 `49e1358e4017577429c9f8c39a3e6e879093264e`，按 SIL OFL 1.1 分发；详情见 `THIRD_PARTY_NOTICES.md` 和 `assets/fonts/manifest.json`。
 - Galaxy-Dawn `claude-scholar` 的 paper-self-review 审计思路（主张与证据对齐、避免超出证据强度的措辞、结构化核验记录）吸收进「数据溯源与图-表-文一致性」一节。

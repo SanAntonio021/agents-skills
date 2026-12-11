@@ -3,8 +3,8 @@
 
 - 状态：`confirmed`
 - 首次统一调查：`2026-08-31`
-- 最近来源登记审核：`2026-12-05`
-- 说明：PPT Master 以已接受上游 6.10.1 为基线，通过受审计的 CC Switch Fork 分发，Fork 包含有限的入口和已确认任务交接适配；本地 pptx 负责一次选路、外部 pin、确定性文件操作和最终验收，官方 Presentations 由当前插件登记定位并按需读取原包。本登记的 accepted_commit 是上游采纳基线；实际安装发行身份以 references/ppt-master-pin.json 为准，不能互相替代。上游升级只处理正式 tag，本地适配使用递增 ccswitch 发行号；先构建隔离候选和 transition pin，双端验收完成后再收敛为 stable-only。失败升级用新的快进回滚提交和递增 tag，不 force-push。
+- 最近来源登记审核：`2026-12-10`
+- 说明：PPT Master 以已接受上游 6.11.0 为基线，通过受审计的 CC Switch Fork 分发，Fork 包含有限的入口和已确认任务交接适配；本地 pptx 负责一次选路、外部 pin、确定性文件操作和最终验收，官方 Presentations 由当前插件登记定位并按需读取原包。本登记的 accepted_commit 是上游采纳基线；实际安装发行身份以 references/ppt-master-pin.json 为准，不能互相替代。上游升级只处理正式 tag，本地适配使用递增 ccswitch 发行号；先构建隔离候选和 transition pin，双端验收完成后再收敛为 stable-only。失败升级用新的快进回滚提交和递增 tag，不 force-push。
 
 这里只记录外部上游 `skill`；论文、普通文档和模板不属于本机制。
 每周检查的最近观测与审核时间记录在 `reports/skill-upstream/state.json`。
@@ -15,8 +15,8 @@
 - 当前上游路径：`skills/ppt-master`
 - 接受时上游路径：`skills/ppt-master`
 - 技能入口：`skills/ppt-master/SKILL.md`
-- 已接受提交：`ecc52633e52b010b42cc74264500d5b8aadf170b`
-- 实际接受时间：`2026-12-05T08:18:17.147975+00:00`
+- 已接受提交：`f2f03da8f81bea8eec6ab680809fcf106cb20041`
+- 实际接受时间：`2026-12-11T03:33:41.914000+00:00`
 - 基线类型：`exact`
 - 更新策略：`review`
 - 许可证：`MIT`
@@ -29,6 +29,7 @@
 - 2026-11-09 接受官方 v6.9.0 正式 tag ce92fb43e4ade9c701f4c869e286f13fce743c72（MIT）；Fork v6.9.0-ccswitch.1 a62fd17609872bceaded1081b0281e182f2445e3 的精确提交归档与两次独立构建一致，隔离回归及选定原生 PowerPoint 打开/导出通过。CC Switch 安装 operation 20261108T190724-db5cea11c83c 与独立同参数 VerifyOnly 均 runtime_active，CC、Claude、Codex 及双端实体文件一致。输入覆盖保护、DOCX 不成对括号链接及 Windows 网图路径已实测；未测试 OCR provider、付费模型、Realtime 旁白/GIF 和浏览器 UI。
 - 2026-11-21 接受官方 v6.10.0 正式 tag d8f704bc8c1552d53a8769b55d1eecd22c782042（MIT）；Fork v6.10.0-ccswitch.1 602af8bc3474fdfa9802699adb3aaccd6f9864f5 共同发布，个人模板由两端共用，PowerPoint 已验证多段列表和空图表版式。
 - 2026-12-05 接受官方 v6.10.1 正式 tag ecc52633e52b010b42cc74264500d5b8aadf170b（MIT）；Fork v6.10.1-ccswitch.1 1ae61400f023960b5c1ad2cbbfcbe3a7cab5793f 双次独立构建、真实 GitHub codeload 归档门及 48 项针对性回归（同工程并发导入锁、Windows Job Object 脱离兜底、Pixabay 报错密钥脱敏）通过；CC Switch 安装 operation 20261205T011128-fed2bb8f5453 与同参 VerifyOnly 均 runtime_active，CC Switch、Antigravity、Claude、Codex 四层物理实体与外部 pin 校验一致。
+- 2026-12-10 接受官方 v6.11.0 正式 tag f2f03da8f81bea8eec6ab680809fcf106cb20041（MIT）；Fork v6.11.0-ccswitch.1 a2c33d6adec63d6f424b0bf6cd05a5a891b1d4bf 双次构建、真实 GitHub codeload 和分发验证通过。完整测试为 1345 passed、9 failed，与 6.10.1 基线相同的 9 项失败；CC Switch operation 20261210T203341-cff27ac9696e 及同参 VerifyOnly 返回 runtime_active，四层运行副本已验证。6.11.0 的 PowerPoint 原生验收尚未验证。
 - 本地证据文件：`pptx/SKILL.md`
 - 本地证据文件：`pptx/references/ppt-master-integration.md`
 

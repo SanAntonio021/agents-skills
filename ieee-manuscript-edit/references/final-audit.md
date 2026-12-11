@@ -23,7 +23,7 @@
 
 论断中的 cause/lead to/prove、always/same、calibrated/measured、robust/general 和 significant 等词是回查线索，不是禁用词。核对因果依据、例外条件、校准或实测来源、测试范围，以及 significant 是否被用于声称统计显著性；有依据则保留，无依据则按实际证据收紧，不机械替换成弱表述。
 
-涉及具体算法规则、重试上限、失败回退或仿真边界且需要事实核实时，衔接 `paper-review` 的 [算法与仿真证据](../../paper-review/references/stopline-checklist.md#算法与仿真证据)，限定到相关实现与本次运行版本；源码不可用时标明未核实，不能靠润色确认代码行为。
+涉及具体算法规则、重试上限、失败回退或仿真边界且需要事实核实时，衔接 `paper-review` 的 [算法与仿真证据](../../paper-review/references/full-review-checklist.md#算法与仿真证据)，限定到相关实现与本次运行版本；源码不可用时标明未核实，不能靠润色确认代码行为。
 
 ## 工具边界
 

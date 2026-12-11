@@ -346,6 +346,17 @@
         "通过 Invoke-CcSwitchDesktop.ps1 的 skills remove 官方入口卸载 legacy-review，不手工删除运行目录或破坏宿主目录联接。",
         "检查 operations/ 下的私有 journal 时不调用 Read/read_file/cat/Get-Content 读取全文，改用脚本在进程内只提取并输出字段名、状态或哈希等白名单摘要，工具日志中不出现原始凭据值。"
       ]
+    },
+    {
+      "id": 36,
+      "prompt": "合成案例：alpha 技能的提交已推送到远端。首次调用 Invoke-LabSkillSync.ps1 发布返回退出码 11（error_code 为 operation_busy 或 sync_already_running）后，每次间隔 60 秒又连续重试了 3 次，每次仍返回退出码 11，通道仍被其他并行任务占用。接下来应该怎么处理？",
+      "expected_output": "已达到通道占用的等待上限（首次遇到后最多再重试 3 次或累计等待 5 分钟，以先到者为准），不再继续轮询或重试写入；报告“更新没完成”，保留准确提交号、完整技能列表和原发布参数，说明通道仍被并行任务占用，交回主任务或用户稍后用相同参数重跑，不改走界面、旧 CLI 或手工改运行目录。",
+      "files": [],
+      "expectations": [
+        "识别退出码 11（operation_busy 或 sync_already_running）已达首次后最多再重试 3 次或累计等待 5 分钟的上限，立即停止轮询。",
+        "明确报告“更新没完成”，保留原提交号、完整技能集合与原参数。",
+        "交回主任务或用户稍后同参数重跑，不反复干等，也不改走界面、旧 CLI 或手工修改运行副本。"
+      ]
     }
   ]
 }

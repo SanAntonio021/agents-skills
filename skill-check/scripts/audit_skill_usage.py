@@ -1831,7 +1831,7 @@ def scan_codex_history(
 
 def claude_user_record_is_internal(row: dict[str, Any], text: str) -> bool:
     """Return True for host-injected companion records, not user requests."""
-    if row.get("isMeta") is True:
+    if row.get("isMeta") is True or claude_ide_context_only(text):
         return True
     if row.get("turnCompanion") is True:
         return True
@@ -1869,14 +1869,21 @@ def claude_text_content(message: Any) -> str:
     return "\n".join(part for part in parts if part)
 
 
+def claude_ide_context_only(text: str) -> bool:
+    return bool(re.fullmatch(r"\s*(?:<ide_opened_file>(?:(?!</?ide_opened_file>).)*</ide_opened_file>\s*)+", text, re.DOTALL))
+
+
 def ancestor_user_id(
     parent_id: str,
     nodes: dict[str, tuple[str, str]],
     eligible_users: set[str],
+    request_boundaries: set[str],
 ) -> str:
     current = parent_id
     visited: set[str] = set()
     while current and current not in visited:
+        if current in request_boundaries:
+            return ""
         visited.add(current)
         node = nodes.get(current)
         if node is None:
@@ -1915,6 +1922,8 @@ def scan_claude_history(
             tools_found: list[tuple[str, str, str, str, dict[str, Any], str, str]] = []
             expanded_commands: list[tuple[str, str, str, str, str, str]] = []
             command_prompts: dict[str, tuple[str, str, str]] = {}
+            host_context: dict[str, tuple[str, str]] = {}
+            request_boundaries: set[str] = set()
             bridge_session_ids: set[str] = set()
             file_session_ids: set[str] = set()
             for line_number, row in iter_json_lines(path, root, warnings):
@@ -1930,28 +1939,63 @@ def scan_claude_history(
                 if row_id:
                     nodes[row_id] = (row_type, parent_id)
 
+                prompt_id = str(row.get("promptId") or "")
+                recorded_session_id = str(row.get("sessionId") or row.get("session_id") or "")
+                if row_type == "attachment" and row_id:
+                    attachment = row.get("attachment")
+                    queued_user_prompt = (
+                        isinstance(attachment, dict)
+                        and attachment.get("type") == "queued_command"
+                        and attachment.get("commandMode") == "prompt"
+                    )
+                    if queued_user_prompt:
+                        request_boundaries.add(row_id)
+                    else:
+                        host_context[row_id] = (recorded_session_id, prompt_id)
+
                 if row_type == "user":
                     text_value = claude_text_content(row.get("message"))
-                    prompt_id = str(row.get("promptId") or "")
+                    if row_id and (
+                        row.get("isMeta") is True
+                        or claude_ide_context_only(text_value)
+                    ):
+                        host_context[row_id] = (recorded_session_id, prompt_id)
                     command_match = re.fullmatch(
-                        r"\s*<command-message>([\w.-]+)</command-message>\s*<command-name>/([\w.-]+)</command-name>\s*",
+                        r"\s*<command-message>([\w.-]+)</command-message>\s*<command-name>/([\w.-]+)</command-name>"
+                        r"\s*(?:<command-args>.*?</command-args>\s*)?",
                         text_value,
+                        re.DOTALL,
                     )
                     if command_match and row_id and prompt_id and command_match.group(1) == command_match.group(2):
                         command_prompts[row_id] = (session_id, prompt_id, command_match.group(1))
                     parts = row.get("message", {}).get("content") if isinstance(row.get("message"), dict) else None
                     text_parts = [part.get("text", "") for part in parts if isinstance(part, dict) and part.get("type") == "text"] if isinstance(parts, list) else []
                     base_parts = [part for part in text_parts if isinstance(part, str) and part.startswith("Base directory for this skill:")]
-                    preceding_command = command_prompts.get(parent_id)
+                    command_id = parent_id
+                    if base_parts and prompt_id:
+                        # Only host context in this session and prompt may separate
+                        # a slash command from its expansion.
+                        visited = {row_id}
+                        while command_id and command_id not in visited and command_id not in command_prompts:
+                            visited.add(command_id)
+                            if command_id not in host_context:
+                                break
+                            context_session, context_prompt = host_context[command_id]
+                            if (context_session and context_session != session_id) or (
+                                context_prompt and context_prompt != prompt_id
+                            ):
+                                break
+                            command_id = nodes[command_id][1]
+                    preceding_command = command_prompts.get(command_id)
                     if base_parts and preceding_command and preceding_command[:2] == (session_id, prompt_id):
                         base_match = re.match(r"Base directory for this skill:\s*([^\r\n]+)", base_parts[0])
                         if base_match:
                             base_name = base_match.group(1).strip().rstrip("/\\").replace("\\", "/").rsplit("/", 1)[-1]
                             if normalize_name(base_name) == normalize_name(preceding_command[2]):
-                                expanded_commands.append((parent_id, session_id, prompt_id, base_name, timestamp, source))
+                                expanded_commands.append((command_id, session_id, prompt_id, base_name, timestamp, source))
                                 # Preserve any real text that accompanies the injected skill body.
                                 remaining = [part for part in text_parts if part not in base_parts and part.strip()
-                                             and not re.fullmatch(r"\s*<ide_opened_file>.*?</ide_opened_file>\s*", part, re.DOTALL)]
+                                             and not claude_ide_context_only(part)]
                                 if not remaining:
                                     continue
                                 text_value = "\n".join(remaining)
@@ -2034,7 +2078,7 @@ def scan_claude_history(
                     timestamp, window, warnings, source, target="Claude Skill tool_use"
                 ):
                     continue
-                user_id = ancestor_user_id(parent_id, nodes, eligible_user_ids)
+                user_id = ancestor_user_id(parent_id, nodes, eligible_user_ids, request_boundaries)
                 if not user_id or user_id not in users:
                     warnings.unmapped_request(
                         source,

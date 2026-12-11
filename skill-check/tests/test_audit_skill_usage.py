@@ -465,6 +465,144 @@ class AuditSkillUsageTests(unittest.TestCase):
         self.assertFalse(any(item["source"]["line"] == 1 and item["skill"] == "beta-skill"
                              for item in summary["classifications"]["疑似漏用"]))
 
+    def test_claude_slash_command_with_args_and_context_rows_counts_as_used(self) -> None:
+        self.write_jsonl(self.codex / "sample.jsonl", [])
+        self.write_jsonl(self.telemetry / "sample.jsonl", [])
+        command = (
+            "<command-message>beta-skill</command-message>\n<command-name>/beta-skill</command-name>\n"
+            "<command-args>请用 beta-skill 整理频谱，再执行 alpha-skill 专用校验。</command-args>"
+        )
+        records = [
+            ("u1", None, "user", command, {}),
+            ("m1", "u1", "user", "[File: data.zip; ref=file_1]", {"isMeta": True}),
+            ("a1", "m1", "attachment", None, {}),
+            ("m2", "a1", "user", "<t3_context>file context</t3_context>", {"isMeta": True}),
+            ("m3", "m2", "user", "<ide_opened_file>data.csv</ide_opened_file>", {}),
+            ("a2", "m3", "attachment", None, {"sessionId": None, "promptId": None}),
+            ("m4", "a2", "user", "[File: settings.txt; ref=file_2]", {"isMeta": True}),
+            ("e1", "m4", "user", [{"type": "text", "text": "Base directory for this skill: C:\\skills\\beta-skill\n\n# body"}],
+             {"isMeta": True}),
+        ]
+        rows = []
+        for uid, parent, kind, content, metadata in records:
+            row = {
+                "type": kind, "uuid": uid, "parentUuid": parent, "promptId": "p1",
+                "sessionId": "slash-args", "timestamp": "2026-01-02T00:00:00Z", **metadata,
+            }
+            if content is not None:
+                row["message"] = {"content": content}
+            rows.append(row)
+
+        self.write_jsonl(self.claude / "sample.jsonl", rows)
+        summary = self.run_audit()
+        evidence = summary["usage_evidence"]["beta-skill"]
+        self.assertEqual([item["kind"] for item in evidence], ["expanded_slash_command"])
+        candidates = summary["classifications"]["疑似漏用"]
+        self.assertFalse(any(item["skill"] == "beta-skill" for item in candidates))
+        self.assertTrue(any(item["skill"] == "alpha-skill" and item["source"]["line"] == 1 for item in candidates))
+
+        for boundary in (
+            {"isMeta": False, "message": {"content": "我想先问一个新问题。"}},
+            {"isMeta": False, "message": {"content": (
+                "<ide_opened_file>first.csv</ide_opened_file>\n"
+                "我想先问一个新问题。\n"
+                "<ide_opened_file>second.csv</ide_opened_file>"
+            )}},
+            {"sessionId": "another-session"},
+            {"promptId": "another-prompt"},
+            {"parentUuid": "m4"},
+        ):
+            with self.subTest(boundary=boundary):
+                interrupted = [*rows[:3], {**rows[3], **boundary}, *rows[4:]]
+                self.write_jsonl(self.claude / "sample.jsonl", interrupted)
+                summary = self.run_audit()
+                self.assertNotIn("beta-skill", summary["usage_evidence"])
+
+    def test_claude_slash_command_ide_hint_and_later_skill_call_share_one_request(self) -> None:
+        self.write_jsonl(self.codex / "sample.jsonl", [])
+        self.write_jsonl(self.telemetry / "sample.jsonl", [])
+        command = (
+            "<command-message>beta-skill</command-message>\n<command-name>/beta-skill</command-name>\n"
+            "<command-args>整理附件并检查频谱</command-args>"
+        )
+        rows = [
+            {"type": "user", "uuid": "u1", "promptId": "p1", "sessionId": "slash-ide",
+             "timestamp": "2026-01-02T00:00:00Z", "message": {"content": command}},
+            {"type": "user", "uuid": "ide1", "parentUuid": "u1", "promptId": "p1", "sessionId": "slash-ide",
+             "timestamp": "2026-01-02T00:00:01Z",
+             "message": {"content": "<ide_opened_file>one.csv</ide_opened_file>"}},
+            {"type": "assistant", "uuid": "call1", "parentUuid": "ide1", "sessionId": "slash-ide",
+             "timestamp": "2026-01-02T00:00:02Z", "message": {"content": [
+                 {"type": "tool_use", "name": "Skill", "id": "skill-call", "input": {"skill": "beta-skill"}}
+             ]}},
+            {"type": "user", "uuid": "expanded", "parentUuid": "u1", "promptId": "p1", "sessionId": "slash-ide",
+             "timestamp": "2026-01-02T00:00:03Z", "message": {"content": [
+                 {"type": "text", "text": "Base directory for this skill: C:\\skills\\beta-skill\n\n# body"}
+             ]}},
+        ]
+        self.write_jsonl(self.claude / "sample.jsonl", rows)
+        summary = self.run_audit()
+
+        evidence = summary["usage_evidence"]["beta-skill"]
+        self.assertEqual(len(evidence), 1)
+        self.assertEqual(evidence[0]["evidence_kinds"], ["expanded_slash_command", "skill_tool_use"])
+        self.assertEqual(evidence[0]["request_ref"], AUDIT.short_request_ref("slash-ide", "u1"))
+        self.assertEqual(summary["classifications"]["疑似漏用"], [])
+
+    def test_claude_queued_prompt_attachment_is_a_request_boundary(self) -> None:
+        self.write_jsonl(self.codex / "sample.jsonl", [])
+        self.write_jsonl(self.telemetry / "sample.jsonl", [])
+        rows = [
+            {"type": "user", "uuid": "u1", "promptId": "p1", "sessionId": "queued-boundary",
+             "timestamp": "2026-01-02T00:00:00Z", "message": {"content": (
+                 "<command-message>beta-skill</command-message>\n<command-name>/beta-skill</command-name>"
+             )}},
+            {"type": "attachment", "uuid": "queued", "parentUuid": "u1",
+             "sessionId": "queued-boundary", "attachment": {
+                 "type": "queued_command", "commandMode": "prompt",
+                 "prompt": [{"type": "text", "text": "Please use beta-skill for this queued request."}],
+             }},
+            {"type": "user", "uuid": "expanded", "parentUuid": "queued", "promptId": "p1",
+             "sessionId": "queued-boundary", "timestamp": "2026-01-02T00:00:01Z",
+             "message": {"content": [{"type": "text", "text": "Base directory for this skill: C:\\skills\\beta-skill\n\n# body"}]}},
+            {"type": "assistant", "uuid": "call1", "parentUuid": "queued", "sessionId": "queued-boundary",
+             "timestamp": "2026-01-02T00:00:02Z", "message": {"content": [
+                 {"type": "tool_use", "name": "Skill", "id": "queued-skill-call", "input": {"skill": "beta-skill"}}
+             ]}},
+        ]
+        self.write_jsonl(self.claude / "sample.jsonl", rows)
+        summary = self.run_audit()
+
+        evidence = summary["usage_evidence"].get("beta-skill", [])
+        self.assertFalse(any("expanded_slash_command" in item.get("evidence_kinds", []) for item in evidence))
+        self.assertEqual(summary["warnings"]["unmapped_request_count"], 1)
+
+    def test_claude_multiple_ide_hints_preserve_slash_command_attribution(self) -> None:
+        self.write_jsonl(self.codex / "sample.jsonl", [])
+        self.write_jsonl(self.telemetry / "sample.jsonl", [])
+        rows = [
+            {"type": "user", "uuid": "u1", "promptId": "p1", "sessionId": "multi-ide",
+             "timestamp": "2026-01-02T00:00:00Z", "message": {"content": (
+                 "<command-message>beta-skill</command-message>\n<command-name>/beta-skill</command-name>"
+             )}},
+            {"type": "user", "uuid": "ide1", "parentUuid": "u1", "promptId": "p1", "sessionId": "multi-ide",
+             "timestamp": "2026-01-02T00:00:01Z", "message": {"content": (
+                 "<ide_opened_file>one.csv</ide_opened_file>\n"
+                 "<ide_opened_file>two.csv</ide_opened_file>"
+             )}},
+            {"type": "user", "uuid": "expanded", "parentUuid": "ide1", "promptId": "p1",
+             "sessionId": "multi-ide", "timestamp": "2026-01-02T00:00:02Z",
+             "message": {"content": [{"type": "text", "text": "Base directory for this skill: C:\\skills\\beta-skill\n\n# body"}]}},
+        ]
+        self.write_jsonl(self.claude / "sample.jsonl", rows)
+        summary = self.run_audit()
+
+        evidence = summary["usage_evidence"]["beta-skill"]
+        self.assertEqual(len(evidence), 1)
+        self.assertEqual(evidence[0]["evidence_kinds"], ["expanded_slash_command"])
+        self.assertEqual(evidence[0]["request_ref"], AUDIT.short_request_ref("multi-ide", "u1"))
+        self.assertEqual(summary["classifications"]["疑似漏用"], [])
+
     def test_claude_expanded_skill_preserves_surrounding_user_text(self) -> None:
         self.write_jsonl(self.codex / "sample.jsonl", [])
         self.write_jsonl(self.telemetry / "sample.jsonl", [])

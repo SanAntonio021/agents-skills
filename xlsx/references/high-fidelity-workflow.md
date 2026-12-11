@@ -166,7 +166,7 @@ python <skill-root>\scripts\publish_output.py <task-temp>\candidate-final.xlsx <
 
 ## 9. 最终报告
 
-最终回复按全局规范的“交接”简短说明，只写三项：
+最终回复按全局规范的“交还结果”简短说明，只写三项：
 
 1. 用户需要的正式成果路径（PDF 仅在请求交付时列出）；
 2. 实际修改范围，一两句；

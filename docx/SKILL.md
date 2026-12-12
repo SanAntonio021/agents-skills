@@ -162,9 +162,16 @@ not establish Word-native behavior. A failed OfficeCLI native diagnostic does no
 Word is absent. If the user specifically requires native validation, report any unfinished item
 as unverified while delivering the completed work.
 
-Default to a new output and protect the current source and prior deliverables. Figure-heavy
-documents use [figure reference checks](references/figure-integration-gate.md) and, when a project
-manifest already exists, `scripts/validate_figure_references.py`.
+Default to a new output and protect the current source and prior deliverables. If the user explicitly
+asks to continue editing the current deliverable and it has not been sent externally, first create and
+check the result at a new path in a task-specific directory under the system `TEMP` directory. Before
+writing it back to the current path, keep a `.bak` copy beside the current file according to the global
+backup rule. Small edits in the same task round keep the current version number. After external
+delivery, increment the version according to the project naming rules. Use only the user's statement
+or project records to determine whether a file was sent externally. Never infer it from the filename
+or modification time. Paragraph-editing tools must still write their output to this temporary new
+path. Figure-heavy documents use [figure reference checks](references/figure-integration-gate.md) and,
+when a project manifest already exists, `scripts/validate_figure_references.py`.
 
 For explicitly requested Office MCP trials only, see [Office MCP trial](references/office-mcp-trial.md).
 Trials do not change production dependencies or substitute for actual document checks.

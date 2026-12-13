@@ -212,3 +212,7 @@ Docx/Wiki路由实测：新建文档返回Docx URL，网页自动进入同源Wik
 - 同步收紧 `check_intent` 对批量 `ids` 字号编辑的逐对象投影保护，与单对象保持一致（仅独立文本放行正有限高度变化，形状几何与文字严格不变）。
 - 正式源码改动后，全新上下文独立子智能体在另一块新建隔离画板（2 形状、1 独立文本框、1 条绑定直线）完成 3 项端到端试跑：同请求内先改长文字再缩为 `13` 号字（`v: 3 → 4 → 5`）、三对象混合批量改为 `15` 号字（`v: 5 → 6`，独立文本高度由 `40` 自适应为 `21.72`），两项均 `confirmed` + `passed` 且重开一致，主智能体实看原生 `preview.png` 确认字号变化与无截断；小数字号 `14.5` 在写前以 `FONT_SIZE_NOT_INTEGER_FOR_BUILD` 拒绝（`not_written`，前后服务端 RAW SHA-256 完全一致），全部自有标签页确认关闭。软件测试 321 项 Python 单测（844 子用例）与 4 组 JS 单测通过。
 - 未覆盖：该版本尚未放行 `group`，组内成员改字号及带旋转对象改字号未验证。
+
+2026-12-13 CLI 整板覆盖后预览导出延迟观测（`lark-cli 1.0.100`）：
+
+- 在 `whiteboard +update --overwrite` 返回成功后立即执行 `whiteboard +export --output-type preview`，服务端可能返回错误码 `2890007`（`This whiteboard is not ready yet. Please try again later.`）。实测等待约 3～4 秒后只读重试 `+export` 即可正常取得最新预览图，且此前 RAW 与节点已完整写入；遇到该错误码时不得把写入判为失败或重发 `+update`。

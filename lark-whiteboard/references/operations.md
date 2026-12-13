@@ -85,6 +85,8 @@ lark-cli whiteboard +export --whiteboard-token <board> --output-type raw --outpu
 lark-cli whiteboard +export --whiteboard-token <board> --output-type preview --output preview.jpg --as user
 ```
 
+刚执行完 `+update`（尤其是 `--overwrite` 整板覆盖）就立即导出预览时，飞书服务端异步渲染可能暂时返回错误码 `2890007`（画板尚未就绪）。这不代表写入失败，禁止为此重发 `+update` 或重新覆盖，先等几秒再只读重试 `+export`；若连续几次仍未就绪，先用 RAW 核实画板当前状态。
+
 按清单核对对象身份和数量、形状文字、连线两端 ID、锚点、箭头、标签和层序；再实际查看预览中的模块文字、端口、频率、标签遮挡和支路含义。不能用“编译成功”或“CLI 返回成功”代替这两步。
 
 已有画板追加时，CLI 不能在同一批次里引用旧形状。先追加新形状，再在重新加载的原生编辑器中用 `connect` 添加绑定线，或用 `reconnect` 改接已有连线。已有画板覆盖必须明确授权，不能作为局部写入失败后的替代方案。
@@ -102,7 +104,7 @@ lark-cli whiteboard +export --whiteboard-token <board> --output-type preview --o
    lark-cli whiteboard +update --whiteboard-token <board> --input_format raw --source @native.json --overwrite --idempotent-token <10+字符唯一串> --as user
    ```
 
-5. **读回和看图。** 除新画板写入后的各项核对外，还要把读回的折线拐点与第 3 步算出的路径比较，再实际查看预览。
+5. **读回和看图。** 除新画板写入后的各项核对与 `2890007` 短暂延迟时的只读重试外，还要把读回的折线拐点与第 3 步算出的路径比较，再实际查看预览。
 
 走向与预期不符时，用当前编辑器版本已放行的局部操作（如 `move`、`anchors`，`path` 以白名单为准）修正，不为此再次整板覆盖。要退回上一版时依据留底的 RAW 重建，并以当时画板的最新状态为准。
 

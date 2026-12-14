@@ -360,6 +360,21 @@ Mihomo `v1.19.32` 的相关实现：[Fake-IP 查询处理](https://github.com/Me
 [增强与受管字段恢复](https://github.com/clash-verge-rev/clash-verge-rev/blob/v2.5.6/src-tauri/src/enhance/mod.rs)、
 [受管 TUN 字段](https://github.com/clash-verge-rev/clash-verge-rev/blob/v2.5.6/src-tauri/src/constants.rs)。
 
+## 增强文件与安全刷新
+
+以下机制已在 Clash Verge Rev `v2.5.10` 核实；其他版本先核对实际行为与对应源码。
+
+1. **序列型增强 YAML 必须保留三键并查重。** `proxies`、`groups`、`rules` 增强文件按固定 `SeqMap` 结构解析，要求 `prepend`、`append`、`delete` 三个键全部存在（无默认值）。漏写任意一键时，该增强文件解析失败并被静默丢弃（后续按空的 `SeqMap` 处理），不会提示清晰的 YAML 语法错误，可能导致依赖这些条目的后处理脚本报错中断或生成错误配置。修改前保留无关条目及既有同步注释标记（如起止注释块），无条目的键显式写成 `[]`。写入前用严格 YAML 解析器拒绝重复键，检查代理名、组名及两者之间无重名，并确认新增条目恰好出现一次、来源与类型正确，不依赖脚本内去重掩盖重名。
+2. **增强 YAML 与后处理脚本联动修改时固定顺序。** 后处理脚本按排除法归类订阅节点时，先改增强 YAML 会产生中间态：旧脚本会把新增节点误归入已有供应商的自动测速池。同时改两个文件时，先原子替换脚本，再原子替换增强 YAML；回滚顺序相反，先恢复 YAML，再恢复脚本。每次替换前核对目标文件与预演时的原内容一致，防止覆盖并发修改。
+3. **写前离线核对三种状态与精确数量。** 正式写入前在内存中按实际增强顺序预演（注意 `v2.5.10` 的 `use_seq` 会把新增代理插到首个 `select` 组候选前部，预演应覆盖该步骤以防遗漏手动组候选顺序变化）：① 原脚本 + 原 YAML 完整复现当前生成配置；② 新脚本 + 原 YAML 不引入非预期变化（仅做新节点兼容时与原配置一致，含预期脚本修复时只出现预期差异）；③ 新脚本 + 新 YAML 的代理总数、组数、规则数、新增条目和原有自动组候选与预期逐项精确相等。不用模糊下限（如 `>= 400`）替代精确核对，订阅节点变化时按当前订阅重新计算预期值。
+4. **生效优先用原生“重新激活订阅”，避免用冷启动代替刷新。** 原生“重新激活订阅”（`enhance_profiles`）先校验检查配置，通过后再写入并应用运行配置（重载失败时仍可能触发核心重启）；而退出重开或冷启动会先写入运行配置再校验，校验失败时可能改用缺少订阅节点和分流规则的应用基础配置，导致代理失效与断网。修改持久增强源后，优先使用经核实可用的原生重新激活方式；未确认有可用后台调用入口时，请用户在界面点一次“重新激活订阅”，不自行假定外部接口，也不默认强杀 GUI。确需重启时，先完成上述离线预演并保留完整回滚备份，再按正常退出和启动流程执行。
+
+版本依据：[SeqMap 三键与自动插入](https://github.com/clash-verge-rev/clash-verge-rev/blob/v2.5.10/src-tauri/src/enhance/seq.rs)、
+[增强文件读取与丢弃](https://github.com/clash-verge-rev/clash-verge-rev/blob/v2.5.10/src-tauri/src/enhance/chain.rs)、
+[缺失项退回空 SeqMap](https://github.com/clash-verge-rev/clash-verge-rev/blob/v2.5.10/src-tauri/src/enhance/mod.rs)、
+[原生重新激活与基础配置回退](https://github.com/clash-verge-rev/clash-verge-rev/blob/v2.5.10/src-tauri/src/core/manager/config.rs)、
+[冷启动校验与回退调用](https://github.com/clash-verge-rev/clash-verge-rev/blob/v2.5.10/src-tauri/src/config/config.rs)。
+
 ## 常见坑
 
 - 同名旧增强文件还在，但新导入 profile 没绑定它。

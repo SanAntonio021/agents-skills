@@ -98,15 +98,21 @@ Restart-Service -Name clash_verge_service -Force
 ## 只开放命名管道时的运行态控制
 
 `config.yaml` 可能配置 `external-controller-pipe: \\.\pipe\verge-mihomo`，而最终生成配置
-不暴露 TCP controller。此时 `9097` 没监听不代表 Mihomo API 不可用。优先用现有 `pywin32`
-的 `win32file.CreateFile` 连接命名管道；没有该依赖时用 .NET `NamedPipeClientStream`。按
-HTTP/1.1 发送请求，从 `config.yaml` 读取 `secret` 放进 `Authorization: Bearer ...`，但不要打印 secret。
+不暴露 TCP controller。此时 `9097` 没监听不代表 Mihomo API 不可用。生成文件或 `config.yaml`
+里写的管道名也可能与当前实例实际监听的管道不同（例如服务模式下的 `\\.\pipe\verge-mihomo-production-<id>`
+或非服务模式下的 `\\.\pipe\verge-mihomo-sidecar-<flavor>-<id>`），按配置里的旧名字直连可能报系统错误 2（找不到文件）。
+请求前按以下顺序核实管道归属：先枚举当前活动的 `verge-mihomo*` 候选管道，再打开目标管道取得句柄（优先用现有 `pywin32`
+的 `win32file.CreateFile`，无该依赖时用 .NET `NamedPipeClientStream`），用该句柄核实服务端进程（如 `GetNamedPipeServerProcessId`）
+属于当前运行中的 Mihomo 核心进程（例如稳定版 `verge-mihomo.exe` 或 Alpha 核心 `verge-mihomo-alpha.exe`）；只有确认服务端身份后，
+才按 HTTP/1.1 发送携带 `Authorization: Bearer ...`（从 `config.yaml` 内存读取 `secret`）的请求，无法确认身份时立即停止且不发送凭据，也不打印 secret。
 
-常用接口：
+常用接口（区分只读查询与主动操作）：
 
-- `GET /version`：确认管道 API 可用。
-- `GET /proxies`：读取 selector 的 `now`、候选 `all`，以及节点 `alive` / `history`。
-- `PUT /proxies/<URL-encoded-group>`，body 为 `{"name":"<candidate>"}`：切换运行态 selector。
+- `GET /version`（只读）：确认管道 API 可用。注意返回 `200` 只证明管道在线，不能单独证明刚刚完成的重新激活或重载已生效；重载验收须联合对照日志时间戳、生成配置、激活前选择记录，以及 `/proxies` 中的目标候选与各组 `now`。
+- `GET /proxies`（只读）：读取 selector 的 `now`、候选 `all`，以及节点 `alive` / `history`。
+- `GET /connections`（只读）：读取当前活动连接快照与命中链（已结束的历史连接不会保留）。核实新节点未被误用时，统计命中新节点及相关完整链的活动连接数，结论限定为“查询时未发现业务连接命中”。
+- `GET /proxies/<URL-encoded-proxy>/delay?url=...&timeout=...`（主动探测）：该请求会真实经目标节点发起探测并更新节点健康历史，不属于纯只读查询。验收时先完成只读查询阶段（对照激活前记录核对 `/proxies` 各组 `now` 与 `/connections` 活动连接），确认无误后再执行获准的主动 `/delay` 探测，探测后再次只读复核各组 `now` 未变。
+- `PUT /proxies/<URL-encoded-group>`，body 为 `{"name":"<candidate>"}`（主动切换）：切换运行态 selector。
 
 只为一次诊断或推送临时换线路时，不改 YAML：
 

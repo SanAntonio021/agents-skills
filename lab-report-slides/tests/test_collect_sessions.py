@@ -467,6 +467,221 @@ class CollectSessionsTests(unittest.TestCase):
             self.assertIn("密码=[REDACTED]", texts[0])
             self.assertIn("lab-demo | [REDACTED]", texts[1])
 
+    def test_escaped_backslashes_and_incomplete_unc_fragments_are_ignored(self):
+        noise = (
+            r"\\${batch}\\contact-sheet.png "
+            r"\\01_report.pdf "
+            r"\\&pairs\\main.pdf "
+            r"\\(R1\\)\\plot.png "
+            r"\\host\\double_sep.png "
+            r"\\\server\share\triple.png "
+            r"\/unreachable-host/share/mixed.png "
+            r"valid \\server\share\bench photo.jpg "
+            r"\\10.0.0.5\data\run1\plot.png "
+            r"\\server\share/mixed1.png "
+            r"\\server/share/mixed2.png "
+            r"\\?\UNC\server\share\result.png "
+            r"\\中文主机\Lab's Share\curve.png "
+            r"and \\?\Z:\workspace\extended.png"
+        )
+        self.assertEqual(
+            collect_sessions.candidate_paths(noise),
+            [
+                r"\\server\share\bench photo.jpg",
+                r"\\10.0.0.5\data\run1\plot.png",
+                r"\\server\share/mixed1.png",
+                r"\\server/share/mixed2.png",
+                r"\\?\UNC\server\share\result.png",
+                r"\\中文主机\Lab's Share\curve.png",
+                r"\\?\Z:\workspace\extended.png",
+            ],
+        )
+
+    def test_discover_assets_and_project_filter_never_resolve_disallowed_unc_paths(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            image = root / "results" / "ber.png"
+            image.parent.mkdir()
+            image.write_bytes(b"png")
+            start, end, _ = collect_sessions.local_window("today", "2026-07-15")
+            records = [
+                {
+                    "cwd": str(root),
+                    "project": "demo",
+                    "artifact_candidates": [
+                        r"\\unreachable-host\share\bench.jpg",
+                        "//unreachable-host/share/plot.png",
+                        r"\/unreachable-host/share/mixed1.png",
+                        r"/\unreachable-host\share\mixed2.png",
+                        r"\\?\UNC\unreachable-host\share\img.png",
+                        str(root / "report.pdf"),
+                        "results/data.csv",
+                        str(image),
+                        str(image),
+                    ],
+                },
+                {
+                    "cwd": r"\/unreachable-host/share/project",
+                    "project": "remote",
+                    "artifact_candidates": ["results/plot.png"],
+                },
+            ]
+            real_resolve = Path.resolve
+
+            def spy_resolve(path_obj: Path, *args, **kwargs) -> Path:
+                if "unreachable-host" in str(path_obj):
+                    self.fail(f"Disallowed UNC path reached Path.resolve: {path_obj}")
+                return real_resolve(path_obj, *args, **kwargs)
+
+            with patch.object(Path, "resolve", new=spy_resolve), patch.object(
+                collect_sessions,
+                "normalize_path",
+                wraps=collect_sessions.normalize_path,
+            ) as mocked_normalize:
+                assets = collect_sessions.discover_assets(records, start, end, True, 3, 20)
+            self.assertEqual([a["path"] for a in assets], [str(image.resolve())])
+            self.assertEqual(mocked_normalize.call_count, 1)
+
+            # Explicit UNC --project-root allows same-share sessions and assets,
+            # while blocking other hosts and other shares from Path.resolve().
+            unc_root = r"\\allowed-host\allowed-share\proj"
+            fake_root = (root / "allowed-proj").resolve()
+            sub_dir = fake_root / "sub"
+            sub_dir.mkdir(parents=True)
+            abs_img = sub_dir / "abs.png"
+            rel_img = sub_dir / "rel.png"
+            scanned_img = sub_dir / "scanned.png"
+            for img_path in (abs_img, rel_img, scanned_img):
+                img_path.write_bytes(b"png")
+                os.utime(img_path, (start.timestamp(), start.timestamp()))
+
+            def parse_unc_fixture(path, _start, _end, sessions):
+                for sid, cwd, cands in (
+                    ("same-share", r"\\allowed-host\allowed-share\proj\sub",
+                     [r"\\allowed-host\allowed-share\proj\sub\abs.png", "rel.png",
+                      r"\\blocked-host\other-share\evil.png",
+                      r"\\allowed-host\other-share\other.png"]),
+                    ("other-host", r"\\blocked-host\other-share\proj", []),
+                    ("other-share", r"\\allowed-host\other-share\proj", []),
+                    ("mixed-other", r"\/blocked-host/other-share/proj", []),
+                ):
+                    rec = collect_sessions.session_record(sid, "codex", path)
+                    rec.update(cwd=cwd, project=sid)
+                    rec["events"] = [{"timestamp": start.isoformat(), "role": "user", "text": "完成测试"}]
+                    rec["artifact_candidates"] = cands
+                    sessions[sid] = rec
+
+            def fake_resolve(path_obj: Path, *args, **kwargs) -> Path:
+                raw_text = str(path_obj)
+                lowered = raw_text.replace("/", "\\").lower()
+                if "blocked-host" in lowered or "other-share" in lowered:
+                    self.fail(f"Disallowed UNC path reached Path.resolve: {path_obj}")
+                if lowered.startswith(r"\\allowed-host\allowed-share\proj"):
+                    suffix = raw_text.replace("/", "\\")[len(unc_root):].lstrip("\\")
+                    return fake_root / suffix if suffix else fake_root
+                return real_resolve(path_obj, *args, **kwargs)
+
+            args = Namespace(
+                mode="today",
+                date="2026-07-15",
+                codex_root=str(root),
+                claude_root=str(root),
+                project_root=unc_root,
+                scan_fallback=True,
+                scan_seconds=3.0,
+                scan_files=20,
+            )
+            with patch.object(Path, "resolve", new=fake_resolve), \
+                 patch.object(collect_sessions, "codex_session_files", return_value=[root / "f.jsonl"]), \
+                 patch.object(collect_sessions, "parse_codex_file", side_effect=parse_unc_fixture):
+                result = collect_sessions.collect(args)
+            self.assertEqual([item["id"] for item in result["sessions"]], ["same-share"])
+            self.assertEqual(
+                {item["path"] for item in result["assets"]},
+                {str(abs_img), str(rel_img), str(scanned_img)},
+            )
+
+    def test_large_payloads_mixed_base64_and_cross_message_secrets_are_preserved(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            codex = base / "codex"
+            claude = base / "claude"
+            session_dir = codex / "sessions" / "2026" / "11" / "12"
+            session_dir.mkdir(parents=True)
+            claude.mkdir()
+            project = base / "project"
+            project.mkdir()
+            img = project / "results" / "ber.png"
+            img.parent.mkdir()
+            img.write_bytes(b"png")
+
+            tail_secret = "TailSecret2026"
+            sibling_secret = "SiblingSecret99"
+            nul_secret = "NulSecret88"
+            mixed_base64 = "data:text/plain;charset=utf-8;BaSe64," + ("A" * 50_000) + f"\n![curve]({img})"
+            empty_mime_base64 = "data:;base64," + ("C" * 50_000) + f"\n![curve2]({img})"
+            long_msg = ("padding line\n" * 3_500) + f"密码：{tail_secret}"
+            long_bearer = "Bearer " + ("B+/~=" * 8_000) + " 完成功率测试"
+
+            lines = [
+                {"type": "session_meta", "payload": {"id": "big-1", "cwd": str(project)}},
+                {"type": "event_msg", "timestamp": "2026-11-12T03:00:00Z",
+                 "payload": {"type": "user_message", "message": long_msg}},
+                {"type": "response_item", "timestamp": "2026-11-12T03:01:00Z",
+                 "payload": {
+                     "type": "function_call_output",
+                     "note": f"口令：{sibling_secret} 密\x00码：Nul\x00Secret88",
+                     "output": mixed_base64,
+                 }},
+                {"type": "event_msg", "timestamp": "2026-11-12T03:02:00Z",
+                 "payload": {"type": "agent_message", "message": f"{long_bearer} {tail_secret} {sibling_secret} {nul_secret}"}},
+            ]
+            (session_dir / "rollout-big.jsonl").write_text(
+                "\n".join(json.dumps(item, ensure_ascii=False) for item in lines),
+                encoding="utf-8",
+            )
+            # Session whose only evidence is a mixed data-URI + markdown image string.
+            only_img_lines = [
+                {"type": "session_meta", "payload": {"id": "img-only", "cwd": str(project)}},
+                {"type": "response_item", "timestamp": "2026-11-12T03:03:00Z",
+                 "payload": {"type": "function_call_output", "output": empty_mime_base64}},
+            ]
+            (session_dir / "rollout-img-only.jsonl").write_text(
+                "\n".join(json.dumps(item, ensure_ascii=False) for item in only_img_lines),
+                encoding="utf-8",
+            )
+
+            args = Namespace(
+                mode="today",
+                date="2026-11-12",
+                codex_root=str(codex),
+                claude_root=str(claude),
+                scan_fallback=False,
+            )
+            result = collect_sessions.collect(args)
+            by_id = {record["id"]: record for record in result["sessions"]}
+            self.assertIn("big-1", by_id)
+            self.assertIn("img-only", by_id)
+            self.assertIn(str(img), by_id["big-1"]["artifact_candidates"])
+            self.assertIn(str(img), by_id["img-only"]["artifact_candidates"])
+            assistant_text = next(e["text"] for e in by_id["big-1"]["events"] if e["role"] == "assistant")
+            self.assertIn("Bearer [REDACTED_TOKEN]", assistant_text)
+            self.assertIn("完成功率测试", assistant_text)
+            self.assertNotIn(tail_secret, assistant_text)
+            self.assertNotIn(sibling_secret, assistant_text)
+            self.assertNotIn(nul_secret, assistant_text)
+
+    def test_strip_injected_text_handles_crlf_multiline_skill_dump_and_blank_lines(self):
+        import time
+        crlf_text = "# AGENTS.md instructions\r\n保留正文\r\nBase directory for this skill:\r\n/private/skill\r\n![hidden](/private/a.png)"
+        self.assertEqual(collect_sessions.strip_injected_text(crlf_text), "保留正文")
+        payload = ("\n" * 15_000) + "label: value # header"
+        started = time.perf_counter()
+        cleaned = collect_sessions.strip_injected_text(payload)
+        elapsed = time.perf_counter() - started
+        self.assertEqual(cleaned, "label: value # header")
+        self.assertLess(elapsed, 0.5)
+
 
 if __name__ == "__main__":
     unittest.main()

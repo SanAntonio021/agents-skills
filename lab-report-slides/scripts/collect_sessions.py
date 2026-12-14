@@ -54,20 +54,24 @@ IGNORED_ASSET_SEQUENCES = (
     (".codex", "skills"),
     (".codex", "plugins"),
 )
+ARTIFACT_EXT_PATTERN = r"(?:png|jpg|jpeg|svg|gif|webp|bmp|pdf|csv|xlsx|xls|mat|fig|html|pptx|mp4|webm)"
 PATH_RE = re.compile(
-    r"(?:(?:[A-Za-z]:[\\/]|\\\\)[^\"<>|;\r\n]{1,500}?\.(?:png|jpg|jpeg|svg|gif|webp|bmp|pdf|csv|xlsx|xls|mat|fig|html|pptx|mp4|webm))(?=$|[\s\"'<>`,;:!?\])}。，；：）])",
+    rf"(?:(?:(?<![\\/])\\\\\?\\(?:[A-Za-z]:[\\/]|UNC[\\/][\w][\w.-]{{0,62}}[\\/][^\\/\"<>|;:*?\r\n]{{1,80}}[\\/])|[A-Za-z]:[\\/]|(?<![\\/])\\\\[\w][\w.-]{{0,62}}[\\/][^\\/\"<>|;:*?\r\n]{{1,80}}[\\/])[^\"<>|;\r\n]{{1,500}}?\.{ARTIFACT_EXT_PATTERN})(?=$|[\s\"'<>`,;:!?\])}}。，；：）])",
     re.IGNORECASE,
 )
 POSIX_PATH_RE = re.compile(
-    r"(?<![\w./-])/(?:[^\s\"<>|/]{1,120}/){1,20}[^\s\"<>|/]{1,240}\.(?:png|jpg|jpeg|svg|gif|webp|bmp|pdf|csv|xlsx|xls|mat|fig|html|pptx|mp4|webm)",
+    rf"(?<![\w./\\-])/(?:[^\s\"<>|/]{{1,120}}/){{1,20}}[^\s\"<>|/]{{1,240}}\.{ARTIFACT_EXT_PATTERN}",
     re.IGNORECASE,
 )
 MARKDOWN_LINK_RE = re.compile(r"!?\[[^\]\r\n]*\]\(\s*(<[^>\r\n]+>|[^)\r\n]+)\s*\)")
+MARKDOWN_TITLE_RE = re.compile(r'\s+["\'][^"\']*["\']\s*$')
+URL_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 HTTP_URL_RE = re.compile(r"https?://[^\s<>\"\r\n]+", re.IGNORECASE)
+BASE64_DATA_URI_RE = re.compile(r"data:[^\s\"'<>]{0,200};base64,[A-Za-z0-9+/=]+", re.ASCII | re.IGNORECASE)
 REDACTIONS = [
     (re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"), "[REDACTED_API_KEY]"),
     (re.compile(r"\bgh[pousr]_[A-Za-z0-9_]{20,}\b"), "[REDACTED_TOKEN]"),
-    (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._-]{20,}"), "Bearer [REDACTED_TOKEN]"),
+    (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]{20,}"), "Bearer [REDACTED_TOKEN]"),
 ]
 # Labelled secrets, including Chinese labels and full-width colons such as "密码：...".
 LABELLED_SECRET_RE = re.compile(
@@ -94,13 +98,14 @@ RESULT_WORDS = re.compile(
     r"完成|结果|测试|实验|曲线|频谱|功率|噪声|BER|EVM|运行|输出|修复|定位|验证|失败|成功|下一步|保存|生成|导出",
     re.IGNORECASE,
 )
-CODEX_META_RE = re.compile(r'"type"\s*:\s*"session_meta"')
-CODEX_EVENT_RE = re.compile(r'"type"\s*:\s*"event_msg"')
-CODEX_VISIBLE_EVENT_RE = re.compile(r'"type"\s*:\s*"(?:user_message|agent_message|assistant_message)"')
-CODEX_RESPONSE_RE = re.compile(r'"type"\s*:\s*"response_item"')
-MESSAGE_ITEM_RE = re.compile(r'"type"\s*:\s*"message"')
-CLAUDE_MESSAGE_RE = re.compile(r'"type"\s*:\s*"(?:user|assistant)"')
-ARTIFACT_HINT_RE = re.compile(r'\.(?:png|jpg|jpeg|svg|gif|webp|bmp|pdf|csv|xlsx|xls|mat|fig|html|pptx|mp4|webm)', re.IGNORECASE)
+CODEX_META_RE = re.compile(r'"type"\s*:\s*"session_meta"', re.ASCII)
+CODEX_EVENT_RE = re.compile(r'"type"\s*:\s*"event_msg"', re.ASCII)
+CODEX_VISIBLE_EVENT_RE = re.compile(r'"type"\s*:\s*"(?:user_message|agent_message|assistant_message)"', re.ASCII)
+CODEX_RESPONSE_RE = re.compile(r'"type"\s*:\s*"response_item"', re.ASCII)
+MESSAGE_ITEM_RE = re.compile(r'"type"\s*:\s*"message"', re.ASCII)
+CLAUDE_MESSAGE_RE = re.compile(r'"type"\s*:\s*"(?:user|assistant)"', re.ASCII)
+ARTIFACT_HINT_RE = re.compile(rf"\.{ARTIFACT_EXT_PATTERN}", re.ASCII | re.IGNORECASE)
+SECRET_LABEL_HINTS = ("password", "passwd", "api", "secret", "密码", "口令", "密钥")
 INJECTED_BLOCK_RE = re.compile(
     r"<(recommended_plugins|INSTRUCTIONS|environment_context|local-command-caveat|"
     r"command-name|command-message|command-args|local-command-stdout|ide_opened_file|"
@@ -108,8 +113,9 @@ INJECTED_BLOCK_RE = re.compile(
     r"\b[^>]*>.*?</\1>",
     re.IGNORECASE | re.DOTALL,
 )
-INJECTED_HEADING_RE = re.compile(r"(?im)^\s*#\s*AGENTS\.md instructions(?:\s+for\s+.*)?\s*$")
-SKILL_DUMP_RE = re.compile(r"(?im)^\s*Base directory for this skill:\s*.+$")
+INJECTED_HEADING_RE = re.compile(r"(?im)^[ \t]*#[ \t]*AGENTS\.md instructions(?:[ \t]+for[ \t]+.*)?[ \t]*$")
+SKILL_DUMP_RE = re.compile(r"(?im)^[ \t]*Base directory for this skill:[ \t]*.*$")
+MULTI_NEWLINE_RE = re.compile(r"\n{3,}")
 CONTEXT_IMAGE_RE = re.compile(r"(?:^|[\\/_. -])(?:photos?|setup|bench|apparatus)(?:$|[\\/_. -])|台架|照片|实验平台", re.IGNORECASE)
 
 
@@ -197,21 +203,37 @@ def scrub_secret_values(records: Iterable[dict[str, Any]]) -> None:
 
 def redact(text: str) -> str:
     result = text.replace("\x00", "").replace("\r\n", "\n").strip()
-    for pattern, replacement in REDACTIONS:
-        result = pattern.sub(replacement, result)
-    result = LABELLED_SECRET_RE.sub(remember_secret, result)
+    if result:
+        if "sk-" in result:
+            result = REDACTIONS[0][0].sub(REDACTIONS[0][1], result)
+        if "gh" in result and "_" in result:
+            result = REDACTIONS[1][0].sub(REDACTIONS[1][1], result)
+        lowered = result.lower()
+        if "bearer" in lowered:
+            result = REDACTIONS[2][0].sub(REDACTIONS[2][1], result)
+        if (":" in result or "：" in result or "=" in result) and any(
+            hint in lowered for hint in SECRET_LABEL_HINTS
+        ):
+            result = LABELLED_SECRET_RE.sub(remember_secret, result)
     if len(result) > 4000:
-        result = result[:4000].rstrip() + " [...]"
+        return result[:4000].rstrip() + " [...]"
     return result
 
 
 def strip_injected_text(text: str) -> str:
-    result = INJECTED_BLOCK_RE.sub("", text)
-    skill_dump = SKILL_DUMP_RE.search(result)
-    if skill_dump:
-        result = result[: skill_dump.start()]
-    result = INJECTED_HEADING_RE.sub("", result)
-    result = re.sub(r"\n{3,}", "\n\n", result)
+    result = text
+    if "\r" in result:
+        result = result.replace("\r\n", "\n").replace("\r", "\n")
+    if "<" in result and "</" in result:
+        result = INJECTED_BLOCK_RE.sub("", result)
+    if ":" in result:
+        skill_dump = SKILL_DUMP_RE.search(result)
+        if skill_dump:
+            result = result[: skill_dump.start()]
+    if "#" in result:
+        result = INJECTED_HEADING_RE.sub("", result)
+    if "\n\n\n" in result:
+        result = MULTI_NEWLINE_RE.sub("\n\n", result)
     return result.strip()
 
 
@@ -249,27 +271,75 @@ def iter_strings(value: Any) -> Iterable[str]:
             yield from iter_strings(child)
 
 
+def strip_base64_data_uris(text: str) -> str:
+    if ";" in text and "base64," in text.lower():
+        return BASE64_DATA_URI_RE.sub("", text)
+    return text
+
+
+def is_unc_path(raw: str) -> bool:
+    cleaned = raw.strip().replace("/", "\\")
+    lowered = cleaned.lower()
+    if lowered.startswith("\\\\?\\unc\\"):
+        return True
+    if lowered.startswith("\\\\?\\"):
+        return False
+    return cleaned.startswith("\\\\")
+
+
+def unc_share_key(raw: str) -> tuple[str, str] | None:
+    cleaned = raw.strip().replace("/", "\\")
+    lowered = cleaned.lower()
+    if lowered.startswith("\\\\?\\unc\\"):
+        rest = lowered[8:]
+    elif cleaned.startswith("\\\\") and not lowered.startswith("\\\\?\\"):
+        rest = lowered[2:]
+    else:
+        return None
+    parts = [part for part in rest.split("\\") if part]
+    if len(parts) < 2:
+        return None
+    return parts[0], parts[1]
+
+
+def is_disallowed_unc(raw: str, allowed_unc_share: tuple[str, str] | None = None) -> bool:
+    if not is_unc_path(raw):
+        return False
+    return allowed_unc_share is None or unc_share_key(raw) != allowed_unc_share
+
+
 def candidate_paths(value: Any) -> list[str]:
     found: list[str] = []
+    seen: set[str] = set()
     for item in iter_strings(value):
-        matches = []
-        for link in MARKDOWN_LINK_RE.finditer(item):
-            target = link.group(1).strip()
-            if target.startswith("<") and target.endswith(">"):
-                target = target[1:-1]
-            else:
-                target = re.sub(r'\s+[\"\'][^\"\']*[\"\']\s*$', "", target)
-            if not re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", target) and Path(target).suffix.lower() in ARTIFACT_EXTENSIONS:
-                matches.append(target)
+        item = strip_base64_data_uris(item)
+        if len(item) < 5 or "." not in item:
+            continue
+        matches: list[str] = []
+        has_md_link = "](" in item
+        if has_md_link:
+            for link in MARKDOWN_LINK_RE.finditer(item):
+                target = link.group(1).strip()
+                if target.startswith("<") and target.endswith(">"):
+                    target = target[1:-1]
+                else:
+                    target = MARKDOWN_TITLE_RE.sub("", target)
+                if not URL_SCHEME_RE.match(target) and Path(target).suffix.lower() in ARTIFACT_EXTENSIONS:
+                    matches.append(target)
         # JSON has already decoded backslashes. Preserve UNC prefixes and keep
         # remote URLs/Markdown targets out of the bare local-path scan.
-        bare = HTTP_URL_RE.sub("", MARKDOWN_LINK_RE.sub("", item))
-        matches.extend(PATH_RE.findall(bare) + POSIX_PATH_RE.findall(bare))
+        bare = MARKDOWN_LINK_RE.sub("", item) if has_md_link else item
+        if "://" in bare:
+            bare = HTTP_URL_RE.sub("", bare)
+        if ":" in bare or "\\\\" in bare:
+            matches.extend(PATH_RE.findall(bare))
+        if "/" in bare:
+            matches.extend(POSIX_PATH_RE.findall(bare))
         for match in matches:
             cleaned = match.rstrip(".,;:)]}\u3002，；：）")
-            if not cleaned.lower().startswith(("http://", "https://")):
-                if cleaned not in found:
-                    found.append(cleaned)
+            if cleaned and not cleaned.lower().startswith(("http://", "https://")) and cleaned not in seen:
+                seen.add(cleaned)
+                found.append(cleaned)
     return found
 
 
@@ -318,12 +388,19 @@ def parse_codex_file(
     try:
         with path.open("r", encoding="utf-8", errors="replace") as handle:
             for line in handle:
-                has_artifact = bool(ARTIFACT_HINT_RE.search(line))
-                relevant = bool(
-                    CODEX_META_RE.search(line)
-                    or (CODEX_EVENT_RE.search(line) and CODEX_VISIBLE_EVENT_RE.search(line))
-                    or (CODEX_RESPONSE_RE.search(line) and MESSAGE_ITEM_RE.search(line))
+                has_meta = '"session_meta"' in line and bool(CODEX_META_RE.search(line))
+                has_event = (
+                    '"event_msg"' in line
+                    and ('"user_message"' in line or '"agent_message"' in line or '"assistant_message"' in line)
+                    and bool(CODEX_EVENT_RE.search(line) and CODEX_VISIBLE_EVENT_RE.search(line))
                 )
+                has_resp_msg = (
+                    '"response_item"' in line
+                    and '"message"' in line
+                    and bool(CODEX_RESPONSE_RE.search(line) and MESSAGE_ITEM_RE.search(line))
+                )
+                relevant = has_meta or has_event or has_resp_msg
+                has_artifact = ("." in line) and bool(ARTIFACT_HINT_RE.search(line))
                 if not relevant and not has_artifact:
                     continue
                 try:
@@ -377,8 +454,9 @@ def parse_claude_file(
     try:
         with path.open("r", encoding="utf-8", errors="replace") as handle:
             for line in handle:
-                has_artifact = bool(ARTIFACT_HINT_RE.search(line))
-                if not CLAUDE_MESSAGE_RE.search(line) and not has_artifact:
+                relevant = ('"user"' in line or '"assistant"' in line) and bool(CLAUDE_MESSAGE_RE.search(line))
+                has_artifact = ("." in line) and bool(ARTIFACT_HINT_RE.search(line))
+                if not relevant and not has_artifact:
                     continue
                 try:
                     event = json.loads(line)
@@ -542,7 +620,7 @@ def parse_cursor_file(
                     emit("user", cursor_user_text(text))
                 elif text.strip():
                     answer = text
-                if ARTIFACT_HINT_RE.search(line) and start <= (turn_time or fallback) < end:
+                if "." in line and ARTIFACT_HINT_RE.search(line) and start <= (turn_time or fallback) < end:
                     record["artifact_candidates"].extend(
                         clean_artifact_paths(cursor_user_text(text) if role == "user" else message))
         emit("assistant", answer)
@@ -573,13 +651,38 @@ def select_events(events: list[dict[str, str]]) -> list[dict[str, str]]:
 
 
 def normalize_path(raw: str, cwd: str | None) -> Path | None:
-    path = Path(os.path.expandvars(os.path.expanduser(raw.strip())))
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    expanded = os.path.expandvars(os.path.expanduser(cleaned))
+    if not expanded:
+        return None
+    path = Path(expanded)
     if not path.is_absolute() and cwd:
         path = Path(cwd) / path
     try:
         return path.resolve()
     except OSError:
         return path
+
+
+def resolve_local_dir(
+    raw: str | None,
+    allowed_unc_share: tuple[str, str] | None = None,
+    allow_any_unc: bool = False,
+) -> Path | None:
+    if not raw:
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    if is_unc_path(cleaned) and not allow_any_unc:
+        if allowed_unc_share is None or unc_share_key(cleaned) != allowed_unc_share:
+            return None
+    try:
+        return Path(cleaned).expanduser().resolve()
+    except OSError:
+        return None
 
 
 def path_has_sequence(path: Path, sequence: tuple[str, ...]) -> bool:
@@ -598,9 +701,37 @@ def is_ignored_scan_root(path: Path) -> bool:
 
 
 def clean_artifact_paths(value: Any) -> list[str]:
-    return [path for text in iter_strings(value)
-            for path in candidate_paths(redact(strip_injected_text(text)))
-            if "[REDACTED" not in path]
+    found: list[str] = []
+    seen: set[str] = set()
+    for text in iter_strings(value):
+        if not text:
+            continue
+        if "\x00" in text:
+            text = text.replace("\x00", "")
+        text = strip_base64_data_uris(text)
+        if not text:
+            continue
+        has_secret_sep = ":" in text or "：" in text or "=" in text
+        has_artifact_hint = len(text) >= 5 and "." in text and bool(ARTIFACT_HINT_RE.search(text))
+        if not has_artifact_hint:
+            if has_secret_sep:
+                lowered = text.lower()
+                if any(hint in lowered for hint in SECRET_LABEL_HINTS):
+                    cleaned_secret = strip_injected_text(text)
+                    if cleaned_secret:
+                        LABELLED_SECRET_RE.sub(remember_secret, cleaned_secret)
+            continue
+        cleaned = strip_injected_text(text)
+        if not cleaned:
+            continue
+        redacted = redact(cleaned)
+        if "." not in redacted or not ARTIFACT_HINT_RE.search(redacted):
+            continue
+        for path in candidate_paths(redacted):
+            if "[REDACTED" not in path and path not in seen:
+                seen.add(path)
+                found.append(path)
+    return found
 
 
 def asset_candidate(path: Path, source: str, project: str, start: datetime,
@@ -632,28 +763,66 @@ def discover_assets(
     scan_files: int,
     asset_roots: Iterable[str] = (),
     context_images: Iterable[str] = (),
+    allowed_unc_share: tuple[str, str] | None = None,
 ) -> list[dict[str, Any]]:
     assets: dict[str, dict[str, Any]] = {}
+    seen_candidates: set[tuple[str, str | None, str]] = set()
+    missing_candidates: set[tuple[str, str | None]] = set()
     for record in records:
         cwd = record.get("cwd")
+        cwd_is_disallowed_unc = bool(cwd and is_disallowed_unc(cwd, allowed_unc_share))
+        project = record["project"]
         for raw in record.get("artifact_candidates", []):
-            path = normalize_path(raw, cwd)
-            item = asset_candidate(path, "referenced", record["project"], start, end) if path else None
+            cleaned = raw.strip()
+            if not cleaned or is_disallowed_unc(cleaned, allowed_unc_share):
+                continue
+            expanded = os.path.expandvars(os.path.expanduser(cleaned))
+            if not expanded or is_disallowed_unc(expanded, allowed_unc_share):
+                continue
+            raw_path = Path(expanded)
+            if raw_path.suffix.lower() not in IMAGE_EXTENSIONS or is_ignored_asset_path(raw_path):
+                continue
+            effective_cwd = None if raw_path.is_absolute() else cwd
+            if effective_cwd is not None and cwd_is_disallowed_unc:
+                continue
+            key = (expanded, effective_cwd)
+            if key in missing_candidates or (expanded, effective_cwd, project) in seen_candidates:
+                continue
+            seen_candidates.add((expanded, effective_cwd, project))
+            path = normalize_path(cleaned, effective_cwd)
+            item = asset_candidate(path, "referenced", project, start, end) if path else None
             if item:
                 assets[str(path)] = item
-    for raw in context_images:
-        path = normalize_path(raw, None)
-        project = next((record["project"] for record in records if record.get("cwd")
-                        and path.is_relative_to(Path(record["cwd"]).resolve())), path.parent.name)
-        item = asset_candidate(path, "explicit_context", project, start, end, True)
-        if item:
-            assets[str(path)] = item
+            else:
+                missing_candidates.add(key)
+    context_list = list(context_images)
+    if context_list:
+        resolved_record_cwds: list[tuple[Path, str]] = []
+        for record in records:
+            resolved_cwd = resolve_local_dir(record.get("cwd"), allowed_unc_share=allowed_unc_share)
+            if resolved_cwd is not None:
+                resolved_record_cwds.append((resolved_cwd, record["project"]))
+        for raw in context_list:
+            path = normalize_path(raw, None)
+            if not path:
+                continue
+            project = next(
+                (proj for root_cwd, proj in resolved_record_cwds if path.is_relative_to(root_cwd)),
+                path.parent.name,
+            )
+            item = asset_candidate(path, "explicit_context", project, start, end, True)
+            if item:
+                assets[str(path)] = item
     if scan_fallback and scan_files > 0 and scan_seconds > 0:
-        roots = {str(Path(record["cwd"]).resolve()): record["project"]
-                 for record in records if record.get("cwd")}
+        roots: dict[str, str] = {}
+        for record in records:
+            resolved_cwd = resolve_local_dir(record.get("cwd"), allowed_unc_share=allowed_unc_share)
+            if resolved_cwd is not None:
+                roots[str(resolved_cwd)] = record["project"]
         for raw in asset_roots:
-            root = Path(raw).expanduser().resolve()
-            roots.setdefault(str(root), root.name)
+            resolved_root = resolve_local_dir(raw, allow_any_unc=True)
+            if resolved_root is not None:
+                roots.setdefault(str(resolved_root), resolved_root.name)
         roots = {root: project for root, project in sorted(roots.items())
                  if Path(root).is_dir() and not is_ignored_scan_root(Path(root))}
         # Each root gets its own share: a busy first project cannot consume the
@@ -779,11 +948,14 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
 
     known = dict(sessions)
     records: list[dict[str, Any]] = []
-    project_root = getattr(args, "project_root", None)
-    project_root = Path(project_root).expanduser().resolve() if project_root else None
+    project_root_arg = getattr(args, "project_root", None)
+    project_root = Path(project_root_arg).expanduser().resolve() if project_root_arg else None
+    allowed_unc_share = unc_share_key(project_root_arg) if project_root_arg else None
     for record in sessions.values():
-        if project_root and (not record.get("cwd") or not Path(record["cwd"]).resolve().is_relative_to(project_root)):
-            continue
+        if project_root:
+            resolved_cwd = resolve_local_dir(record.get("cwd"), allowed_unc_share=allowed_unc_share)
+            if resolved_cwd is None or not resolved_cwd.is_relative_to(project_root):
+                continue
         if not record["events"] and not record["artifact_candidates"]:
             continue
         record["root_id"] = root_id_for(record, known)
@@ -799,6 +971,7 @@ def collect(args: argparse.Namespace) -> dict[str, Any]:
         getattr(args, "scan_files", 2000),
         getattr(args, "asset_root", []),
         getattr(args, "context_image", []),
+        allowed_unc_share=allowed_unc_share,
     )
     project_names = sorted({record["project"] for record in records})
     return {

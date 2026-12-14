@@ -9,7 +9,7 @@
 3. 浏览器页面读取
 4. 必须依赖可视界面时才使用桌面控制
 
-优先复用现有登录会话。不要索要或导出密码、Cookie、JWT 和 API key。
+优先复用现有登录会话。不要索要或导出密码、Cookie、JWT 和 API key。通过 `web-access` 访问控制台时，默认连接的是受管专用 Edge；若遇到登录页且无可用自动填充或本机凭据而确需停下，不要笼统报告“浏览器未登录”，应写清受管专用 Edge 未登录，并提示用户若已在日常 Edge 登录，可明确授权改用 `--mode existing` 只读复用。
 
 ## 2. 先看页面触发的真实请求
 
@@ -46,7 +46,7 @@ quota, cost, amount, multiplier, model_ratio, group_ratio,
 cache_ratio, completion_ratio, channel, token_name, content, detail
 ```
 
-`content`、`detail`、`metadata` 常是嵌套 JSON 或 JSON 字符串。使用结构化解析，不用字符串切割。先判断 `cost`/`amount` 是基础成本、最终扣费还是展示值。
+`content`、`detail`、`metadata` 常是嵌套 JSON 或 JSON 字符串。使用结构化解析，不用字符串切割。先判断 `cost`/`amount` 是基础成本、最终扣费还是展示值。含免费 Fast（`service_tier: priority`）的站点，还要核对汇总统计的 `total_cost` 是否保留了优先档（如 2 倍）基数而 `actual_cost` 按标准档折算，倍率核验以单笔请求明细为准。
 
 ## 5. 分页与时间边界
 

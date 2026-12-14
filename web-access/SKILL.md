@@ -41,7 +41,7 @@ metadata:
 
 ## 当前 Edge 与并发
 
-Windows 默认使用本技能专用的 `managed` Edge Profile；只有任务明确要求复用日常 Edge 时才选择 `existing`。
+Windows 默认使用本技能专用的 `managed` Edge Profile；只有任务明确要求复用日常 Edge 时才选择 `existing`。在默认 `managed` 模式下访问目标站点遇到登录页且无可用自动凭据而停下时，汇报必须写清“受管专用 Edge 未登录”（不要笼统写成“当前可用浏览器未登录”），并提示用户：若该站点已在日常 Edge 登录，可明确授权改用 `--mode existing` 复用该登录态（只读任务保持只读），仍不得未经要求自动回退到 `existing`。
 
 - CDP 端口 managed 模式使用 `9222`，existing 模式从 `DevToolsActivePort` 动态发现
 - Edge Broker Proxy：`existing` 使用 `127.0.0.1:3456`，`managed` 使用 `127.0.0.1:3458`
@@ -72,7 +72,7 @@ HTTP `/json/version` 或 `/json` 返回 404 只表示 HTTP 发现接口不可用
 - **浏览器控制故障**：按 `cdp_unreachable`、`tab_create_failed`、`action_timeout`、`browser_restart_required` 区分；先重读 `DevToolsActivePort` 并核验监听进程，再试 WebSocket `Browser.getVersion` 和后台 tab 创建。必要时正常重启 Edge 前记录原有页面，重启后恢复并复核页面和控制能力。仍失败时才切换已可用的 Browser Use 扩展，最后才使用 Computer Use；前台兜底后恢复原窗口。不得因单次 HTTP 404 重启浏览器。
 - **Broker 故障**：保留 `proxy_version_mismatch`、`control_probe_failed`、`task_capacity_reached` 等实际状态；不把它们改写成站点登录或学校权限问题。默认使用 `managed`，故障时不自动回退到 `existing`；只有任务明确要求复用日常 Edge 时才选择 `existing`。
 - **安全只读的临时故障**：对已确认可安全重复的读取、下载或复查，连接超时、连接重置、临时 TLS 握手中断和 502/503/504 等错误，同一入口最多尝试 3 次（含首次），后两次分别等待约 10 秒、30 秒，并沿用有界的单次超时。工具内部重试和必要的诊断探针计入同一总次数，后续调用按剩余次数限制内部重试；探针成功也不重置次数。优先直接重试原只读步骤。
-- **站点访问失败**：将 `auth_required`、`verification_required`、`access_denied`、`challenge` 与浏览器控制失败分开记录。对 401/403/429/418、访问检查页和反爬挑战不做无上限重试；最多先完成一次控制层恢复，再依据真实页面判断认证、验证、站点拒绝或机构权限不足，不能换端点/工具绕过站点限制。
+- **站点访问失败**：将 `auth_required`、`verification_required`、`access_denied`、`challenge` 与浏览器控制失败分开记录。默认 `managed` 模式遇到 `auth_required` 停下时，须注明“受管专用 Edge 未登录”，不把受管浏览器状态说成日常 Edge 未登录，也不未经要求自动切到 `existing`。对 401/403/429/418、访问检查页和反爬挑战不做无上限重试；最多先完成一次控制层恢复，再依据真实页面判断认证、验证、站点拒绝或机构权限不足，不能换端点/工具绕过站点限制。
 - **文件校验失败**：保留 `not_pdf`、`incomplete`、`identity_mismatch`、`too_large`、`download_timeout` 等具体原因；不得把 HTML 登录页、访问检查页或截断内容作为 PDF 返回。
 - **写操作或结果未知**：先读取实际状态，核对目标、账号、内容和是否已生效；不得直接重放。只有实际状态证明未生效、操作可安全重复且仍在原授权范围内时，才允许恢复。
 

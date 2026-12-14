@@ -4,7 +4,7 @@
 
 ## 启动与浏览器选择
 
-CDP 路径需要 Node.js 22+。Windows 默认使用 `managed`，连接本技能专用的 Edge Profile；只有任务明确要求复用日常 Edge 时才选择 `existing`，其 CDP 端口从 `DevToolsActivePort` 动态发现。`existing` 不作为 managed 的故障回退。
+CDP 路径需要 Node.js 22+。Windows 默认使用 `managed`，连接本技能专用的 Edge Profile；只有任务明确要求复用日常 Edge 时才选择 `existing`，其 CDP 端口从 `DevToolsActivePort` 动态发现。`existing` 不作为 managed 的故障回退。在默认 `managed` 模式下遇到登录页且无可用自动凭据需要停下汇报时，须明确写清“受管专用 Edge 未登录”（不笼统写“当前可用浏览器未登录”），并提示用户若已在日常 Edge 登录，可明确授权改用 `--mode existing` 复用该登录态（只读任务保持只读）。
 
 以下示例使用已核实的技能目录；若宿主没有提供 `CLAUDE_SKILL_DIR`，将其替换为实际技能路径，不把变量名当作已展开路径。
 

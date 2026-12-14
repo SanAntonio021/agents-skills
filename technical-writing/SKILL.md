@@ -1,6 +1,6 @@
 ---
 name: technical-writing
-description: 中文技术方案、对外器件与分系统指标单、会前技术交流稿、系统说明、专利技术交底书和结果分析的写作、重构与审校，也负责独立的实验设计、比较方法、结果解释、工程指标可行性判断，以及单独绘制或修改内部工程参考用频率规划/频段分配示意图。Use when 用户要给设计方或承制方写定制、外协加工或采购验收指标，或说明内部系统和接口、讨论方案取舍、交底专利、判断指标、分析结果或绘制内部参考频率规划图。可执行实验方案与现场记录转入 lab-notebook；论文与测试验收报告的数据频谱图交 paper-figure-review。支持 technical_scheme、spec_sheet、technical_exchange、system_description、patent_disclosure、test_result_analysis 六种模式。
+description: 中文技术方案、对外器件与分系统指标单、会前技术交流稿、系统说明、专利技术交底书和结果分析的写作、重构与审校，也负责独立的实验设计、比较方法、结果解释、工程指标可行性判断，以及单独绘制或修改内部工程参考用频率规划/频段分配示意图。Use when 用户要给设计方或承制方写定制、外协加工或采购验收指标，或说明内部系统和接口、讨论方案取舍、交底专利、审改代理专利申请稿或权利要求书、复核返稿、答复审查意见（OA）或做递交前核查、判断指标、分析结果或绘制内部参考频率规划图。可执行实验方案与现场记录转入 lab-notebook；论文与测试验收报告的数据频谱图交 paper-figure-review。
 ---
 
 # 技术文档写作
@@ -10,7 +10,7 @@ description: 中文技术方案、对外器件与分系统指标单、会前技�
 从 [writing-router](../writing-router/SKILL.md) 接收：
 
 - `document_type=technical`
-- `mode=technical_scheme|spec_sheet|technical_exchange|system_description|patent_disclosure|test_result_analysis`
+- `mode=technical_scheme|spec_sheet|technical_exchange|system_description|patent_disclosure|patent_draft_review|test_result_analysis`
 - `edit_scope`、`language`、`loaded_refs`
 
 制定、修改或续写可执行实验方案，以及组织现场操作单或回填实验记录时，直接读取 [lab-notebook](../lab-notebook/SKILL.md#开始与写入)，由其作为本轮主技能。保留当前范围、已确认内容和授权，不重复进入本技能的通用方案结构。独立技术问答仍按下一段直接回答。
@@ -94,9 +94,21 @@ description: 中文技术方案、对外器件与分系统指标单、会前技�
 
 同一对象固定名称。若“平台、设备、模块、链路”代表不同层级，首次出现时说明关系；若只是同义轮换，统一术语。
 
+## 专利材料保密
+
+未公开的交底书、申请稿、图件、批注及可还原方案的片段在本地处理。查公开法规时只用公开条文信息。经授权检索现有技术时，只将无法还原未公开方案的检索词或已公开的文件编号提交给检索服务。需将未公开材料交给外部模型审查或使用其他外部工具处理时，先由用户明确授权具体接收方、用途和材料范围。一般的检索、写作、审查指令及自动跨模型审查约定均不构成这项授权。
+
 ## `patent_disclosure`
 
-面向专利代理说明构思、技术关系和可实施方案时，读取[专利技术交底书](references/patent-disclosure.md)。先明确拟保护对象和本篇边界，再区分技术问题、技术特征、技术方案与有益效果，按已确认内容组织核心方案、扩展方案和实施例。润色旧稿时，先用确认材料核对改动涉及的术语、连接位置和各实施方式的条件。仅讨论构思时直接讨论；正文确认与写回沿用共同协作流程，不另设确认关口。
+面向专利代理说明构思、技术关系和可实施方案时，按[专利材料保密](#专利材料保密)处理未公开资料，读取[专利技术交底书](references/patent-disclosure.md)。先明确拟保护对象和本篇边界，再区分技术问题、技术特征、技术方案与有益效果，按已确认内容组织核心方案、扩展方案和实施例。润色旧稿时，先用确认材料核对改动涉及的术语、连接位置和各实施方式的条件。仅讨论构思时直接讨论；正文确认与写回沿用共同协作流程，不另设确认关口。
+
+## `patent_draft_review`
+
+审改代理申请稿、权利要求书或复核多轮返稿时，先核实是否已提交。未提交稿可据已确认材料提出补充。已提交申请须分清原始申请文件与当前审查文本，修改不得超出原说明书、附图和权利要求书的公开范围。状态不明时先标出待核实项。新增判据、增删特征或改变保护范围的实质修改单列依据与影响，不能混入纯润色。
+
+按[专利材料保密](#专利材料保密)处理未公开资料。Word 来稿先按 [docx](../docx/SKILL.md) 核实全部修订、批注和嵌入图，未经明确授权不得清除批注或接受修订。只审不改时保留 `mode=patent_draft_review` 和 `edit_scope=audit_only`。
+
+涉及权项、支持依据、图文或返稿时读[申请稿与权利要求审查](references/patent-claim-review.md)。仅在答复审查意见通知书（OA）或核查递交前公开时间与程序时读[审查意见答复与递交前核查](references/patent-oa-and-filing.md)。通用全文技术审查与 `paper-review` 共用已核结果。
 
 ## `test_result_analysis`
 
@@ -143,13 +155,16 @@ description: 中文技术方案、对外器件与分系统指标单、会前技�
 - 采用 `technical_exchange` 时，是否遗漏真实方案分支，或把已经确定的约束重复写成讨论项；
 - 采用 `technical_exchange` 时，责任、测试和方案说明是否分散重复，导致读者需要跨节拼接同一件事。
 - 采用 `patent_disclosure` 时，按[交底书审校重点](references/patent-disclosure.md#审校重点)核对用词及图文对应，并检查是否混淆目的与技术特征、扩展超出已有技术支持、固化了非必要实施细节，或将未核实的专利性与效果写成已确认结论。
+- 采用 `patent_draft_review` 时，只报告原文位置、依据、影响和建议。区分实质与形式问题，列明已核版本、权项、附图及未核部分，不改稿、不清批注。
 - 采用 `spec_sheet` 时，先区分采购验收与方案讨论，按[专项审查](references/spec-sheet.md#audit_only)核对骨架、判据、复测条件、端口、实操核查和交付物。缺少关键复测条件归为待核实事项。
 
 状态升级、公式漂移、跨节参数矛盾、虚构测试数据直接判 `fail`。采用 `spec_sheet` 时，暴露内部设计或敏感信息（含内部总体方案链接、整机余量、预算内部分摊、上下游内部芯片型号和价格），或把承制方无法从自身外部端口独立测量的系统内部分配指标写入对外表，直接判 `fail`。
 
+专利稿出现以下任一情况直接判 `fail`。已提交申请补入超出原始公开的特征或组合，纯润色夹带实质限缩或其他范围变化，或把未经核实的可专利性判断、初步检索提示写成已确认可授权、具备新颖性或创造性的结论。
+
 ## 文件边界
 
-确定正文主稿位置时，读取 [内容分类与主记录](../writing-router/references/markdown-document-organization.md#内容分类与主记录)，按当前协作方式写回，飞书主稿交给对应平台技能局部更新。实际写入本地 `.md` 或 `.tex` 前执行 [文稿版本保护](../writing-router/references/document-version-protection.md)。需要 Word 时，先按 [Markdown 到 DOCX 交接契约](../writing-router/references/markdown-docx-contract.md) 使用本轮按协作方式处理并审校的正文，再交给 `docx`；导出阶段不重新改写内容。
+确定正文主稿位置时，读取 [内容分类与主记录](../writing-router/references/markdown-document-organization.md#内容分类与主记录)，按当前协作方式写回，飞书主稿交给对应平台技能局部更新。实际写入本地 `.md` 或 `.tex` 前执行 [文稿版本保护](../writing-router/references/document-version-protection.md)。从 Markdown 导出 Word 时，先按 [Markdown 到 DOCX 交接契约](../writing-router/references/markdown-docx-contract.md) 使用本轮按协作方式处理并审校的正文，再交给 `docx`；导出阶段不重新改写内容。
 
 Markdown 正文按 [Markdown 正文写法](../writing-router/references/markdown-writing.md)组织；需要整合入口、专题记录或跨文档引用时，按 [Markdown 文档组织](../writing-router/references/markdown-document-organization.md)处理职责、历史和引用。技术对象、参数、状态、公式和证据仍以本技能的专业要求为准。
 
@@ -161,5 +176,6 @@ Markdown 正文按 [Markdown 正文写法](../writing-router/references/markdown
 - 没有为完整感补造模块、步骤或结论；
 - 采用 `technical_exchange` 时，讨论项能在会上形成明确选择，另行工作均有具体动作和结果；
 - 采用 `patent_disclosure` 时，拟保护对象、必要技术关系和实施方式清楚，扩展方案有技术支持，附图与正文对应，待核实事项未冒充结论；
+- 采用 `patent_draft_review` 时，已按授权核对文本身份、修改依据、受影响的引用路径和保护范围。涉及答复或递交的，逐项说明程序限制与未决事项。专利稿按 `audit_only` 一节的直接判定条件检查，命中任一项即 `fail`。
 - 采用 `spec_sheet` 时，三列表、结构、判据与交付物符合对应用途（采购验收或方案讨论）约定；采购验收项判据唯一且能外部独立复测，方案讨论项的目标参考与仿真评估量表述明确且未擅自降低已有验收底线。涉及框图、落位或权限时，按专项参考核对实际交付物和回读结果。缺关键复测条件的指标保留待核实状态。
 - `loaded_refs` 与实际读取一致。

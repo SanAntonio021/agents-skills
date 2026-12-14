@@ -1,6 +1,6 @@
 ---
 name: writing-router
-description: 统一写作协作流程，并处理普通中文编辑。Use when 用户要撰写、重写、润色或审查项目书、技术方案、对外器件与分系统指标单（spec_sheet）、会前技术交流稿、系统说明、专利技术交底书、测试与结果分析、调研报告、会议纪要、中文或英文论文，先确定主稿、修改范围和协作方式，再结合对应专业技能完成正文、检查与写回；也直接处理界面文案、普通中文去 AI 味、删废话和无法直接归类的中文材料。投稿事务、全文审查、文献检索和单纯文件排版由对应专门技能处理。
+description: 统一写作协作与中文编辑。用于撰写、重写、润色或审查项目书、技术方案、对外器件与分系统指标单（spec_sheet）、会前技术交流稿、系统说明、专利技术交底书、专利申请稿与权利要求审改、审查意见答复、测试与结果分析、调研报告、会议纪要、中文或英文论文，先确定主稿、修改范围和协作方式，再结合对应专业技能完成正文、检查与写回；也处理界面文案、中文去 AI 味、删废话及其他中文材料。投稿事务、通用全文审查、文献检索和单纯文件排版由对应专门技能处理。
 ---
 
 # 通用写作流程与编辑
@@ -53,7 +53,7 @@ Markdown 正文写作或实质修改时，按 [Markdown 正文写法](references
 | `document_type` | `mode` | 主技能 |
 |---|---|---|
 | `project` | `proposal`、`expert_reply`、`final_audit` | [project-writing](../project-writing/SKILL.md) |
-| `technical` | `technical_scheme`、`spec_sheet`、`technical_exchange`、`system_description`、`patent_disclosure`、`test_result_analysis` | [technical-writing](../technical-writing/SKILL.md) |
+| `technical` | `technical_scheme`、`spec_sheet`、`technical_exchange`、`system_description`、`patent_disclosure`、`patent_draft_review`、`test_result_analysis` | [technical-writing](../technical-writing/SKILL.md) |
 | `research_report` | `evidence_report`、`decision_report`、`final_audit` | [research-report](../research-report/SKILL.md) |
 | `meeting_notes` | `discussion`、`action`、`mixed` | [meeting-notes](../meeting-notes/SKILL.md) |
 | `paper` | `zh_paper`、`en_paper`、`final_audit` | [ieee-manuscript-edit](../ieee-manuscript-edit/SKILL.md) |
@@ -71,7 +71,7 @@ Markdown 正文写作或实质修改时，按 [Markdown 正文写法](references
 
 制定、修改或续写可执行实验方案时，使用 `document_type=technical`、`mode=technical_scheme`，主技能直接选 [lab-notebook](../lab-notebook/SKILL.md#讨论实验方案)，由其组织讨论进度、现场步骤和后续记录；本分支替代上表的通用技术写作入口。独立技术问答仍按下方工程判断分支直接回答。
 
-专利构思讨论、技术交底书起草或审校使用 `document_type=technical`、`mode=patent_disclosure`。仅讨论时沿用当前范围，不自动建稿；专利检索、权利要求及保护范围分析不因进入交底书模式而自动开展。
+专利写作使用 `document_type=technical`。构思讨论、技术交底书起草或审校用 `mode=patent_disclosure`，仅讨论时不建稿，不自动检索专利、审查权项或分析保护范围。代理申请稿或权利要求书审改、返稿复核、审查意见答复（OA）与递交前核查用 [`mode=patent_draft_review`](../technical-writing/SKILL.md#patent_draft_review)。只审不改时保留对应模式，设 `edit_scope=audit_only`。
 
 按表应用对应文体技能的专业要求，共同协作与质量规则持续适用；普通中文直接在本技能完成，不另找写作入口。
 
@@ -111,7 +111,7 @@ Markdown 正文写作或实质修改时，按 [Markdown 正文写法](references
 - 工程判断：申报指标由 `project-writing` 处理；技术方案、独立指标、实验设计和结果解释由 `technical-writing` 处理，按需共用[指标可行性判断](../technical-writing/references/metric-feasibility.md)。仅问判断时直接回答，不自动写报告或改项目。
 - 调研与资料：报告由 `research-report` 连续完成调研和写作；仅检索、下载论文用 `paper-search`、`paper-download`，持续产品库用 `product-research-workbook`，查 Zotero 笔记和批注用 `zotero-workspace-library`，写入 Zotero 笔记目前没有技能支持，给出可粘贴的文字由用户保存。调用资料工具不自动扩大为报告任务。
 - 论文审查：技术内容、论证、结论、原文及笔记准确性核对和明确要求的模拟审稿由 `paper-review` 处理，局部疑问只检查相关内容；文字与语言审校由 `ieee-manuscript-edit` 处理。
-- 全文审查：用户要“还要不要改”“按严重程度审”这类结论时，不分文体都用 `paper-review` 的全文审查；要终稿审校或交付前检查时，用对应文体技能自己的审校。
+- 全文审查：各文体的通用全文技术内容审查由 `paper-review` 处理。专利权项、原始公开依据、说明书支持、保护范围与审查意见归 `technical-writing` 的 `patent_draft_review`。混合任务复用同一稿件和已核结果，不重复审查。终稿审校或交付前检查用对应文体技能。
 - 投稿与制作：投稿合规和事务由 `journal-submission` 处理；按实际产物使用 `docx`、`pdf`、`latex-paper`、`paper-figure-review` 或 `pptx` 的现有流程。准备投稿不自动触发全文审稿，排版不自动授权改写；同时要求内容与格式检查时复用当前稿件和已有检查，仅在范围不明且明显影响工作量时询问。
 
 需要判断完整学术流程时，按需读取 [学术流程地图](references/academic-workflow-map.md)，不要因此加载所有下游技能。

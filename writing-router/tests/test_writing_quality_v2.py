@@ -103,6 +103,7 @@ class WritingQualityV2Tests(unittest.TestCase):
             "technical_exchange",
             "system_description",
             "patent_disclosure",
+            "patent_draft_review",
             "test_result_analysis",
             "evidence_report",
             "decision_report",
@@ -116,6 +117,22 @@ class WritingQualityV2Tests(unittest.TestCase):
         }
         for token in tokens:
             self.assertIn(token, router)
+
+    def test_patent_modes_route_to_technical_writing(self):
+        router = (ROUTER_ROOT / "SKILL.md").read_text(encoding="utf-8")
+        row = next(line for line in router.splitlines() if line.startswith("| `technical` |"))
+        self.assertIn("](../technical-writing/SKILL.md)", row)
+        root = REPO_ROOT / "technical-writing"
+        technical = (root / "SKILL.md").read_text(encoding="utf-8")
+        for mode in ("patent_disclosure", "patent_draft_review"):
+            self.assertIn(f"`{mode}`", row)
+            self.assertIn(f"`mode={mode}`", router)
+            self.assertIn(f"## `{mode}`", technical)
+        self.assertIn("[`mode=patent_draft_review`](../technical-writing/SKILL.md#patent_draft_review)", router)
+        for name in ("patent-claim-review", "patent-oa-and-filing"):
+            path = f"references/{name}.md"
+            self.assertIn(f"]({path})", technical)
+            self.assertTrue((root / path).is_file())
 
     def test_spec_sheet_routes_to_the_technical_reference(self):
         router = (ROUTER_ROOT / "SKILL.md").read_text(encoding="utf-8")

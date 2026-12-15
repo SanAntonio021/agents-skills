@@ -8,7 +8,7 @@
 
 当任务可能要用到技能时，按下面的顺序找：
 
-1. 当前客户端已经同步好的技能：`%USERPROFILE%\.claude\skills\<skill>\SKILL.md` 或 `%USERPROFILE%\.codex\skills\<skill>\SKILL.md`
+1. 当前客户端已经同步好的技能：Claude 的 `%USERPROFILE%\.claude\skills\<skill>\SKILL.md`、Codex 的 `%USERPROFILE%\.codex\skills\<skill>\SKILL.md`，或 DeepSeek Harness（`dsh`）的 `~/.dsh/skills/<skill>/SKILL.md`。`dsh` 也扫描 `~/.agents/skills`，优先使用 `~/.dsh/skills`；维护技能时保持两处一致。
 2. 维护仓源码根目录下的 `<skill>/SKILL.md`（只在直接维护技能仓时）
 3. `%USERPROFILE%\.codex\skills\.system` 下面的系统技能
 
@@ -52,6 +52,7 @@
 
 - `%USERPROFILE%\.agents\skills\`：运行副本实体，由 CC Switch 发布和管理
 - `%USERPROFILE%\.claude\skills\`、`%USERPROFILE%\.codex\skills\`：客户端入口，多数条目是指向上述实体的链接
+- `~/.dsh/skills/`：`dsh` 的优先技能目录；`dsh` 也扫描 `~/.agents/skills/`，两处副本应保持一致
 - `%USERPROFILE%\.cc-switch\skills\`：目前只有飞书官方技能的副本，自建技能不在这里
 
 ### 旧目录

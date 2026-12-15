@@ -180,10 +180,18 @@ def validate_current(args, finding, proposal, item, runtime_roots=None, state=No
             if metadata is not None and (not isinstance(metadata, dict)
                     or metadata.get('valid') is not True or metadata.get('issues')):
                 raise ValueError('current receipt metadata invalid')
+            managed_layers = {'cc_switch', 'claude', 'codex', 'agy', 'dsh'}
+            required_layers = {'cc_switch', 'claude', 'codex'}
+            layers_valid = all(
+                isinstance(row.get('layers'), dict)
+                and bool(row['layers'])
+                and required_layers.issubset(row['layers'])
+                and set(row['layers']).issubset(managed_layers)
+                and all(value is True for value in row['layers'].values())
+                for row in rows)
             if metadata is None and not (receipt.get('backend') == 'official-desktop-cdp'
                     and receipt.get('helper_contract_version') == 16
-                    and all(row.get('layers') == {'cc_switch': True, 'claude': True, 'codex': True}
-                            for row in rows)):
+                    and layers_valid):
                 raise ValueError('current receipt metadata unavailable')
             receipts.append(receipt)
         for field in ('source_mode', 'source_repository', 'expected_base_commit',

@@ -19,9 +19,11 @@ D:\BaiduSyncdisk\.agents\skills\<skill-name>\SKILL.md
 - `*-workspace`、`rescued-skill-materials` 这类目录只当作工作材料或历史材料。
 - 目录名必须和 `SKILL.md` 里的 `name:` 一致。
 
-## 要分清的六层
+## 要分清的八层
 
-目录层级见入口 [SKILL.md](../SKILL.md) 的“先分清六层目录”，这里不再重复。技能出现在运行副本实体目录，不代表 Claude、Codex 两侧都已启用。
+目录层级见入口 [SKILL.md](../SKILL.md) 的“先分清八层目录”，这里不再重复。技能出现在运行副本实体目录，不代表各受管客户端都已启用。
+
+DeepSeek Harness（`dsh`）同时扫描 `~/.dsh/skills`（优先）与 `~/.agents/skills`；排查时检查两处，更新技能须保持一致。Antigravity 的已启用副本也纳入受管客户端核验。
 
 `C:\Users\SanAn\.cc-switch\cc-switch.db` 是记录层，不单独算技能目录。legacy 后端下核对
 `directory`、仓库分支和各运行时的启用状态；官方桌面后端下不读取它。
@@ -96,7 +98,7 @@ D:\BaiduSyncdisk\.agents\skills\<skill-name>\SKILL.md
 2. 对照当前宿主环境与会话现象：Claude 核查上下文窗口及实际进程环境中的 `SLASH_COMMAND_TOOL_CHAR_BUDGET`；`agy` 直接核查当前会话提示词末尾是否出现 `excluded due to context budget limits` 列表，并结合当时挂载的 MCP 工具规模与隔离目录路径长度判断水线余量。
 3. 未排除预算截断前，不通过加长 `description` 补充同义触发词（在留短踢长机制下会加剧剔除）。只读检查仅报告截断证据、受影响技能集合与可选处置方案（如为 Claude 注入 `SLASH_COMMAND_TOOL_CHAR_BUDGET`、在隔离运行配置中停用该宿主无需使用的技能集、将过长 `description` 中的操作细节收回正文，或按需显式点名读取）；具体修改范围须经用户确认后再执行。
 
-## 源码到双端运行时验收
+## 源码到受管客户端运行时验收
 
 ### 1. 源码与远端
 
@@ -112,18 +114,20 @@ D:\BaiduSyncdisk\.agents\skills\<skill-name>\SKILL.md
 - 核对目标仓库在 `skill_repos` 中只有一条有效记录，`branch` 与远端目标分支一致且 `enabled = 1`。
 - 有仓库级阻断线索、或现有定向 helper 为完整验收检查仓库一致性时，只读核对同仓库关联记录的 `repo_branch` 和 `readme_url`。历史上兄弟技能旧分支曾导致错误压缩包请求；按当前日志核实，保持精确更新集合。
 - 核对每个目标技能在 `skills` 中只有一条记录；`name`、`directory`、`repo_owner`、`repo_name`、
-  `repo_branch`、`readme_url`、`enabled_claude` 和 `enabled_codex` 都必须与预期源码和目标分支一致。
+  `repo_branch`、`readme_url`、`enabled_claude` 和 `enabled_codex` 都必须与预期源码和目标分支一致。这两个启用字段只表示 Claude 与 Codex 状态；Antigravity 与 `dsh` 另按各自运行时副本核验，`dsh` 同时检查 `~/.dsh/skills`（优先）和 `~/.agents/skills`。
 - 文件已经对齐只证明当前副本相同。旧分支、旧 `readme_url` 或错误启用状态会破坏后续更新，仍属于
   元数据验收失败；数据库或面板显示启用也不替代磁盘和行为验收。
 
 ### 3. 比较全部已提交文件
 
-逐个读取 `git ls-tree -r --name-only HEAD -- <skill-name>` 的结果，并把提交 blob 与三个
+逐个读取 `git ls-tree -r --name-only HEAD -- <skill-name>` 的结果，并把提交 blob 与全部已启用受管客户端
 存储/运行时根目录下的对应文件比较：
 
 - `C:\Users\SanAn\.agents\skills`（CC Switch 技能存储根，以回执的 `resolved_paths.cc_switch_skills_root` 为准）
 - `C:\Users\SanAn\.claude\skills`
 - `C:\Users\SanAn\.codex\skills`
+- `~/.gemini/config/skills`（Antigravity）
+- `~/.dsh/skills` 与 `~/.agents/skills`（`dsh` 按前者优先扫描；更新后两处保持一致）
 
 Git blob 比较可使用：
 
@@ -167,17 +171,17 @@ $env:PYTHONIOENCODING = 'utf-8'
 3. `disable-model-invocation` 是 Claude Code 的调用控制字段，只能据此判断 Claude 的发现和调用行为。
    同一 Skill 供 Codex 使用时，必须在全新 Codex 会话中单独验证；没有 Codex 证据时不能声称它会隐藏
    description、禁止自动调用或实现“仅用户点名”。若成功标准要求 Claude、Codex 都只能由用户点名，
-   Codex 侧未验证就仍是未完成。
+   Codex 侧未验证就仍是未完成。目标还包括 Antigravity 或 `dsh` 时，也须分别取得对应客户端的行为证据。
 4. 不在目标运行时官方文档中的未知字段仍按结构失败处理，不能套用“运行时扩展”名义放行。
 
 判据以 [Agent Skills 规范](https://github.com/agentskills/agentskills/blob/main/docs/specification.mdx)、
 [OpenAI skill-creator](https://github.com/openai/skills/blob/main/skills/.system/skill-creator/SKILL.md) 和
 [Claude Code Skills 文档](https://code.claude.com/docs/en/skills) 为准；目标技能已有的合同测试、校验器
-测试仍要运行。最终报告至少把“通用格式”“Claude”“Codex”三项状态分开，不用一项结果替代另外两项。
+测试仍要运行。最终报告把通用格式与各目标受管客户端的状态分开，不用一项结果替代其他项；目标包括 Antigravity 或 `dsh` 时，单列其核验结果。
 
-### 6. Codex 与 Claude 行为验收
+### 6. 受管客户端行为验收
 
-只使用合成数据，不登录、不上传、不发送、不点击最终动作、不修改项目文件。每个场景使用全新会话：
+只使用合成数据，不登录、不上传、不发送、不点击最终动作、不修改项目文件。每个涉及的受管客户端使用全新会话；Antigravity 和 `dsh` 纳入本次目标时，也分别核验其路由与关键安全边界：
 
 ```powershell
 codex exec --ephemeral --sandbox read-only -C <trusted-root> -
@@ -206,7 +210,7 @@ claude -p --no-session-persistence --permission-mode plan --no-chrome
 
 临时故障恢复后，原授权覆盖受支持流程的重试，不另设批准关口。先核对当前源码及运行副本，已对齐目标只核验；部分成功仍保留原完整验收集合，由 helper 跳过对齐目标。源码新修改、来源登记错误和文件冲突先查明并处理，保护用户新内容；同错反复出现先诊断，有恢复依据再继续。新尝试另存回执，回执丢失不能代替实际状态检查。
 
-按该流程执行的后台更新与随后 `-VerifyOnly` 均须退出 `0`、返回 `runtime_active`，`errors` 为空且每个目标技能 `verified` 为真，目标文件集合、哈希、来源和启用状态一致。回执字段随后端不同：legacy 后端（契约 15）另须 `cc_switch_metadata.valid = true`、问题为空；官方桌面后端（契约 16）该字段为空，不作要求。缺少核验时报告具体未完成部分，不把单步成功当作完整生效。
+按该流程执行的后台更新与随后 `-VerifyOnly` 均须退出 `0`、返回 `runtime_active`，`errors` 为空且每个目标技能 `verified` 为真，目标文件集合、哈希、来源和全部已启用受管客户端（含 Antigravity 与 `dsh`）的启用状态一致。`dsh` 的 `~/.dsh/skills` 优先于 `~/.agents/skills`，排查两条路径并确认内容一致。回执字段随后端不同：legacy 后端（契约 15）另须 `cc_switch_metadata.valid = true`、问题为空；官方桌面后端（契约 16）该字段为空，且 `layers` 须包含值为 `true` 的 `cc_switch`、`claude`、`codex` 基础层，可列出 `agy` 和 `dsh`，所有出现的受管层都须为 `true`。缺少核验时报告具体未完成部分，不把单步成功当作完整生效。
 
 只要求核验，或用户已明确自行完成恢复时，固定参数直接运行 `-VerifyOnly`，不额外执行更新写入。有效核验通过后结束，有失败、变化或未解决问题再复查。核验只能确认当前状态，不能推断具体哪次历史操作使其生效。
 
@@ -226,7 +230,7 @@ claude -p --no-session-persistence --permission-mode plan --no-chrome
 
 如果确认已安装技能的来源或启用元数据残留，按以下顺序处理：
 
-1. 记录目标技能、预期仓库、真实分支、远端提交和双端启用状态；只读核对目标运行副本的本机私有文件及恢复要求。
+1. 记录目标技能、预期仓库、真实分支、远端提交和全部已启用受管客户端状态；`dsh` 同时记录 `~/.dsh/skills`（优先）与 `~/.agents/skills`。只读核对目标运行副本的本机私有文件及恢复要求。
 2. 只检查的任务交付发现和建议。已有准确修复授权时，核实当前受支持后台接口能否完成对应字段或条目操作，以及备份与非目标保护。
 3. 能完成时通过该接口定向修复，并按上述流程验证。不能完成、私有文件保护不足或发生并发变化时保留该项，说明具体限制，不把“更新成功”当作元数据必然修复。
 4. 不以手工数据库变更、强关应用、界面重装或手工删运行目录兜底；用户后续自行处理后可只读核验当前状态。
@@ -242,7 +246,7 @@ claude -p --no-session-persistence --permission-mode plan --no-chrome
 1. **本地导入曾产生未启用副本**。2026-07-05 22:09 一次导入从 `%USERPROFILE%\.agents\skills\` 复制了 24 个 lark 实体到 CC Switch（含当时已裁剪的 5 个开发者向和孤儿 lark-note），未建立运行时链接或启用。相关诊断应对照分发与运行目录；准确授权下只用受支持后台接口处理条目，不手工删除目录。
 2. **安装时按 app 单独勾选启用，可能只启用单侧**。实证：latex-paper 2026-07-06 安装时只勾了 Claude，`.claude\skills\` 有链接、`.codex\skills\` 没有。审计时必须同时核对 `C:\Users\SanAn\.claude\skills` 和 `C:\Users\SanAn\.codex\skills` 两侧链接是否对齐，不能只查 Codex 一侧。
 3. **当时源码推送未触发自动更新**。2026-07-06 版本的 `settings.json` 未见技能自动更新选项，采用 `skillSyncMethod: symlink`；当时通过手动检查更新激活。现行流程使用后台定向发布，各设备是否生效按实际核验结果说明。
-4. **只改子文件可能不触发更新识别**。2026-08-10 本机实测：提交 `3f967ce` 只改了 `chat-notes/references/skill-edit-followup.md` 和 `chat-notes/evals/evals.json`，两次“检查更新”均未出现 `chat-notes` 更新；提交 `c9e36c0` 增加有实际含义的 `chat-notes/SKILL.md` 入口后，日志在 12:07:32 记录 `Skill chat-notes 更新成功`。这只证明当时本机客户端和该仓库的现象，不据此断言所有版本的内部机制。会改变运行行为的 `references/`、`scripts/` 等子文件应同步在 `SKILL.md` 暴露对应语义；纯 eval 或不影响运行行为的说明不要制造空格、注释、无意义版本号等伪改动。诊断按顺序执行：确认远端提交包含目标文件；检查 `SKILL.md` 是否有对应语义变化；在日志中查本轮目标技能“更新成功”；更新后枚举提交内全部技能文件并比较 CC Switch、Claude、Codex 三层副本；最后用全新只读会话验证行为。
+4. **只改子文件可能不触发更新识别**。2026-08-10 本机实测：提交 `3f967ce` 只改了 `chat-notes/references/skill-edit-followup.md` 和 `chat-notes/evals/evals.json`，两次“检查更新”均未出现 `chat-notes` 更新；提交 `c9e36c0` 增加有实际含义的 `chat-notes/SKILL.md` 入口后，日志在 12:07:32 记录 `Skill chat-notes 更新成功`。这只证明当时本机客户端和该仓库的现象，不据此断言所有版本的内部机制。会改变运行行为的 `references/`、`scripts/` 等子文件应同步在 `SKILL.md` 暴露对应语义；纯 eval 或不影响运行行为的说明不要制造空格、注释、无意义版本号等伪改动。诊断按顺序执行：确认远端提交包含目标文件；检查 `SKILL.md` 是否有对应语义变化；在日志中查本轮目标技能“更新成功”；更新后枚举提交内全部技能文件并比较 CC Switch 与所有已启用受管客户端副本，`dsh` 同时核对 `~/.dsh/skills`（优先）及 `~/.agents/skills`；最后用相关客户端的全新只读会话验证行为。
 5. **Lark 技能以 `lark-cli skills` 为主要能力包，但本地条目不是自动冗余**。飞书文档、云盘、日历等操作最终由 `lark-cli` 执行；各 `lark-*` 条目同时承担宿主发现、触发边界和操作说明。2026-09-01 用户已决定整包保留 27 个 Lark 技能，不增加本地路由，也不停用、卸载或删除；连续四周未见调用不能单独重开这个决定。只有用户以后明确改为“只保留 CLI”、宿主出现技能省略警告，或实测发生触发退化时，才重新复核。后续若明确授权调整，先核对当前安装归属与后台接口，保留 Lark 实体和 CLI 独有能力；不沿用手工删数据库记录及运行目录的旧处方。
 
 日志位置：`C:\Users\SanAn\.cc-switch\logs\cc-switch.log`（含安装/更新/导入记录，可按日期定位操作）。

@@ -47,9 +47,9 @@ D:\BaiduSyncdisk\.agents\skills\<skill-name>\SKILL.md
 - `*-workspace`、`rescued-skill-materials` 这类目录只当作工作材料或历史材料，不算当前技能。
 - 目录名必须和 `SKILL.md` 里的 `name:` 一致。
 
-## 先分清七层目录（目录结构 2026-11-29 核对）
+## 先分清八层目录（目录结构 2026-12-15 核对）
 
-在这台机器上，排查技能问题时先分清这七层：
+在这台机器上，排查技能问题时先分清这八层：
 
 1. 自建源码：`D:\BaiduSyncdisk\.agents\skills`（独立 git 仓库 agents-skills，真正该改的地方）；仅供本人使用的技能源码在 `D:\BaiduSyncdisk\.agents\private-skills`
 2. 运行副本实体：`C:\Users\SanAn\.agents\skills`（CC Switch 的技能存储根，自建技能的发布产物和飞书技能都在这里；飞书官方技能由 lark-cli 从飞书 well-known 源安装，`C:\Users\SanAn\.agents\.skill-lock.json` 记账；新版 codex-cli 直接读取这一层；本技能的脚本和旧记录仍称它“lark 实体层”，根名 `lark-entity`）
@@ -58,8 +58,9 @@ D:\BaiduSyncdisk\.agents\skills\<skill-name>\SKILL.md
 5. Codex 运行时：`C:\Users\SanAn\.codex\skills`（多数条目是指向第 2 层的链接；`ppt-master` 是实体目录）＋ `.system\` 内置技能（skill-creator/skill-installer 等，带 `.codex-system-skills.marker`，与自建版可能重名双入口）
 6. Antigravity 运行时：`C:\Users\SanAn\.gemini\config\skills`（多数条目是指向第 2 层的链接）；T3 Code 内置 Antigravity 会话通过 `C:\Users\SanAn\.t3\userdata\providers\antigravity\<hash>\config\skills` junction 指向同一层，由同级 `config\skills.json` 顶层 `exclude` 先行过滤，并与已挂载 MCP 工具共享 `agy 1.5.20` 的 `20,000` Token 定制水线预算（T3 重载工具场景下留给技能约 `30.8 KB`–`52 KB`）
 7. Codex plugins bundled 技能层：`C:\Users\SanAn\.codex\plugins\cache\...`（插件自带技能，如 bundled pdf，可能与用户技能出现同名入口）
+8. DeepSeek Harness（`dsh`）运行时：`~/.dsh/skills`；`dsh` 同时扫描 `~/.dsh/skills`（优先）与 `~/.agents/skills`，更新技能时须同步保持两处内容一致。
 
-用户问“现在到底加载了什么”时，看对应工具的运行时层：Claude 看第 4 层，Codex 看第 5＋7 层再叠加第 2 层（直读），Antigravity 看第 6 层（T3 内置端还需留意 `<skills>` 预算截断）；不要把源文件目录当成当前已加载列表。运行目录有入口只代表文件已同步到位，实际进入自动触发池的清单还受当前宿主的技能描述总预算约束（超限时部分技能会被截断省略）。
+用户问“现在到底加载了什么”时，看对应工具的运行时层：Claude 看第 4 层，Codex 看第 5＋7 层再叠加第 2 层（直读），Antigravity 看第 6 层（T3 内置端还需留意 `<skills>` 预算截断），DeepSeek Harness（`dsh`）看第 8 层再叠加第 2 层（第 8 层优先）；不要把源文件目录当成当前已加载列表。运行目录有入口只代表文件已同步到位，实际进入自动触发池的清单还受当前宿主的技能描述总预算约束（超限时部分技能会被截断省略）。
 
 停用插件或其技能前，先按 [插件启停的控制归属](references/skill-hygiene.md#插件启停的控制归属)确认实际来源、控制接口及可观测的基线。本地技能可用 `[[skills.config]]` 精确停用，本地市场插件可用 `plugins.<plugin>.enabled`；这些配置不能直接外推为 ChatGPT 远端插件已停用。CC Switch 管理的配置通过受支持接口保存，不直接编辑生成的 `config.toml`。
 
@@ -79,10 +80,10 @@ D:\BaiduSyncdisk\.agents\skills\<skill-name>\SKILL.md
    - 单个已安装技能的文件仍在，但来源或启用元数据陈旧时，只读定位具体字段及本机私有文件，再按已有准确授权使用受支持后台接口。更新不一定能修复元数据；接口缺少能力或无法保护私有文件时保留该项，不转入界面重装或数据库兜底。
    - 目标技能已经指向当前分支，但日志仍请求同仓库旧分支压缩包时，只读检查该仓库相关已安装技能的 `repo_branch` 和 `readme_url`。完整列出实际阻断条目；修复沿用已明确范围，新增范围才需要用户决定。
    - 如果技能条目显示“已安装”但启动/同步时报 `Skill 不存在于 SSOT`，还要核对 SSOT 下 `<directory>\SKILL.md` 是否真实存在；这通常是数据库残留记录，不要直接改 Codex 运行时目录。
-   - 查“源码已经改了 / Claude 改完了 / 为什么运行时还是旧行为”时，同时比较源码、运行副本实体目录、Claude 运行时和 Codex 运行时的已提交 Git blob 或关键行。目录内容一致但行为仍可疑时，再用全新只读会话验证。
+   - 查“源码已经改了 / 为什么运行时还是旧行为”时，同时比较源码、运行副本实体目录和本次涉及的受管客户端运行时（含 Antigravity 与 `dsh`）的已提交 Git blob 或关键行；`dsh` 须同时检查 `~/.dsh/skills`（优先）与 `~/.agents/skills`。目录内容一致但行为仍可疑时，再用全新只读会话验证。
    - 查“运行目录和软链接都一致、也未设 `disable-model-invocation`，为什么某些技能仍不自动触发或被排除”时，核对当前宿主的技能描述总预算与隔离排除配置（如 Claude Code 的 `SLASH_COMMAND_TOOL_CHAR_BUDGET`、Antigravity CLI `agy` 与 MCP 工具共享 `20,000` Token 水线预算下的 `excluded due to context budget limits` 提示及隔离目录 `config\skills.json` 的 `exclude` 列表）。未排除预算截断前不要往 `description` 继续堆砌触发词（描述越长越容易在留短踢长的宿主中先被剔除），也不要擅自停用技能或改宿主配置；各宿主预算机制与只读核查顺序见 [references/skill-hygiene.md](references/skill-hygiene.md#宿主技能描述预算与截断排查)。
    - 查“远端已推送，但 CC Switch 检查更新没有提示”时，先看提交是否只改了 `references/`、`scripts/` 或 `evals/` 等子文件。会改变运行行为的子文件必须在 `SKILL.md` 有对应语义入口；纯 eval 或不影响运行行为的说明不制造无意义入口。实证和诊断顺序见 [references/skill-hygiene.md](references/skill-hygiene.md)。
-   - 查“CC Switch 同步后现在是否完整生效”时，按 [references/skill-hygiene.md](references/skill-hygiene.md) 的“源码到双端运行时验收”逐层检查；不能只看面板、软链接或单个 `SKILL.md`。
+   - 查“CC Switch 同步后现在是否完整生效”时，按 [references/skill-hygiene.md](references/skill-hygiene.md) 的“源码到受管客户端运行时验收”逐层检查；不能只看面板、软链接或单个 `SKILL.md`。
    - 查“以后该改哪一份”时，最后再回到源文件目录。
 2. 用户要求目录健康或全库盘点时，扫描指定根目录；局部诊断直接读取目标文件与记录，不为复用脚本而扫描整个根：
 
@@ -116,7 +117,7 @@ python scripts/audit_skill_usage.py --reports-root <reports-root> --date <YYYY-M
   --window-start <ISO-8601> --window-end <ISO-8601> --timezone Asia/Shanghai
 ```
 
-仅在历史使用审计中，默认数据源为 Codex 的 `sessions`、`archived_sessions`，Claude 的 `projects` 和
+历史使用审计当前统计 Codex、Claude 和 Antigravity，暂未解析 `dsh` 会话日志。默认数据源为 Codex 的 `sessions`、`archived_sessions`，Claude 的 `projects` 和
 `telemetry`，以及 Antigravity 的 `~/.gemini/antigravity/brain` 与 `~/.t3/userdata/providers/antigravity`；技能清单覆盖源码、Codex/Claude/Antigravity 运行时、lark 实体层和 Codex 插件缓存。需要隔离测试或
 限定范围时，可重复传入 `--skills-root`、`--codex-sessions-root`、`--claude-projects-root`、
 `--claude-telemetry-root` 和 `--agy-sessions-root`；一旦传入某一类自定义根，该类默认根就不再扫描。
@@ -169,27 +170,27 @@ python scripts/audit_skill_usage.py --reports-root <reports-root> --date <YYYY-M
 - `职责相近但不该直接合并`
   指描述和正文相似，但职责没有完全重合，不能直接当重复。
 - `源码和运行时目录没有同步`
-  指已提交源码已经更新，但运行副本实体目录、Claude 运行时或 Codex 运行时仍是旧版本。结论写明哪一层落后；只读任务给定向同步建议，已有修复授权则按 `agent-rules` 后台发布和验证，不手工修改运行副本。
+  指已提交源码已经更新，但某个受管客户端（含 Antigravity 与 `dsh`）的已启用运行副本仍是旧版本。结论写明哪一层落后；只读任务给定向同步建议，已有修复授权则按 `agent-rules` 后台发布和验证，不手工修改运行副本。
 - `链接或路径失效`
   指绝对路径、相对链接、Related Skills 链接或工作流引用失效。
 - `空技能或坏技能`
   指缺 `SKILL.md`、文件开头配置为空、正文为空，或关键结构损坏。
 
-## 源码到双端运行时验收
+## 源码到受管客户端运行时验收
 
 用户要确认“同步完成”或“现在应该生效”时，不能把目录存在当成验收完成。读取
 [references/skill-hygiene.md](references/skill-hygiene.md)，依次核对：
 
 1. 源码提交与远端目标分支一致；
-2. legacy 后端：cc-switch 数据库完整，目标仓库的 `branch`/`enabled` 及目标技能的来源、目录和 Claude/Codex 启用状态一致；有仓库级阻断线索或现有 helper 要求时，只读核对关联条目，不扩大更新集合。官方桌面后端不读取数据库，来源与启用状态以发布回执为准；
-3. 技能仓库提交中的全部目标文件与 CC Switch 技能存储根（回执的 `resolved_paths.cc_switch_skills_root`，本机为 `C:\Users\SanAn\.agents\skills`）、Claude、Codex 的已启用副本一致；
+2. legacy 后端：cc-switch 数据库完整，目标仓库的 `branch`/`enabled` 及目标技能在所有已启用受管客户端（含 Antigravity 与 `dsh`）的启用状态一致；有仓库级阻断线索或现有 helper 要求时，只读核对关联条目，不扩大更新集合。官方桌面后端不读取数据库，来源与启用状态以发布回执为准；
+3. 技能仓库提交中的全部目标文件与全部已启用受管客户端副本一致，包括 CC Switch 技能存储根（回执的 `resolved_paths.cc_switch_skills_root`）、Claude、Codex、Antigravity 和 `dsh`。`dsh` 同时扫描 `~/.dsh/skills`（优先）与 `~/.agents/skills`，两处都须与目标提交一致；
 4. 结构校验按目标运行时分开判断：Agent Skills / OpenAI 通用格式与 Claude Code 扩展分别验收；
    严格通用校验器拒绝已确认的 Claude 扩展时，不能把整个 Skill 直接判为无效，也不能把 Claude
    扩展的效果外推给 Codex；相关确定性测试通过；
-5. 用合成数据在 Codex、Claude 全新只读会话分别验证路由和关键安全边界。
+5. 用合成数据在本次涉及的受管客户端全新只读会话验证路由和关键安全边界；
 6. 定向同步返回退出码 `0` 和 `runtime_active` 后，再以完全相同的 `ExpectedRemoteCommit` 与
    `Skills` 运行一次 `-VerifyOnly`；两次都返回退出码 `0`、`runtime_active`，`errors` 为空且每个目标
-   技能 `verified` 为真，才写“运行时已生效”。回执字段随后端不同：legacy 后端（契约 15）另须
+   技能 `verified` 为真，才写“运行时已生效”。官方桌面后端（契约 16）的 `layers` 必须是非空字典，包含值为 `true` 的 `cc_switch`、`claude`、`codex` 基础层；可包含 `agy`、`dsh`，但任何其他已列层也须为 `true`，不得出现未知层。回执字段随后端不同：legacy 后端（契约 15）另须
    `cc_switch_metadata.valid == true` 且没有元数据问题；官方桌面后端（契约 16）该字段为空，不作要求。
    完整步骤以 `agent-rules` 的[技能定向发布](../agent-rules/references/skill-publication.md#技能定向发布)为准。
 
@@ -214,8 +215,8 @@ LF；先比较已提交 Git blob 与运行时文件字节，或明确归一化�
 
 - 用户只在 Claude Code 点名调用（`/技能名`）→ 可建议加 `disable-model-invocation: true`，让 description
   不进入 Claude 的常驻上下文；这个结论只适用于 Claude Code。
-- 同一 Skill 还供 Codex 使用时，必须单独验证 Codex 的发现和调用行为；不能凭 Claude 专用字段宣称
-  Codex 也隐藏 description、禁止自动调用或实现了“仅用户点名”。
+- 同一 Skill 还供其他受管客户端使用时，必须分别验证其发现和调用行为；不能凭 Claude 专用字段宣称
+  Codex、Antigravity 或 `dsh` 也隐藏 description、禁止自动调用或实现了“仅用户点名”。
 - 用户靠描述任务自动触发 → 保持默认，**不管它看起来多低频**。2026-07-06 实证：agent-rules 和 skill-check 看似点名场景，实际用户靠描述触发，降级会直接失效。
 - 判断依据只能来自用户的真实使用习惯，不能从技能主题倒推；拿不准时问用户，不要默认降级。
 
@@ -259,7 +260,7 @@ python scripts/run_weekly_skill_review.py approve-batch --selections <JSON> --js
 重复累加。从上次成功统计的截止时刻（含）数到本轮开始采集时（不含），同轮重跑沿用原区间。
 严重问题可插队，每周最多新增三条中低优先级问题。全部逐项决定后，`prepare-execution` 只生成一次
 兼容执行批次；已有准确授权时由智能体填写现有 approve 参数继续，不另问最终确认。没有批准项不创建空批次。详细的自然语言映射、隔离候选、副本哈希、精确暂存、推送和
-双端同步验收见上述参考文件。
+全部已启用受管客户端副本的同步验收见上述参考文件。
 
 失败重试若发生在源码已提交、运行时尚未同步的阶段，只能在目标目录干净、记录提交和远端 SHA
 都可验证且目标从记录提交到当前 HEAD 未再变化时，把源码 fingerprint 推进到已提交结果；否则继续

@@ -170,8 +170,7 @@ def test_publication_uses_current_receipt_without_rewriting_failure():
     assert review.publication_status(state)['status'] == 'blocked'
 
 
-@pytest.mark.parametrize('invalid', [False, True])
-def test_official_desktop_requires_bound_current_metadata(case, invalid):
+def configure_official_desktop(case, layers, invalid=False):
     args, finding, proposal, item, roots = case
     release = proposal['releases'][0]
     row = {'id': 'local:demo', 'name': 'demo', 'directory': 'demo',
@@ -189,12 +188,32 @@ def test_official_desktop_requires_bound_current_metadata(case, invalid):
         receipt = json.loads(Path(ref['path']).read_text())
         receipt.update(cc_switch_metadata=None, backend='official-desktop-cdp', helper_contract_version=16,
                        source_repository='fixture/repository')
-        receipt['skills'][0]['layers'] = {'cc_switch': True, 'claude': True, 'codex': True}
+        receipt['skills'][0]['layers'] = copy.deepcopy(layers)
         release[key + '_evidence'] = save(args.reports_root, key + '-desktop.json', receipt)
+    return args, finding, proposal, item, roots
+
+
+@pytest.mark.parametrize('invalid', [False, True])
+def test_official_desktop_requires_bound_current_metadata(case, invalid):
+    args, finding, proposal, item, roots = configure_official_desktop(
+        case, {'cc_switch': True, 'claude': True, 'codex': True}, invalid)
     if invalid:
         with pytest.raises(ValueError, match='metadata/source receipt mismatch'):
             current.validate_current(args, finding, proposal, item, roots, args.test_state)
     else:
+        current.validate_current(args, finding, proposal, item, roots, args.test_state)
+
+
+def test_official_desktop_accepts_true_managed_client_layers(case):
+    args, finding, proposal, item, roots = configure_official_desktop(
+        case, {'cc_switch': True, 'claude': True, 'codex': True, 'agy': True, 'dsh': True})
+    current.validate_current(args, finding, proposal, item, roots, args.test_state)
+
+
+def test_official_desktop_rejects_false_dsh_layer(case):
+    args, finding, proposal, item, roots = configure_official_desktop(
+        case, {'cc_switch': True, 'claude': True, 'codex': True, 'dsh': False})
+    with pytest.raises(ValueError, match='metadata unavailable'):
         current.validate_current(args, finding, proposal, item, roots, args.test_state)
 
 

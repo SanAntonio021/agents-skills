@@ -175,15 +175,19 @@ class Lifecycle(unittest.TestCase):
             report = json.loads((output/'result.json').read_text(encoding='utf-8'))
             self.assertEqual((report['save_status'],report['verification_status'],report['failure_phase']),('not_written','failed','preflight'))
 
-    def append_runner(self, directory, drift=None):
+    def append_runner(self, directory, drift=None, *, old_layer=0, manifest=None):
         runner = Runner.__new__(Runner)
         runner.request = dict(document_url='https://tenant.feishu.cn/docx/abc',whiteboard_token='abc',operations=[],capture_preview=True)
         runner.timeout,runner.output,runner.index = 3,Path(directory),0
         runner.report,runner.uncertain = dict(status='running',steps=[]),False
         runner.token=runner.task=runner.tab=None
         before = compile_diagram(dict(shapes=[dict(id='old',text='old',x=0,y=0,width=100,height=80)]))
-        payload = compile_diagram(dict(shapes=[dict(id='a',text='start',x=200,y=0,width=100,height=80),dict(id='b',text='end',x=400,y=0,width=100,height=80)],connectors=[dict(id='c',start_id='a',end_id='b',label='signal')]))
-        mapping = {'a':'server-a','b':'server-b','c':'server-c'}
+        if old_layer is None:
+            before['nodes'] = []
+        else:
+            before['nodes'][0]['z_index'] = old_layer
+        payload = compile_diagram(manifest if manifest is not None else dict(shapes=[dict(id='a',text='start',x=200,y=0,width=100,height=80),dict(id='b',text='end',x=400,y=0,width=100,height=80)],connectors=[dict(id='c',start_id='a',end_id='b',label='signal')]))
+        mapping = {n['id']: 'server-' + n['id'] for n in payload['nodes']}
         added = copy.deepcopy(payload['nodes'])
         for node in added:
             node['id'] = mapping[node['id']]
@@ -256,8 +260,28 @@ class Lifecycle(unittest.TestCase):
             self.assertEqual(runner.report['steps'][0]['verification_status'],'passed')
             self.assertEqual(runner.report['visual_status'],'unavailable')
             self.assertEqual(runner.report['id_mapping']['c'],'server-c')
-            self.assertEqual(runner.report['append_layer_assignment'],{'a':2,'b':3,'c':4})
-            self.assertEqual(json.loads((Path(directory)/'append-input.json').read_text())['nodes'][0]['z_index'],2)
+            self.assertEqual(runner.report['append_layer_assignment'],{'a':1,'b':2,'c':3})
+            self.assertEqual(json.loads((Path(directory)/'append-input.json').read_text())['nodes'][0]['z_index'],1)
+
+    def test_compiled_priorities_append_above_existing_layers_without_changing_old_nodes(self):
+        manifest = dict(nodes=[dict(id='a',text='start',x=200,y=0,width=100,height=80),
+                               dict(id='b',text='end',x=400,y=0,width=100,height=80,z_index=0),
+                               dict(id='background',x=180,y=-20,width=340,height=120,z_index=0)],
+                        connections=[dict(id='c',start_id='a',end_id='b',label='signal')])
+        for old_layer in (None, 0, 17):
+            with self.subTest(old_layer=old_layer),tempfile.TemporaryDirectory() as directory,patch('whiteboard.time.sleep'):
+                runner,filename = self.append_runner(directory,old_layer=old_layer,manifest=manifest)
+                old_raw = copy.deepcopy(runner.export()[0])
+                runner.index = 0
+                runner.append(filename)
+                first_layer = 0 if old_layer is None else old_layer + 1
+                expected = {ident: first_layer + offset for offset,ident in enumerate(('b','background','a','c'))}
+                self.assertEqual(runner.report['append_layer_assignment'],expected)
+                submitted = json.loads((Path(directory)/'append-input.json').read_text(encoding='utf-8'))
+                self.assertEqual([(n['id'],n['z_index']) for n in submitted['nodes']],list(expected.items()))
+                self.assertEqual(runner.export()[0]['nodes'][:len(old_raw['nodes'])],old_raw['nodes'])
+                self.assertEqual(runner.report['status'],'verified')
+                self.assertEqual(len(runner.mutations),1)
 
     def test_append_native_failure_keeps_confirmed_save_without_repeating_append(self):
         for drift in ('alpha','binding'):

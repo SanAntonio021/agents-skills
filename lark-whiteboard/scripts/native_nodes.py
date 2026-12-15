@@ -87,6 +87,12 @@ def _bool(value, name):
     return value
 
 
+def _z_index(value):
+    if type(value) is not int or value < 0:
+        raise ValueError('z_index must be a nonnegative integer')
+    return value
+
+
 def color(value):
     if not isinstance(value, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', value):
         raise ValueError('Colors must be #RRGGBB')
@@ -151,7 +157,7 @@ def _shape_record(item, *, group_id=None):
     if geometry['width'] <= 0 or geometry['height'] <= 0:
         raise ValueError('Shape dimensions must be positive')
     node = dict(id=ident, type='composite_shape', composite_shape={'type': SHAPES[shape]},
-                angle=0, z_index=item.get('z_index', 1), **geometry)
+                angle=0, z_index=_z_index(item.get('z_index', 1)), **geometry)
     node['style'] = _style(item)
     node['text'] = _text(item)
     if group_id is not None:
@@ -164,7 +170,7 @@ def _text_record(item, *, group_id=None):
     geometry = {key: _number(item.get(key), key) for key in ('x', 'y', 'width', 'height')}
     if geometry['width'] <= 0 or geometry['height'] <= 0:
         raise ValueError('Text dimensions must be positive')
-    node = dict(id=ident, type='text_shape', angle=0, z_index=item.get('z_index', 1), **geometry)
+    node = dict(id=ident, type='text_shape', angle=0, z_index=_z_index(item.get('z_index', 1)), **geometry)
     node['text'] = _text(item)
     if group_id is not None:
         node['_group_id'] = group_id
@@ -205,7 +211,7 @@ def _connector_record(item, shapes, ports=None):
         raise ValueError('Unsupported connector arrow style')
     line_color = color(item.get('border_color', '#000000'))
     node = dict(
-        id=ident, type='connector', angle=0, z_index=item.get('z_index', 2),
+        id=ident, type='connector', angle=0, z_index=_z_index(item.get('z_index', 2)),
         x=min(x, ex), y=min(y, ey), width=abs(ex - x), height=abs(ey - y),
         style=dict(border_color=line_color, border_color_type=1, border_opacity=100,
                    border_style=line_style, border_width='narrow'),
@@ -307,7 +313,13 @@ def normalise_manifest(spec):
             raise ValueError('Connection IDs must not reuse node IDs')
         used.add(record['id'])
         connector_records.append(record)
-    return node_records + connector_records, port_map, group_meta
+    # Duplicate layers can be moved above foreground nodes by the service.
+    # Preserve declared priorities and input order within ties, then give every
+    # node its own layer. The append runner offsets these above existing roots.
+    nodes = sorted(node_records + connector_records, key=lambda node: node['z_index'])
+    for z_index, node in enumerate(nodes):
+        node['z_index'] = z_index
+    return nodes, port_map, group_meta
 
 
 def compile_diagram(spec):

@@ -71,6 +71,8 @@ python <skill>/scripts/native_nodes.py --input diagram.json --output native.json
 
 旧的 `shapes` / `connectors` 输入仍可编译，以兼容已有调用；新增图优先使用上面的 `nodes` / `connections` 清单。文字属于形状节点的顶层 `text`；不要用独立文本框覆盖形状文字。每次新图使用未占用的 ID，不能把示例 ID 复制到已有画板。
 
+两种输入的 `z_index` 均表示层序优先级，须为非负整数。形状和独立文本默认 `1`，连线默认 `2`。编译器按优先级升序排列，同层保留各列表的输入顺序，节点列表在连线列表之前，再为全部对象生成互不重复的连续层号 `0..N-1`。背景框可设为 `0`，多层背景按外框、内框的顺序提高优先级。不要绕过编译器把重复层号直接写入 RAW，服务端可能把背景框重排到最顶层并遮住模块。追加到已有画板时，`whiteboard.py` 仍按旧根节点的最大层号，把整批新对象依次排在其后。
+
 ### 新画板写入
 
 ```text
@@ -85,7 +87,9 @@ lark-cli whiteboard +export --whiteboard-token <board> --output-type raw --outpu
 lark-cli whiteboard +export --whiteboard-token <board> --output-type preview --output preview.jpg --as user
 ```
 
-刚执行完 `+update`（尤其是 `--overwrite` 整板覆盖）就立即导出预览时，飞书服务端异步渲染可能暂时返回错误码 `2890007`（画板尚未就绪）。这不代表写入失败，禁止为此重发 `+update` 或重新覆盖，先等几秒再只读重试 `+export`；若连续几次仍未就绪，先用 RAW 核实画板当前状态。
+刚执行完 `+update`（尤其是 `--overwrite` 整板覆盖）就立即导出 RAW 或预览时，飞书服务端可能暂时返回错误码 `2890007`（画板尚未就绪）。此时保留写入回执，等几秒后只读重试 `+export`，禁止据此重发 `+update` 或重新覆盖。持续无法导出时保留当前结果并报告尚未完成验收。
+
+预览导出成功也可能仍是上一版缓存图。若预览内容或字节数与覆盖前相同，或与最新 RAW 不符，先等待几秒再只读导出。字节数仅作缓存线索，最终须核对实际图像与最新 RAW 一致，不能把旧预览当成终稿。
 
 按清单核对对象身份和数量、形状文字、连线两端 ID、锚点、箭头、标签和层序；再实际查看预览中的模块文字、端口、频率、标签遮挡和支路含义。不能用“编译成功”或“CLI 返回成功”代替这两步。
 
@@ -104,7 +108,7 @@ lark-cli whiteboard +export --whiteboard-token <board> --output-type preview --o
    lark-cli whiteboard +update --whiteboard-token <board> --input_format raw --source @native.json --overwrite --idempotent-token <10+字符唯一串> --as user
    ```
 
-5. **读回和看图。** 除新画板写入后的各项核对与 `2890007` 短暂延迟时的只读重试外，还要把读回的折线拐点与第 3 步算出的路径比较，再实际查看预览。
+5. **读回和看图。** 按新画板写入后的各项要求核对 RAW 和预览，遇到 `2890007` 或旧预览缓存时等待后只读重试。还要把读回的折线拐点与第 3 步算出的路径比较，再实际查看预览。
 
 走向与预期不符时，用当前编辑器版本已放行的局部操作（如 `move`、`anchors`，`path` 以白名单为准）修正，不为此再次整板覆盖。要退回上一版时依据留底的 RAW 重建，并以当时画板的最新状态为准。
 

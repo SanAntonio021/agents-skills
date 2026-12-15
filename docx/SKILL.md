@@ -429,6 +429,11 @@ MathType numbering fields and saved-object verification. A Word add-in alone doe
 usable background API. Use this route for MathType output; OMML and formula images are different
 formats. Respect a background-only request throughout, including when native Word refresh is unavailable.
 
+The common reference refresh supports ordinary `SEQ`/`REF` fields alongside non-nested embedded
+MathType OLE objects. It verifies their implicit `EMBED` fields without updating or rewriting the
+objects, previews or embedded files. Classic `MACROBUTTON MTPlaceRef` numbering with nested
+`SEQ MTEqn` remains unsupported by that helper. See the [numbering contract](references/numbering-references.md).
+
 ### Word-native equations (OMML)
 
 When creating or typesetting paragraphs containing OMML equations, converting LaTeX or plain-text formulas into editable Word equations, or diagnosing unexplained boxes or suspicious spacing characters in existing Word equations, read

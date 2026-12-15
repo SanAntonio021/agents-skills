@@ -314,6 +314,128 @@ def test_dependency_order_save_reopen_options_and_owned_cleanup(source):
     }
 
 
+def implicit_ole_field(start, *, floating=False):
+    field = FakeField("EMBED Equation.DSMT4", start, result="\x01")
+
+    def forbidden_update():
+        raise AssertionError("OLE fields must never be updated")
+
+    field.Update = forbidden_update
+    field.Type = 58
+    obj = SimpleNamespace(Type=7 if floating else 1,
+                          OLEFormat=SimpleNamespace(ProgID="Equation.DSMT4"))
+    field.Result.InlineShapes = Collection([] if floating else [obj])
+    field.Result.ShapeRange = Collection([obj] if floating else [])
+    return field
+
+
+def implicit_ole_descriptors(ranges):
+    expected = descriptors(ranges)
+    for item in expected:
+        if item["kind"] == "EMBED":
+            item["implicit_ole_progid"] = "Equation.DSMT4"
+    return expected
+
+
+@pytest.mark.parametrize("floating", [False, True])
+@pytest.mark.parametrize("instruction", [" EMBED   Equation.DSMT4 ", "\tEMBED Equation.DSMT4 \\s  "])
+def test_implicit_ole_is_verified_in_full_bijection_but_never_updated(source, floating, instruction):
+    objects = [implicit_ole_field(10, floating=floating), implicit_ole_field(30)]
+    ranges = {"main": FakeRange([objects[0], FakeField("SEQ Figure", 20),
+                                 objects[1], FakeField("REF FigureTarget", 40)])}
+    expected = implicit_ole_descriptors(ranges)
+    for field in objects:
+        field.Code.Text = instruction
+    result, app, _ = run(source, ranges=ranges, expected=expected)
+    assert result["ok"], result
+    assert all(field.updates == 0 for field in objects)
+    assert all(field.Result.Text == "\x01" for field in objects)
+    assert not any(event == "EMBED" for event in app.events)
+    assert result["persisted"]["save_reopen_verified"]
+
+
+@pytest.mark.parametrize("fault", ["extra_ordinary", "missing_ordinary", "reordered_ordinary",
+                                   "extra_embed", "missing_embed", "extra_explicit_embed"])
+def test_implicit_ole_does_not_hide_any_field_bijection_failure(source, fault):
+    fields = [implicit_ole_field(10), FakeField("SEQ Figure", 20),
+              FakeField("REF FigureTarget", 30)]
+    ranges = {"main": FakeRange(fields)}
+    expected = implicit_ole_descriptors(ranges)
+    if fault == "extra_ordinary":
+        fields.append(FakeField("DATE", 40))
+    elif fault == "missing_ordinary":
+        fields.pop()
+    elif fault == "reordered_ordinary":
+        fields[1].Code.Start, fields[2].Code.Start = 30, 20
+    elif fault == "extra_embed":
+        fields.append(implicit_ole_field(40))
+    elif fault == "extra_explicit_embed":
+        fields.append(FakeField("EMBED Equation.DSMT4", 40))
+    else:
+        fields.pop(0)
+    ranges["main"] = FakeRange(fields)
+    result, _, _ = run(source, ranges=ranges, expected=expected)
+    assert not result["ok"] and result["status"] == "FIELD_MAP_MISMATCH"
+
+
+@pytest.mark.parametrize("fault", ["progid", "unknown_switch", "extra_argument", "repeated_switch",
+                                   "field_type", "shape_type", "object_progid", "missing_object",
+                                   "duplicate_object", "linked_object"])
+def test_implicit_ole_verification_rejects_forged_or_ambiguous_embed(source, fault):
+    obj = implicit_ole_field(10)
+    ranges = {"main": FakeRange([obj, FakeField("SEQ Figure", 20)])}
+    expected = implicit_ole_descriptors(ranges)
+    if fault == "progid":
+        obj.Code.Text = "EMBED Equation.Other"
+    elif fault == "unknown_switch":
+        obj.Code.Text += " \\h"
+    elif fault == "extra_argument":
+        obj.Code.Text += " arbitrary"
+    elif fault == "repeated_switch":
+        obj.Code.Text += " \\s \\s"
+    elif fault == "field_type":
+        obj.Type = 3
+    elif fault == "shape_type":
+        obj.Result.InlineShapes.items[0].Type = 3
+    elif fault == "object_progid":
+        obj.Result.InlineShapes.items[0].OLEFormat.ProgID = "Equation.Other"
+    elif fault == "missing_object":
+        obj.Result.InlineShapes = Collection()
+    elif fault == "duplicate_object":
+        obj.Result.InlineShapes.items *= 2
+    else:
+        obj.Result.InlineShapes.items[0].Type = 2
+    result, _, _ = run(source, ranges=ranges, expected=expected)
+    assert not result["ok"] and result["status"] == "FIELD_MAP_MISMATCH"
+
+
+@pytest.mark.parametrize("fault", ["instruction", "progid", "locked", "parent", "kind"])
+def test_invalid_implicit_ole_descriptor_is_rejected(source, fault):
+    ranges = {"main": FakeRange([implicit_ole_field(10), FakeField("SEQ Figure", 20)])}
+    expected = implicit_ole_descriptors(ranges)
+    descriptor = expected[0]
+    if fault == "instruction":
+        descriptor["instruction"] += " \\s"
+    elif fault == "progid":
+        descriptor["implicit_ole_progid"] = "Equation Other"
+    elif fault == "locked":
+        descriptor["locked"] = True
+    elif fault == "parent":
+        descriptor.update(parent_ordinal=0, parent_phase="result")
+    else:
+        descriptor["kind"] = "SEQ"
+    result, _, _ = run(source, ranges=ranges, expected=expected)
+    assert not result["ok"] and result["status"] == "FIELD_MAP_MISMATCH"
+
+
+def test_classic_mathtype_nested_numbering_remains_rejected(source):
+    nested = FakeField("SEQ MTEqn", 20)
+    outer = FakeField("MACROBUTTON MTPlaceRef \x13SEQ MTEqn\x14 1\x15", 10, nested=True)
+    ranges = {"main": FakeRange([implicit_ole_field(1), outer, nested])}
+    result, _, _ = run(source, ranges=ranges, expected=implicit_ole_descriptors(ranges))
+    assert not result["ok"] and result["status"] == "UNSUPPORTED_NESTED_FIELD"
+
+
 def test_direct_toc_pageref_children_are_bound_and_updated(source):
     toc = FakeField('TOC \\o "1-3" \\h', 1, result="Heading 5")
     page = FakeField("PAGEREF _Toc1 \\h", 10, target="6", parent=toc, parent_phase="result")

@@ -268,10 +268,18 @@ def _expected_map(expected: list[dict], aliases: dict[str, str]) -> dict:
         kind, locked = descriptor["kind"], descriptor["locked"]
         parent_ordinal = descriptor.get("parent_ordinal")
         parent_phase = descriptor.get("parent_phase")
+        implicit_ole = descriptor.get("implicit_ole_progid")
         if (story not in aliases or type(ordinal) is not int or ordinal < 0
                 or type(locked) is not bool or not instruction
                 or instruction.split()[0].upper() != kind):
             raise EvaluationFailure("FIELD_MAP_MISMATCH", f"invalid expected descriptor: {descriptor!r}")
+        if implicit_ole is not None and (
+            not isinstance(implicit_ole, str)
+            or re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*', implicit_ole) is None
+            or instruction != f"EMBED {implicit_ole}" or kind != "EMBED"
+            or locked or parent_ordinal is not None or parent_phase is not None
+        ):
+            raise EvaluationFailure("FIELD_MAP_MISMATCH", f"invalid implicit OLE descriptor: {descriptor!r}")
         if parent_ordinal is None:
             if parent_phase is not None:
                 raise EvaluationFailure("UNSUPPORTED_NESTED_FIELD", f"invalid nested parent: {descriptor!r}")
@@ -281,12 +289,12 @@ def _expected_map(expected: list[dict], aliases: dict[str, str]) -> dict:
         group = groups.setdefault(story, {})
         if ordinal in group:
             raise EvaluationFailure("FIELD_MAP_MISMATCH", f"duplicate expected ordinal: {story}/{ordinal}")
-        group[ordinal] = (instruction, kind, locked, parent_ordinal, parent_phase)
+        group[ordinal] = (instruction, kind, locked, parent_ordinal, parent_phase, implicit_ole)
     canonical: dict[str, dict] = {}
     for story, group in groups.items():
         if sorted(group) != list(range(len(group))):
             raise EvaluationFailure("FIELD_MAP_MISMATCH", f"non-contiguous expected ordinals: {story}")
-        for ordinal, (_instruction, kind, _locked, parent_ordinal, parent_phase) in group.items():
+        for ordinal, (_instruction, kind, _locked, parent_ordinal, parent_phase, _implicit_ole) in group.items():
             if parent_ordinal is None:
                 continue
             parent = group.get(parent_ordinal)
@@ -303,17 +311,38 @@ def _expected_map(expected: list[dict], aliases: dict[str, str]) -> dict:
             raise EvaluationFailure("FIELD_MAP_MISMATCH", f"inconsistent alias inventory: {story}")
         canonical[key] = group
     return {
-        (story, ordinal, instruction): (kind, locked, parent_ordinal, parent_phase)
+        (story, ordinal, instruction): (kind, locked, parent_ordinal, parent_phase, implicit_ole)
         for story, group in canonical.items()
-        for ordinal, (instruction, kind, locked, parent_ordinal, parent_phase) in group.items()
+        for ordinal, (instruction, kind, locked, parent_ordinal, parent_phase, implicit_ole) in group.items()
     }
+
+
+def _implicit_ole_instruction(field: Any, instruction: str, progid: str) -> str:
+    """Verify the object independently before accepting Word's optional EMBED switch."""
+    if re.fullmatch(r'EMBED ' + re.escape(progid) + r'(?: \\s)?', instruction) is None:
+        raise EvaluationFailure("FIELD_MAP_MISMATCH", "implicit OLE instruction differs from OOXML")
+    try:
+        if int(field.Type) != 58:  # wdFieldEmbed
+            raise ValueError("field is not wdFieldEmbed")
+        shapes = _items(field.Result.InlineShapes)
+        if shapes:
+            valid = len(shapes) == 1 and int(shapes[0].Type) == 1  # wdInlineShapeEmbeddedOLEObject
+        else:
+            shapes = _items(field.Result.ShapeRange)
+            valid = len(shapes) == 1 and int(shapes[0].Type) == 7  # msoEmbeddedOLEObject
+        if not valid or shapes[0].OLEFormat.ProgID != progid:
+            raise ValueError("embedded object type or ProgID differs from OOXML")
+    except Exception as exc:
+        raise EvaluationFailure("FIELD_MAP_MISMATCH", f"implicit OLE object verification failed: {exc}") from exc
+    return f"EMBED {progid}"
 
 
 def _bind(document: Any, expected: list[dict], stories: list[dict]) -> dict:
     ranges, aliases = _locate(document, stories)
     wanted = _expected_map(expected, aliases)
     children_by_parent: dict[tuple, list[tuple]] = {}
-    for key, (_kind, _locked, parent_ordinal, _parent_phase) in wanted.items():
+    by_position = {(key[0], key[1]): value for key, value in wanted.items()}
+    for key, (_kind, _locked, parent_ordinal, _parent_phase, _implicit_ole) in wanted.items():
         if parent_ordinal is None:
             continue
         parent_key = next(
@@ -335,12 +364,15 @@ def _bind(document: Any, expected: list[dict], stories: list[dict]) -> dict:
         if len({start for start, _, _ in ordered}) != len(ordered):
             raise EvaluationFailure("FIELD_MAP_MISMATCH", f"ambiguous field positions in {story}")
         for ordinal, (_, field, instruction) in enumerate(ordered):
+            descriptor = by_position.get((story, ordinal))
+            if descriptor is not None and descriptor[4] is not None:
+                instruction = _implicit_ole_instruction(field, instruction, descriptor[4])
             actual[(story, ordinal, instruction)] = field
     if actual.keys() != wanted.keys():
         missing, extra = sorted(wanted.keys() - actual.keys()), sorted(actual.keys() - wanted.keys())
         raise EvaluationFailure("FIELD_MAP_MISMATCH", f"field bijection failed; missing={missing!r}; extra={extra!r}")
     for key, field in actual.items():
-        kind, locked, _parent_ordinal, _parent_phase = wanted[key]
+        kind, locked, _parent_ordinal, _parent_phase, _implicit_ole = wanted[key]
         code_fields = _items(field.Code.Fields)
         result_fields = _items(field.Result.Fields)
         expected_children = children_by_parent.get(key, [])

@@ -27,6 +27,8 @@ MC = '{http://schemas.openxmlformats.org/markup-compatibility/2006}'
 R = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
 WP = '{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}'
 V = '{urn:schemas-microsoft-com:vml}'
+O = '{urn:schemas-microsoft-com:office:office}'
+OLE_PROGID = re.compile(r'[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*\Z')
 INTERNAL = {'SEQ', 'STYLEREF', 'REF', 'PAGEREF'}
 HEADER_FOOTER_PAGE_FIELDS = {'PAGE', 'NUMPAGES', 'SECTIONPAGES'}
 NOTE_SEPARATORS = {'separator', 'continuationSeparator'}
@@ -131,6 +133,8 @@ class Field:
     parent: object = None
     parent_phase: str | None = None
     unsafe_result: bool = False
+    implicit_ole_progid: str | None = None
+    twins: list = field(default_factory=list)
 
     @property
     def instruction(self):
@@ -153,10 +157,13 @@ class Field:
         return self.start.get(W + 'fldLock', 'false') not in {'0', 'false', 'off'}
 
     def descriptor(self):
-        return dict(story=self.story, ordinal=self.ordinal, instruction=self.instruction,
+        result = dict(story=self.story, ordinal=self.ordinal, instruction=self.instruction,
                     kind=self.kind, locked=self.locked,
                     parent_ordinal=self.parent.ordinal if self.parent is not None else None,
                     parent_phase=self.parent_phase)
+        if self.implicit_ole_progid is not None:
+            result['implicit_ole_progid'] = self.implicit_ole_progid
+        return result
 
 
 def _parse_note_id(node):
@@ -217,6 +224,52 @@ def parse_fields(story):
             return
         if node.tag == W + 'rPr':
             return
+        if node.tag == MC + 'AlternateContent' and next(node.iter(O + 'OLEObject'), None) is not None:
+            choices = node.findall(MC + 'Choice')
+            branches = [*choices, *node.findall(MC + 'Fallback')]
+            if not choices:
+                raise ValueError(f'OLE AlternateContent has no Choice in {story.id}')
+            # A branch selected by another Word version must expose the same fields.
+            # Text boxes retain their separate story/twin checks in Inventory.
+            inventories = [parse_fields(Story(story.id, story.part, branch, story.locator))
+                           for branch in branches]
+            descriptions = [[(f.descriptor(), f.nested, f.unsafe_result) for f in fs]
+                            for fs in inventories]
+            if any(other != descriptions[0] for other in descriptions[1:]):
+                raise ValueError(f'OLE AlternateContent field mismatch in {story.id}')
+            offset = len(fields)
+            for child in choices[0]:
+                visit(child)
+            selected = fields[offset:]
+            if len(selected) == len(inventories[0]):
+                for index, item in enumerate(selected):
+                    for other in inventories[1:]:
+                        item.twins.extend([other[index], *other[index].twins])
+            elif not (stack and stack[-1].kind in {'EMBED', 'LINK'}
+                      and stack[-1].phase == 'result' and not selected
+                      and all(f.implicit_ole_progid for f in inventories[0])):
+                raise ValueError(f'Unsupported OLE AlternateContent field boundary in {story.id}')
+            return
+        if node.tag == W + 'object':
+            objects = list(node.iter(O + 'OLEObject'))
+            if objects:
+                if stack:
+                    # An explicit EMBED/LINK already accounts for its result object.
+                    # Other containers need a specialized nested-field workflow.
+                    if stack[-1].phase != 'result' or stack[-1].kind not in {'EMBED', 'LINK'}:
+                        raise ValueError(f'Unsupported nested OLE object in {story.id}')
+                    stack[-1].unsafe_result = True
+                    return
+                if len(objects) != 1 or objects[0].getparent() is not node:
+                    raise ValueError(f'Ambiguous OLE object in {story.id}')
+                obj = objects[0]
+                progid = obj.get('ProgID', '')
+                if obj.get('Type') != 'Embed' or not OLE_PROGID.fullmatch(progid):
+                    raise ValueError(f'Unsupported implicit OLE Type/ProgID in {story.id}')
+                fields.append(Field(story.id, len(fields), node, [f'EMBED {progid}'],
+                                    end=node, phase='result', unsafe_result=True,
+                                    implicit_ole_progid=progid))
+                return
         if node.tag == W + 'fldSimple':
             item = Field(story.id, len(fields), node, [node.get(W + 'instr', '')],
                          simple=True, phase='result', parent=stack[-1] if stack else None,
@@ -283,13 +336,16 @@ class Inventory:
         for story in self.stories:
             fs = parse_fields(story)
             self.fields.extend(fs)
+            for item in fs:
+                if item.twins:
+                    self.twins.setdefault(item.key, []).extend(item.twins)
             for twin in story.twins:
                 other = parse_fields(Story(story.id, story.part, twin, story.locator))
                 if [f.key for f in fs] != [f.key for f in other]:
                     self.issues.append(f'AlternateContent field mismatch in {story.id}')
                 else:
                     for a, b in zip(fs, other):
-                        self.twins.setdefault(a.key, []).append(b)
+                        self.twins.setdefault(a.key, []).extend([b, *b.twins])
                         if b.kind in INTERNAL and (
                             b.locked or b.nested or b.unsafe_result or
                             (b.parent is not None and not self._supported_toc_page_ref(b))

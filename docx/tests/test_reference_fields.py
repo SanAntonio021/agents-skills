@@ -210,6 +210,249 @@ def existing_package(*, simple=False, rich=False):
     return package(document)
 
 
+def ole_object(parent, *, progid="Equation.DSMT4", type_="Embed"):
+    """Small synthetic OOXML object, never a real equation or an Office launch."""
+    obj = etree.SubElement(etree.SubElement(parent, W + "r"), W + "object")
+    shape = etree.SubElement(obj, V + "shape", id="SyntheticShape")
+    etree.SubElement(shape, V + "imagedata", title="Synthetic preview")
+    etree.SubElement(obj, refs.O + "OLEObject", Type=type_, ProgID=progid,
+                     ShapeID="SyntheticShape")
+    return obj
+
+
+def ole_reference_package():
+    document = Document()
+    ole_object(document.add_paragraph()._p)
+    bookmarked_field(document.add_paragraph("Figure ")._p)
+    ole_object(document.add_table(rows=1, cols=1).cell(0, 0).paragraphs[0]._p)
+    field(document.add_paragraph("See Figure ")._p, "REF ExistingFigure", "999")
+    ole_object(document.sections[0].header.paragraphs[0]._p)
+    ole_object(document.sections[0].footer.paragraphs[0]._p)
+    document.add_picture(io.BytesIO(PNG))
+    pkg = package(document)
+    pkg.entries["word/embeddings/synthetic.bin"] = b"Synthetic OLE test payload"
+    pkg.infos.append(zipfile.ZipInfo("word/embeddings/synthetic.bin"))
+    return pkg
+
+
+def test_implicit_ole_inventory_keeps_body_table_and_header_footer_ordinals():
+    inventory = refs.Inventory(ole_reference_package())
+    inventory.require_safe()
+    main = [f for f in inventory.fields if f.story == "main"]
+    assert [(f.ordinal, f.kind) for f in main] == [(0, "EMBED"), (1, "SEQ"),
+                                                 (2, "EMBED"), (3, "REF")]
+    objects = [f for f in inventory.fields if f.kind == "EMBED"]
+    assert len(objects) == 4
+    assert {f.story.split(":")[0] for f in objects} == {"main", "header", "footer"}
+    assert all(f.implicit_ole_progid == "Equation.DSMT4" and f.unsafe_result for f in objects)
+    assert all(f.descriptor()["implicit_ole_progid"] == "Equation.DSMT4" for f in objects)
+
+
+@pytest.mark.parametrize("simple", [False, True])
+@pytest.mark.parametrize("alternate", [False, True])
+def test_explicit_embed_result_object_is_counted_once(simple, alternate):
+    document = Document()
+    paragraph = document.add_paragraph()._p
+    begin = field(paragraph, "EMBED Equation.DSMT4", "", simple=simple)
+    if simple:
+        obj = ole_object(begin)
+    else:
+        obj = ole_object(paragraph)
+        # Move the object run before the explicit field's closing run.
+        paragraph[-2].addprevious(obj.getparent())
+    if alternate:
+        run = obj.getparent()
+        container = etree.Element(MC + "AlternateContent")
+        run.addprevious(container)
+        choice = etree.SubElement(container, MC + "Choice", Requires="v")
+        choice.append(run)
+        fallback = etree.SubElement(container, MC + "Fallback")
+        fallback.append(copy.deepcopy(run))
+    field(document.add_paragraph()._p, "SEQ Figure")
+    inventory = refs.Inventory(package(document))
+    inventory.require_safe()
+    assert [f.kind for f in inventory.fields] == ["EMBED", "SEQ"]
+    assert inventory.fields[0].implicit_ole_progid is None
+    assert inventory.fields[0].unsafe_result
+
+
+@pytest.mark.parametrize("fault", ["link", "missing_progid", "invalid_progid", "multiple", "indirect"])
+def test_unsupported_implicit_ole_is_not_silently_ignored(fault):
+    document = Document()
+    obj = ole_object(document.add_paragraph()._p)
+    embedded = obj.find(refs.O + "OLEObject")
+    if fault == "link":
+        embedded.set("Type", "Link")
+    elif fault == "missing_progid":
+        embedded.attrib.pop("ProgID")
+    elif fault == "invalid_progid":
+        embedded.set("ProgID", "Equation DSMT4")
+    elif fault == "multiple":
+        obj.append(copy.deepcopy(embedded))
+    else:
+        embedded.getparent().remove(embedded)
+        etree.SubElement(obj, V + "shape").append(embedded)
+    with pytest.raises(ValueError, match="OLE"):
+        refs.Inventory(package(document))
+
+
+@pytest.mark.parametrize("simple", [False, True])
+def test_ole_inside_numbering_field_is_rejected(simple):
+    document = Document()
+    paragraph = document.add_paragraph()._p
+    begin = field(paragraph, "SEQ Equation", simple=simple)
+    if simple:
+        ole_object(begin)
+    else:
+        obj = ole_object(paragraph)
+        paragraph[-2].addprevious(obj.getparent())
+    with pytest.raises(ValueError, match="nested OLE"):
+        refs.Inventory(package(document))
+
+
+@pytest.mark.parametrize("mismatch", [False, True])
+def test_ole_alternatecontent_counts_one_representation_or_rejects_mismatch(mismatch):
+    document = Document()
+    paragraph = document.add_paragraph()._p
+    alternate = etree.SubElement(paragraph, MC + "AlternateContent")
+    choice = etree.SubElement(alternate, MC + "Choice", Requires="v")
+    ole_object(choice)
+    fallback = etree.SubElement(alternate, MC + "Fallback")
+    ole_object(fallback, progid="Equation.Other" if mismatch else "Equation.DSMT4")
+    field(document.add_paragraph()._p, "SEQ Figure")
+    if mismatch:
+        with pytest.raises(ValueError, match="AlternateContent field mismatch"):
+            refs.Inventory(package(document))
+    else:
+        inventory = refs.Inventory(package(document))
+        inventory.require_safe()
+        assert [f.kind for f in inventory.fields] == ["EMBED", "SEQ"]
+
+
+def test_implicit_ole_transplant_and_complete_refresh_keep_objects_and_other_parts(tmp_path):
+    baseline = ole_reference_package()
+    source, output = tmp_path / "source.docx", tmp_path / "refreshed.docx"
+    persisted(baseline, source)
+    original = source.read_bytes()
+    objects = {part: [etree.tostring(o) for o in refs.xml(data).iter(W + "object")]
+               for part, data in baseline.entries.items()
+               if part.startswith("word/") and part.endswith(".xml")}
+
+    def evaluator(eval_source, destination, descriptors, stories, **kwargs):
+        assert sum(d.get("implicit_ole_progid") == "Equation.DSMT4" for d in descriptors) == 4
+        persisted(evaluated_results(refs.guard.DocxPackage.from_path(eval_source), "2"), destination)
+        return {"ok": True, "status": "PASS", "engine": "synthetic"}
+
+    result = refs.finalize(source, output, evaluator=evaluator,
+                           native_checker=lambda *args, **kwargs: {"ok": True, "status": "PASS"})
+    assert result["ok"], result
+    assert source.read_bytes() == original
+    candidate = refs.guard.DocxPackage.from_path(output)
+    assert refs.check_files(source, output)["ok"]
+    for part, before in objects.items():
+        assert [etree.tostring(o) for o in refs.xml(candidate.entries[part]).iter(W + "object")] == before
+    inventory = refs.Inventory(baseline)
+    target_stories = {f.story for f in inventory.fields if f.kind in refs.INTERNAL}
+    target_parts = {s.part for s in inventory.stories if s.id in target_stories}
+    for part in baseline.entries:
+        if part not in target_parts:
+            assert candidate.entries[part] == baseline.entries[part]
+    assert [f.text for f in refs.Inventory(candidate).fields if f.kind in refs.INTERNAL] == ["2", "2"]
+
+
+@pytest.mark.parametrize("mutation", ["object", "preview", "embedding", "media", "prose", "dirty"])
+def test_implicit_ole_does_not_widen_permitted_writeback(mutation):
+    baseline = ole_reference_package()
+    candidate, _ = refs.transplant(baseline, evaluated_results(baseline, "2"))
+    root = root_of(candidate)
+    obj = next(root.iter(W + "object"))
+    if mutation == "object":
+        obj.find(refs.O + "OLEObject").set("ProgID", "Equation.Other")
+    elif mutation == "preview":
+        next(obj.iter(V + "imagedata")).set("title", "Changed")
+    elif mutation == "embedding":
+        candidate.entries["word/embeddings/synthetic.bin"] += b"changed"
+    elif mutation == "media":
+        part = next(p for p in candidate.entries if p.startswith("word/media/"))
+        candidate.entries[part] += b"changed"
+    elif mutation == "prose":
+        text_run(root.find(W + "body").find(W + "p"), "Unapproved prose")
+    else:
+        obj.set(W + "dirty", "false")
+    if mutation not in {"embedding", "media"}:
+        candidate = with_root(candidate, root)
+    with pytest.raises(ValueError):
+        refs.check_delta(baseline, candidate)
+
+
+def test_classic_mathtype_numbering_stays_unsupported_with_implicit_object():
+    document = Document()
+    ole_object(document.add_paragraph()._p)
+    paragraph = document.add_paragraph()._p
+    outer = field(paragraph, "MACROBUTTON MTPlaceRef", "(1)", simple=True)
+    field(outer, "SEQ MTEqn \\h", "1")
+    inventory = refs.Inventory(package(document))
+    with pytest.raises(ValueError, match="nested"):
+        inventory.require_safe()
+
+
+def test_ole_alternatecontent_refreshes_number_fields_in_all_matching_branches():
+    document = Document()
+    paragraph = document.add_paragraph()._p
+    alternate = etree.SubElement(paragraph, MC + "AlternateContent")
+    for tag in ("Choice", "Choice", "Fallback"):
+        branch = etree.SubElement(alternate, MC + tag)
+        if tag == "Choice":
+            branch.set("Requires", "v")
+        ole_object(branch)
+        field(branch, "SEQ Figure", "999")
+    baseline = package(document)
+    candidate, results = refs.transplant(baseline, evaluated_results(baseline, "2"))
+    assert [row["result"] for row in results] == ["2"]
+    assert [f.kind for f in refs.Inventory(candidate).fields] == ["EMBED", "SEQ"]
+    branches = next(root_of(candidate).iter(MC + "AlternateContent"))
+    assert ["".join(branch.itertext(W + "t")) for branch in branches] == ["2", "2", "2"]
+    refs.check_delta(baseline, candidate)
+
+
+def test_ole_alternatecontent_rejects_different_result_structure():
+    document = Document()
+    alternate = etree.SubElement(document.add_paragraph()._p, MC + "AlternateContent")
+    for tag in ("Choice", "Fallback"):
+        branch = etree.SubElement(alternate, MC + tag)
+        ole_object(branch)
+        field(branch, "SEQ Figure")
+        if tag == "Fallback":
+            next(branch.iter(W + "t")).addnext(etree.Element(W + "drawing"))
+    with pytest.raises(ValueError, match="AlternateContent field mismatch"):
+        refs.Inventory(package(document))
+
+
+@pytest.mark.parametrize("fault", ["no_choice", "missing_object", "extra_ordinary", "field_boundary"])
+def test_ole_alternatecontent_ambiguous_inventory_is_rejected(fault):
+    document = Document()
+    paragraph = document.add_paragraph()._p
+    alternate = etree.SubElement(paragraph, MC + "AlternateContent")
+    choice = etree.SubElement(alternate, MC + "Choice", Requires="v")
+    ole_object(choice)
+    fallback = etree.SubElement(alternate, MC + "Fallback")
+    ole_object(fallback)
+    if fault == "no_choice":
+        alternate.remove(choice)
+    elif fault == "missing_object":
+        fallback.clear()
+    elif fault == "extra_ordinary":
+        field(fallback, "DATE")
+    else:
+        for branch in (choice, fallback):
+            field(branch, "SEQ Figure")
+            branch.remove(branch[-1])
+        end = etree.SubElement(etree.SubElement(paragraph, W + "r"), W + "fldChar")
+        end.set(W + "fldCharType", "end")
+    with pytest.raises(ValueError, match="AlternateContent|Unclosed field"):
+        refs.Inventory(package(document))
+
+
 @pytest.mark.parametrize("labels", [("Figure", "Table", "Equation"), ("\u56fe", "\u8868", "\u5f0f")])
 def test_full_builds_separate_sequences_and_forward_references(labels):
     figure_label, table_label, eq_label = labels

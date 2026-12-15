@@ -16,6 +16,10 @@ publication to installed skills. Missing commands leave finalization unfinished,
 - Cover body paragraphs and tables, headers/footers, footnotes/endnotes and text boxes. Do not
   evaluate external links or unrelated fields.
 
+Ordinary `SEQ`/`REF` fields can coexist with embedded MathType (`Equation.DSMT4`) and other
+non-nested `<w:object>` OLE objects. The common refresh helper counts these objects as Word's
+implicit `EMBED` fields, verifies them, and leaves their contents and previews unchanged.
+
 Classic MathType numbering has nested `SEQ MTEqn` fields inside `MACROBUTTON MTPlaceRef` and is not
 supported by the common native refresh helper below. Use the [MathType background workflow](mathtype-background.md)
 for its construction and specialized checks. Preserve this structure rather than flattening it to
@@ -115,6 +119,29 @@ the expected `PAGEREF` children one-to-one. For text boxes in `mc:AlternateConte
 as canonical and apply the same result to its `mc:Fallback` twin; Word exposes that story once, so do
 not count the twin as unmatched. Count differences, instruction mismatches, ambiguous parent/child
 mapping, unmapped fields or unsupported result structures abort the entire transplant.
+
+Word also exposes a standalone `<w:object><o:OLEObject Type="Embed" ProgID="..."/></w:object>`
+as an implicit `EMBED <ProgID>` field. Include it in the OOXML ordinal at its document position,
+including inside tables and supported stories. An object already inside an explicit `EMBED` or
+`LINK` field result does not add another OOXML field. If Word exposes additional fields for that
+structure, the full comparison still fails with `FIELD_MAP_MISMATCH`.
+
+For an implicit object, accept Word's extra whitespace and optional single `\s` switch only after
+checking its exact ProgID, `wdFieldEmbed` field type, and one actual embedded OLE object in the
+result. Check the result object's ProgID independently. Unknown switches, extra arguments, linked
+objects, missing objects and mismatched types fail. Do not discard `EMBED` fields from either
+inventory. Ordinary fields still require the same complete story/ordinal/instruction match.
+
+For OLE objects in `mc:AlternateContent`, all Choice/Fallback branches must have matching field
+instructions, nesting and result structure. Count one branch and copy permitted number-result
+changes to its equivalent branches. Ambiguous branches or field boundaries fail. An implicit
+`Type="Link"` object is unsupported because its link instruction cannot be reconstructed from
+ProgID alone.
+
+Never call `.Update()` on an OLE field, activate its editor, or copy its saved Word representation
+into the output. Keep the original `<w:object>` XML, embedded binary, preview images and
+relationships. This support does not extend to the classic nested MathType numbering described
+above.
 
 Word may fill an empty `PAGE`, `NUMPAGES` or `SECTIONPAGES` cache in a header or footer on open.
 Allow this only if the field is unlocked, has no parent or child fields and has a plain text result

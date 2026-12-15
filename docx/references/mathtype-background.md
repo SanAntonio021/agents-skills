@@ -92,6 +92,12 @@ MathType WMF 在部分兼容渲染器或 PIL WMF 读取器中会出现字形变�
 
 ## MathType 编号与引用
 
+普通 `SEQ` 编号和 `REF` 交叉引用可以与独立的 MathType `Equation.DSMT4` 等嵌入式 OLE 对象共存。这类 `<w:object>` 没有包在其他字段中时，Word 仍会把它列为一个隐式 `EMBED` 字段。[通用编号工具](numbering-references.md)的 `reference_fields.py refresh` 会按文档顺序清点它，并核对 Word 字段类型、对象 ProgID 和实际嵌入对象。工具只更新普通编号与引用，不更新、激活或重写 OLE 对象，也不替换预览图和嵌入文件。
+
+正文、表格及工具支持的页眉、页脚等区域遵循同一规则。`mc:AlternateContent` 的各个 Choice/Fallback 分支必须有一致的字段和结果结构，清点时只算一份。已经包在显式 `EMBED` 或 `LINK` 字段结果中的对象不重复清点；Word 若额外列出字段，仍会拒绝刷新。隐式链接对象、含糊的分支、对象类型或数量不符，以及任何多余、缺失、错序的字段都不会被忽略。Word 为 `EMBED` 添加的不同空白或单个 `\s` 开关，仅在实际对象核对一致后才接受。
+
+这种支持与下面的经典 MathType 嵌套编号不同，不能用来刷新 `MACROBUTTON MTPlaceRef` 内的 `SEQ MTEqn`。
+
 读取模板的实际字段和文档 MathType 属性，不仅看显示出的括号。简单连续编号的已验证结构是外层 `MACROBUTTON MTPlaceRef` 的指令部分中包含隐藏序列递增与当前序列值：
 
 ```text

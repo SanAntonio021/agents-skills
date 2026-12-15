@@ -9,9 +9,9 @@ library readback passes.
 
 The module does not capture, return, log or store school passwords, browser
 passwords, cookies or authorization headers, and does not copy browser profiles.
-In explicit existing mode, sessions stay inside the running Edge. The default managed profile is separate from the daily Edge. A short-lived Broker task token
-is kept in Windows Credential Manager to resume the same task; it is not a
-publisher login token.
+By default, the module reuses the running Edge session in a new background tab.
+Windows Credential Manager holds a short-lived Broker task token to resume the
+same task. This token does not grant access to the publisher.
 
 Run through the PowerShell wrapper:
 
@@ -63,20 +63,23 @@ Exit code 0 means completion, 2 means unfinished, and 1 means an input or depend
 
 ## Browser execution contract
 
-The default is the dedicated managed Edge profile, separate from the daily
-Edge session. Its CDP port is `9222`, and the Edge HTTP Broker uses
-`127.0.0.1:3458`. Explicit `existing` mode uses the daily Edge and Broker
-`127.0.0.1:3456`. Chrome uses Broker `127.0.0.1:3457`. The default preflight command is:
+The module passes `--mode existing` by default. The daily Edge must be running
+with remote debugging enabled. The Broker at `127.0.0.1:3456` discovers the
+CDP port from `DevToolsActivePort`. The module runs the following preflight.
 
 ```powershell
-node <web-access>\scripts\check-deps.mjs --browser edge --json
+node <web-access>\scripts\check-deps.mjs --browser edge --mode existing --json
 ```
 
-Require `ready:true`, the managed Edge identity and a passed control probe before
-creating a task. Use `--mode existing` only when the task explicitly requires the
-currently running daily Edge, whose CDP endpoint is discovered from
-`DevToolsActivePort`. An HTTP `/json/version` 404 alone does not mean CDP is
-unavailable: `web-access` verifies the WebSocket and background-tab control.
+For isolation, set `PAPER_DOWNLOAD_BROWSER_MODE=managed`. The module then
+passes `--mode managed` to use a separate Edge profile, CDP port `9222` and
+Broker `127.0.0.1:3458`. Neither mode falls back to the other. Chrome uses
+Broker `127.0.0.1:3457` and is outside this Edge-only module.
+
+Before creating a task, require `ready:true`, the requested Edge mode in
+`browserMode`, the correct browser identity and a passed control probe.
+An HTTP `/json/version` 404 alone does not mean CDP is unavailable.
+`web-access` verifies the WebSocket and background-tab control.
 This module never launches, repairs or reconnects a browser itself.
 
 Each session has its own Broker task, token and new background tab. This module

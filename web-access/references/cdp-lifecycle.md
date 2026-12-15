@@ -1,35 +1,37 @@
-# 受管浏览器生命周期与任务隔离
+# 浏览器生命周期与任务隔离
 
 先读 [CDP 文档入口](cdp-api.md)。本页处理浏览器启动、恢复、并行对话、登录交接与收尾；端点字段见 [协议参考](cdp-protocol.md)，页面动作见 [交互参考](cdp-interaction.md)。
 
 ## 启动与浏览器选择
 
-CDP 路径需要 Node.js 22+。Windows 默认使用 `managed`，连接本技能专用的 Edge Profile；只有任务明确要求复用日常 Edge 时才选择 `existing`，其 CDP 端口从 `DevToolsActivePort` 动态发现。`existing` 不作为 managed 的故障回退。在默认 `managed` 模式下遇到登录页且无可用自动凭据需要停下汇报时，须明确写清“受管专用 Edge 未登录”（不笼统写“当前可用浏览器未登录”），并提示用户若已在日常 Edge 登录，可明确授权改用 `--mode existing` 复用该登录态（只读任务保持只读）。
+CDP 路径需要 Node.js 22+。Windows 默认用 `existing` 连接已开启远程调试的日常 Edge，直接复用目标站点的已有登录状态。需要隔离时才选择 `managed`。连接失败或站点要求登录时，不自动切换模式。
 
 以下示例使用已核实的技能目录；若宿主没有提供 `CLAUDE_SKILL_DIR`，将其替换为实际技能路径，不把变量名当作已展开路径。
 
 ```bash
-# 默认：连接本技能的 managed Edge Profile 并检查后台控制能力
+# 默认连接日常 Edge 并检查后台控制能力
 node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser edge --json
 # 只读查看默认模式状态，跳过创建后台标签的控制探针
 node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser edge --status-only --no-probe --json
-# 仅在明确要求复用日常 Edge 时选择 existing
-node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser edge --mode existing --json
+# 需要独立的浏览器配置时选择 managed
+node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser edge --mode managed --json
 ```
 
 - `exit 0`：使用返回的 `proxyUrl`，核对 `protocolVersion: 2` 和所需能力后继续。
 - `exit 2`：生产配置或端口覆盖冲突，按输出处理，不以备用端口绕过。
 - `exit 1`：按具体原因恢复。existing 模式保留 `cdp_unreachable`、`tab_create_failed`、`action_timeout`、`proxy_version_mismatch`、`control_probe_failed` 和 `task_capacity_reached` 等状态；不得报告成学校权限问题。
 
-所有生产副本读取 `%LOCALAPPDATA%\web-access\config.env`，缺失时由普通启动路径原子创建；`--status-only` 不创建或迁移配置。Windows 默认模式为 `managed`；设置 `WEB_ACCESS_BROWSER_MODE=existing` 或传入 `--mode existing` 可显式复用日常 Edge。
+所有生产副本读取 `%LOCALAPPDATA%\web-access\config.env`，缺失时由普通启动路径原子创建；`--status-only` 不创建或迁移配置。命令行 `--mode` 优先于配置文件中的 `WEB_ACCESS_BROWSER_MODE`。两者都未指定时使用 `existing`。已有的 `WEB_ACCESS_BROWSER_MODE=managed` 会保留，单次改用日常 Edge 可传 `--mode existing`。
 
-`managed` 使用 `%LOCALAPPDATA%\web-access\managed-edge-profile` 的独立实例、CDP 端口 `9222` 和 Broker `3458`；`existing` 使用当前 Edge、Broker `3456`，CDP 端口从 `DevToolsActivePort` 动态读取。Chrome Broker 使用 `3457`。每个任务默认在后台创建自有 tab，不修改日常 Edge 页面。只有用户明确要求使用已开的页面时，才按网站主机名或标题筛选并核对后认领；缺少这类线索时先询问。来源可证明为本 task 创建的页面和 popup 可在收尾时关闭；认领页面及其派生 popup 只能释放和断开 session。
+`existing` 使用日常 Edge 和 Broker `3456`，CDP 端口从 `DevToolsActivePort` 动态读取。`managed` 使用独立目录 `%LOCALAPPDATA%\web-access\managed-edge-profile`、CDP 端口 `9222` 和 Broker `3458`。Chrome Broker 使用 `3457`。每个任务默认在后台新建自己的标签页，不修改用户原有页面。只有用户明确要求使用已开的页面时，才按网站主机名或标题筛选并核对后认领；缺少这类线索时先询问。来源可证明为本 task 创建的页面和 popup 可在收尾时关闭；认领页面及其派生 popup 只能释放和断开 session。
 
-Windows 生产模式下，`check-deps.mjs` 启动 Broker 及受管 Edge 时直接调用系统独立进程接口（`Win32_Process.Create`），使代理进程与受管浏览器脱离调用方终端的进程树回收（Windows Job Object），按需拉起后持续保活；Broker 通过 `--log-file` 将日志追加写入原有临时日志文件，受管 Edge 直接独立拉起并由既有端点检查验证（不再继承父进程日志句柄）。独立拉起失败时直接返回明确错误，不静默回退到会在命令结束时被回收的普通子进程；只有在特殊环境禁用该系统接口时，才需改用宿主支持的常驻后台进程入口运行 `node "<web-access技能目录>/scripts/cdp-proxy.mjs" --browser edge --broker-profile-mode existing` 保活。隔离测试模式（`WEB_ACCESS_TEST_MODE=1`）与非 Windows 环境继续使用普通子进程以便测试回收。
+在 Windows 生产环境中，`check-deps.mjs` 通过 `Win32_Process.Create` 独立启动 `existing` 和 `managed` 两种模式的 Broker，只有 `managed` 模式还会按需启动受管专用 Edge。终端退出时，Windows 不会随终端的进程树一起回收这些进程。Broker 通过 `--log-file` 追加写入原有临时日志。受管 Edge 不继承父进程的日志句柄，启动后仍需验证调试端点。
 
-正常页面操作不加全局锁。默认多个对话共享 managed Edge、CDP 连接和 Proxy，但各自创建独立 task/token/tab；任务不会触碰日常 Edge。显式 existing 模式下多个对话共享当前 Edge 的连接与登录态，各自创建独立 task/token/tab。若用户明确要求复用已有页面，按网站主机名或标题筛选候选并核实；没有这类线索时先询问，不宽泛扫描。当前 task 的已创建页面无法可靠读取时，可按技能正文用可信完整网址新建后台 tab；新页核实成功后，只清理来源可证明为本 task 创建的旧页。认领页面及其派生 popup 在 `complete keep:false` 或任务删除时只释放，不关闭。
+独立启动失败时直接报告错误，不改用会随终端退出的普通子进程。若系统策略禁用了该接口，`existing` 模式可用宿主支持的常驻后台进程运行 `node "<web-access技能目录>/scripts/cdp-proxy.mjs" --browser edge --broker-profile-mode existing`，避免每次重建连接都触发授权提示。隔离测试模式（`WEB_ACCESS_TEST_MODE=1`）与非 Windows 环境仍使用普通子进程。
 
-`check-deps` 只有在 Broker、浏览器身份和真实后台 task/tab 控制探针都通过后才返回 `ready:true`。任务创建使用 `background:true`，不主动激活或抢占用户当前页面。
+正常页面操作不加全局锁。同一模式下的对话共享浏览器连接和站点登录状态，各自创建独立的 task、token 和后台标签页。若用户明确要求复用已有页面，按网站主机名或标题筛选候选并核实；没有这类线索时先询问，不宽泛扫描。当前 task 的已创建页面无法可靠读取时，可按技能正文用可信完整网址新建后台 tab；新页核实成功后，只清理来源可证明为本 task 创建的旧页。认领页面及其派生 popup 在 `complete keep:false` 或任务删除时只释放，不关闭。
+
+正常任务需同时确认 `ready:true`、浏览器身份和 `controlProbe.passed:true`。只读诊断跳过控制探针，单凭 `ready:true` 不能确认后台标签页可用。任务创建使用 `background:true`，不主动激活或抢占用户当前页面。
 
 ## 状态恢复与实例身份
 
@@ -37,7 +39,7 @@ CDP 恢复按固定顺序执行：重新读取 `DevToolsActivePort`；校验其�
 
 Proxy 或 Edge 重启会清空 task、token、归属、session 和 ref；浏览器 tab 不会因 Proxy 重启而自动关闭，遗留页面降为用户 tab，不能由新 task 重新接管。CDP 恢复仍失败时，只有在可用且获准的情况下才切 Browser Use 扩展；最后才使用 Computer Use，并在完成后恢复原窗口。
 
-`managed` 模式返回 `managed_profile_busy`（`The managed Edge profile is open without the expected debugging endpoint.`）时，先通过进程命令行核查占用 `%LOCALAPPDATA%\web-access\managed-edge-profile` 的进程来源（如手工启动的无调试参数窗口，或误装在该专用目录中的 Edge 网页应用／PWA 及其开机自启快捷方式与系统应用包），不要直接强杀进程，避免误关用户正在使用的应用窗口。排查与恢复顺序：先让用户把正在使用的网页应用迁移或改在日常浏览器打开并关闭旧窗口，再移除误绑到专用目录的开机自启项及旧应用包（保留日常浏览器里的应用包与自启项），最后重新运行 `check-deps.mjs --browser edge --json` 拉起带 `9222` 调试端口的受管 Edge 并复核 `ready:true`。不要指导用户不带 `--remote-debugging-port=9222` 手动启动专用目录的 Edge，也不要把 `managed_profile_busy` 作为自动回退到 `existing` 模式的依据。
+`managed` 模式返回 `managed_profile_busy`（`The managed Edge profile is open without the expected debugging endpoint.`）时，先通过进程命令行核查占用 `%LOCALAPPDATA%\web-access\managed-edge-profile` 的进程来源（如手工启动的无调试参数窗口，或误装在该专用目录中的 Edge 网页应用／PWA 及其开机自启快捷方式与系统应用包），不要直接强杀进程，避免误关用户正在使用的应用窗口。排查与恢复顺序：先让用户把正在使用的网页应用迁移或改在日常浏览器打开并关闭旧窗口，再移除误绑到专用目录的开机自启项及旧应用包（保留日常浏览器里的应用包与自启项），最后重新运行 `check-deps.mjs --browser edge --mode managed --json` 拉起带 `9222` 调试端口的受管 Edge 并复核 `ready:true`。不要指导用户不带 `--remote-debugging-port=9222` 手动启动专用目录的 Edge，也不要把 `managed_profile_busy` 作为自动回退到 `existing` 模式的依据。
 
 ## 维护和版本切换
 
@@ -47,15 +49,17 @@ Proxy 或 Edge 重启会清空 task、token、归属、session 和 ref；浏览�
 
 ## 并行 task 与收尾
 
-多个目标独立且分工有益时可交给子 Agent，说明所需结果、材料和约束，并要求加载 `web-access`；不为简单单页任务强行分工。每个对话或子 Agent 创建独立 task，只使用其 token、自有 tab 和 popup；受管 Edge 与长期 Proxy 复用同一 CDP 连接，任务之间不共享 token，跨浏览器 token 不通用。单个 Proxy 最多同时保留 32 个非终态 task。
+多个目标独立且分工有益时可交给子 Agent，说明所需结果、材料和约束，并要求加载 `web-access`；不为简单单页任务强行分工。每个对话或子 Agent 创建独立 task，只使用其 token、自有 tab 和 popup；同一模式下的任务通过常驻 Broker 复用同一条 CDP 连接，任务之间不共享 token，跨浏览器 token 不通用。单个 Proxy 最多同时保留 32 个非终态 task。
 
 任务完成或终止前，先记录并核实用户可重新打开的结果与验收链接，再调用 [complete](cdp-protocol.md#post-v2taskstaskidcomplete)。`keep:false` 关闭来源可证明为本 task 创建的 tab 和 popup，并释放认领页及其派生 popup；认领页始终保留在浏览器。仅用户明确要求保留全部自建页面时用 `keep:true`。核对关闭与释放回执，超时或未知结果按协议如实报告，不能把 task 已终结当作全部页面已关闭。
 
-handoff 状态先按用户接管流程恢复，不能用 complete 绕开屏障。`resume` 会继续同一 task 下仍存在的自建或认领页面；恢复后先重新观察页面。active task 30 分钟无操作、handoff 30 分钟未恢复都会过期并把尚存 tab 释放给用户。保留长期 Proxy、受管 Edge 和用户原有页面，不把停止 Proxy 或关闭用户浏览器作为收尾步骤。
+handoff 状态先按用户接管流程恢复，不能用 complete 绕开屏障。`resume` 会继续同一 task 下仍存在的自建或认领页面；恢复后先重新观察页面。active task 30 分钟无操作、handoff 30 分钟未恢复都会过期并把尚存 tab 释放给用户。保留长期 Proxy、所用的 Edge 和用户原有页面，不把停止 Proxy 或关闭用户浏览器作为收尾步骤。
 
 ## 登录与用户接管
 
 复用浏览器已有会话，先判断目标内容是否已可读取。确需登录时核对站点和预期账号，浏览器已自动填充或显示匹配保存账号时可选用并提交。提交前核对常规登录的必选阅读/同意复选框：未选中则在宿主允许的已有授权内勾选，已选中则保持，回读选中状态后提交并验证目标页面。非必选的订阅、记住新凭据、额外权限及新增法律承诺按各自授权处理。
+
+遇到登录页且没有可用的自动填充或本机凭据时，按前检返回的 `browserMode` 说明情况。`existing` 模式直接说明日常 Edge 尚未登录该站点，无需再询问是否改用日常 Edge。只有明确选用 `managed` 时才报告“受管专用 Edge 未登录”。只读任务仍保持只读。
 
 机构下载按 [paper-download 的公开机构访问模块](../../paper-download/references/publisher-download-playbook.md#公开机构访问模块) 执行；登录由 Broker `/access` 完成，不向模型返回字段值。浏览器原生账号下拉框不在 DOM 中、CDP 也碰不到，这时由下面的本机凭据助手接手，不改用 Computer Use；模型和通用网页脚本不读取密码框值、密码管理器内容或导出凭据。
 

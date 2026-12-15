@@ -4,9 +4,8 @@ import path from 'node:path';
 
 const DEFAULTS = Object.freeze({
   WEB_ACCESS_BROWSER: 'edge',
-  // Windows defaults to this skill's isolated managed Edge profile.
-  // Use existing only when a task explicitly needs the daily Edge session.
-  WEB_ACCESS_BROWSER_MODE: 'managed',
+  // Reuse the running Edge by default. Managed mode is opt-in for isolation.
+  WEB_ACCESS_BROWSER_MODE: 'existing',
   WEB_ACCESS_EDGE_PORT: '3456',
   WEB_ACCESS_EDGE_MANAGED_PORT: '3458',
   WEB_ACCESS_CHROME_PORT: '3457',

@@ -354,6 +354,8 @@ async function productionProxy() {
   });
   const boundaryModules = new Map([
     ['node:crypto', { default: crypto }], ['node:http', { default: fakeHttp }],
+    // This fixture uses neither --log-file nor --devtools-path. Keep filesystem access disabled.
+    ['node:fs', { default: {} }], ['node:path', { default: {} }],
     ['node:os', { default: os }], ['node:url', { URL }],
     ['./browser-access.mjs', { accessProbe, loginAutofillExpression, loginFormProgram }],
     ['./federated-access.mjs', federated],

@@ -183,7 +183,7 @@ test('direct invocation resolves symlinked skill roots', () => {
   }
 });
 
-test('canonical config migration preserves existing keys and adds managed mode', () => {
+test('canonical config migration preserves existing keys and defaults to the running Edge', () => {
   const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'web-access-config-'));
   const localAppData = path.join(testRoot, 'LocalAppData');
   const configRoot = path.join(localAppData, 'web-access');
@@ -211,9 +211,9 @@ test('canonical config migration preserves existing keys and adds managed mode',
     process.env.LOCALAPPDATA = localAppData;
     const result = ensureCanonicalConfig();
     assert.equal(result.migrated, true);
-    assert.equal(result.config.WEB_ACCESS_BROWSER_MODE, 'managed');
+    assert.equal(result.config.WEB_ACCESS_BROWSER_MODE, 'existing');
     const updated = fs.readFileSync(configPath, 'utf8');
-    assert.match(updated, /^WEB_ACCESS_BROWSER_MODE=managed$/m);
+    assert.match(updated, /^WEB_ACCESS_BROWSER_MODE=existing$/m);
     assert.match(updated, /^WEB_ACCESS_EDGE_MANAGED_PORT=3458$/m);
     assert.match(updated, /^CUSTOM_SETTING=keep-me$/m);
   } finally {
@@ -230,7 +230,7 @@ test('canonical config migration preserves existing keys and adds managed mode',
   }
 });
 
-test('read-only config inspection honors default and explicit existing modes', () => {
+test('read-only config inspection defaults to existing and honors explicit managed mode', () => {
   const testRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'web-access-read-config-'));
   const localAppData = path.join(testRoot, 'LocalAppData');
   fs.mkdirSync(localAppData, { recursive: true });
@@ -245,7 +245,7 @@ test('read-only config inspection honors default and explicit existing modes', (
     process.env.LOCALAPPDATA = localAppData;
     const missing = inspectCanonicalConfig();
     assert.equal(missing.exists, false);
-    assert.equal(missing.config.WEB_ACCESS_BROWSER_MODE, 'managed');
+    assert.equal(missing.config.WEB_ACCESS_BROWSER_MODE, 'existing');
     assert.equal(fs.existsSync(canonicalConfigPath()), false);
 
     const configRoot = path.join(localAppData, 'web-access');
@@ -262,21 +262,21 @@ test('read-only config inspection honors default and explicit existing modes', (
     const legacy = inspectCanonicalConfig();
     assert.equal(legacy.exists, true);
     assert.equal(legacy.migrated, false);
-    assert.equal(legacy.config.WEB_ACCESS_BROWSER_MODE, 'managed');
+    assert.equal(legacy.config.WEB_ACCESS_BROWSER_MODE, 'existing');
     assert.equal(fs.readFileSync(configPath, 'utf8'), original);
 
-    const explicitExisting = original.replace(
+    const explicitManaged = original.replace(
       /^WEB_ACCESS_BROWSER=edge$/m,
-      'WEB_ACCESS_BROWSER=edge\nWEB_ACCESS_BROWSER_MODE=existing',
+      'WEB_ACCESS_BROWSER=edge\nWEB_ACCESS_BROWSER_MODE=managed',
     );
-    fs.writeFileSync(configPath, explicitExisting, 'utf8');
+    fs.writeFileSync(configPath, explicitManaged, 'utf8');
     const configured = inspectCanonicalConfig();
-    assert.equal(configured.config.WEB_ACCESS_BROWSER_MODE, 'existing');
+    assert.equal(configured.config.WEB_ACCESS_BROWSER_MODE, 'managed');
     assert.equal(configured.config.WEB_ACCESS_EDGE_MANAGED_PORT, '3458');
-    assert.equal(fs.readFileSync(configPath, 'utf8'), explicitExisting);
+    assert.equal(fs.readFileSync(configPath, 'utf8'), explicitManaged);
 
     const migrated = ensureCanonicalConfig();
-    assert.equal(migrated.config.WEB_ACCESS_BROWSER_MODE, 'existing');
+    assert.equal(migrated.config.WEB_ACCESS_BROWSER_MODE, 'managed');
     assert.match(fs.readFileSync(configPath, 'utf8'), /^WEB_ACCESS_EDGE_MANAGED_PORT=3458$/m);
   } finally {
     for (const [name, value] of Object.entries(previous)) {
@@ -309,6 +309,7 @@ test('Edge Proxy ports follow managed and existing modes with isolated test over
     process.env.LOCALAPPDATA = localAppData;
     delete process.env.WEB_ACCESS_EDGE_PORT;
     delete process.env.WEB_ACCESS_EDGE_MANAGED_PORT;
+    assert.equal(getProxyPort('edge'), 3456);
     assert.equal(getProxyPort('edge', { mode: 'existing' }), 3456);
     assert.equal(getProxyPort('edge', { mode: 'managed' }), 3458);
     assert.equal(getProxyPort('chrome', { mode: 'managed' }), 3457);

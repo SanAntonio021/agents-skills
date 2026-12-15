@@ -446,7 +446,7 @@ try {
     fs.mkdirSync(path.dirname(legacyConfig), { recursive: true });
     fs.writeFileSync(legacyConfig, 'WEB_ACCESS_BROWSER=edge\nWEB_ACCESS_EDGE_PORT=10056\nWEB_ACCESS_CHROME_PORT=10057\n');
     const script = `import { canonicalConfigPath, getProxyPort } from ${JSON.stringify(runtimeConfigUrl)}; ` +
-      `console.log(JSON.stringify({ port: getProxyPort('edge', { mode: 'existing' }), configPath: canonicalConfigPath() }));`;
+      `console.log(JSON.stringify({ port: getProxyPort('edge'), configPath: canonicalConfigPath() }));`;
     const child = spawnNode(
       ['--input-type=module', '--eval', script],
       productionEnv(productionLocalAppData, { WEB_ACCESS_EDGE_PORT: '3456' }),
@@ -457,6 +457,7 @@ try {
     assert.equal(result.port, 3456);
     assert.equal(result.configPath, path.join(productionLocalAppData, 'web-access', 'config.env'));
     const canonical = fs.readFileSync(result.configPath, 'utf8');
+    assert.match(canonical, /^WEB_ACCESS_BROWSER_MODE=existing$/m);
     assert.match(canonical, /WEB_ACCESS_EDGE_PORT=3456/);
     assert.match(canonical, /WEB_ACCESS_EDGE_MANAGED_PORT=3458/);
     assert.match(canonical, /WEB_ACCESS_CHROME_PORT=3457/);
@@ -2468,7 +2469,7 @@ main().catch(() => {
       const { WEB_ACCESS_TEST_REPORTED_BROKER_VERSION: _override, ...env } = instance.env;
       const before = await getHealth(instance.port);
       const connections = mock.totalConnections;
-      const args = [checkDepsScript, '--browser', 'edge', '--mode', 'existing', '--json'];
+      const args = [checkDepsScript, '--browser', 'edge', '--json'];
       const task = await createTask(instance.base);
       const check = async (extra = []) => {
         const child = spawnNode([...args, ...extra], env);
@@ -2476,6 +2477,7 @@ main().catch(() => {
         const report = JSON.parse(child.stdoutText);
         assert.equal(report.ready, true);
         assert.equal(report.reused, true);
+        assert.equal(report.browserMode, 'existing');
         assert.equal(report.runningBrokerVersion, oldVersion);
         assert.notEqual(report.brokerVersion, report.runningBrokerVersion);
         const after = await getHealth(instance.port);
@@ -2512,18 +2514,20 @@ main().catch(() => {
         WEB_ACCESS_MANAGED_EDGE_CDP_PORT: String(managedCdpPort),
       };
       const check = async () => {
-        const defaultMode = spawnNode([checkDepsScript, '--status-only', '--no-probe', '--json'], isolatedEnv);
-        assert.equal(await waitForExit(defaultMode, 30000), 1, `${defaultMode.stdoutText}\n${defaultMode.stderrText}`);
-        const defaultReport = JSON.parse(defaultMode.stdoutText);
-        assert.equal(defaultReport.status, 'managed_browser_start_required');
-        assert.equal(defaultReport.browserMode, 'managed');
-        assert.equal(defaultReport.controlProbe.skipped, true);
-        const child = spawnNode([checkDepsScript, '--mode', 'existing', '--status-only', '--no-probe', '--json'], isolatedEnv);
+        const args = [checkDepsScript, '--status-only', '--no-probe', '--json'];
+        const child = spawnNode(args, isolatedEnv);
         assert.equal(await waitForExit(child, 30000), 0, `${child.stdoutText}\n${child.stderrText}`);
         const report = JSON.parse(child.stdoutText);
+        assert.equal(report.browserMode, 'existing');
         assert.equal(report.ready, true);
         assert.equal(report.reused, true);
         assert.equal(report.controlProbe.skipped, true);
+        const managed = spawnNode([...args, '--mode', 'managed'], isolatedEnv);
+        assert.equal(await waitForExit(managed, 30000), 1, `${managed.stdoutText}\n${managed.stderrText}`);
+        const managedReport = JSON.parse(managed.stdoutText);
+        assert.equal(managedReport.browserMode, 'managed');
+        assert.equal(managedReport.status, 'managed_browser_start_required');
+        assert.equal(managedReport.controlProbe.skipped, true);
       };
       fs.unlinkSync(configPath);
       await check();

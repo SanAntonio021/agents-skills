@@ -28,6 +28,40 @@ R = '{http://schemas.openxmlformats.org/officeDocument/2006/relationships}'
 WP = '{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}'
 V = '{urn:schemas-microsoft-com:vml}'
 INTERNAL = {'SEQ', 'STYLEREF', 'REF', 'PAGEREF'}
+HEADER_FOOTER_PAGE_FIELDS = {'PAGE', 'NUMPAGES', 'SECTIONPAGES'}
+NOTE_SEPARATORS = {'separator', 'continuationSeparator'}
+NOTE_BOILERPLATE_TAGS = {
+    W + 'p', W + 'pPr', W + 'r', W + 'rPr',
+    W + 'separator', W + 'continuationSeparator',
+    W + 'footnoteRef', W + 'endnoteRef',
+}
+FIELD_ERROR = re.compile(r'Error!|错误[!！]|未定义书签|未找到引用源', re.I)
+NOTE_ID_RE = re.compile(r'^-?\d+$')
+CHINESE_SIMPLE_PAGE = re.compile(
+    r'^(?:'
+    r'[一二三四五六七八九]千(?:[一二三四五六七八九]百(?:[一二三四五六七八九]十[一二三四五六七八九]?)?|[〇零](?:[一二三四五六七八九]十[一二三四五六七八九]?|[一二三四五六七八九]))?'
+    r'|[一二三四五六七八九]百(?:[一二三四五六七八九]十[一二三四五六七八九]?|[〇零][一二三四五六七八九])?'
+    r'|[一二三四五六七八九]?十[一二三四五六七八九]?'
+    r'|[一二三四五六七八九][〇零一二三四五六七八九]{0,5}'
+    r')$'
+)
+CHINESE_TRAD_PAGE = re.compile(
+    r'^(?:'
+    r'[壹贰叁肆伍陆柒捌玖]仟(?:[壹贰叁肆伍陆柒捌玖]佰(?:[壹贰叁肆伍陆柒捌玖]拾[壹贰叁肆伍陆柒捌玖]?)?|零(?:[壹贰叁肆伍陆柒捌玖]拾[壹贰叁肆伍陆柒捌玖]?|[壹贰叁肆伍陆柒捌玖]))?'
+    r'|[壹贰叁肆伍陆柒捌玖]佰(?:[壹贰叁肆伍陆柒捌玖]拾[壹贰叁肆伍陆柒捌玖]?|零[壹贰叁肆伍陆柒捌玖])?'
+    r'|[壹贰叁肆伍陆柒捌玖]?拾[壹贰叁肆伍陆柒捌玖]?'
+    r'|[壹贰叁肆伍陆柒捌玖][零壹贰叁肆伍陆柒捌玖]{0,5}'
+    r')$'
+)
+PAGE_NUMBER_VALUE = re.compile(
+    r'^(?:'
+    r'\d{1,6}'
+    r'|(?=[IVXLCDM]+$)M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})'
+    r'|(?=[ivxlcdm]+$)m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})'
+    r'|([A-Za-z])\1{0,2}'
+    r'|(?:(?:\d{1,3}|[A-Za-z])[-.]\d{1,6})'
+    r')$'
+)
 XML_SPACE = '{http://www.w3.org/XML/1998/namespace}space'
 NUMBER = r'(?:[A-Za-z]\.)?\d+(?:[.\-]\d+)*[A-Za-z]?'
 LABEL = r'(?:Figure|Fig\.|Table|Equation|Eq\.|图|表|公式|式)'
@@ -150,13 +184,71 @@ class Field:
                     parent_phase=self.parent_phase)
 
 
+def _parse_note_id(node):
+    raw = node.get(W + 'id')
+    if raw is None or not NOTE_ID_RE.fullmatch(raw):
+        raise ValueError(f'Invalid note id: {raw!r}')
+    return int(raw)
+
+
+def _is_empty_separator_note(node):
+    note_id = _parse_note_id(node)
+    if note_id > 0 or node.get(W + 'type') not in NOTE_SEPARATORS:
+        return False
+    for child in node.iter():
+        if child is node:
+            continue
+        if child.tag in {W + 'pPr', W + 'rPr'}:
+            continue
+        if any(ancestor.tag in {W + 'pPr', W + 'rPr'} for ancestor in child.iterancestors() if ancestor is not node):
+            continue
+        if child.tag not in NOTE_BOILERPLATE_TAGS:
+            return False
+        if (child.text and child.text.strip()) or (child.tail and child.tail.strip()):
+            return False
+    return True
+
+
+def _has_real_notes(root, kind):
+    tag = W + ('footnote' if kind == 'footnotes' else 'endnote')
+    notes = root.findall(tag)
+    if any(child.tag != tag for child in root):
+        return True
+    return any(not _is_empty_separator_note(note) for note in notes)
+
+
+def _is_valid_page_number_value(text):
+    return bool(text) and bool(
+        PAGE_NUMBER_VALUE.fullmatch(text)
+        or CHINESE_SIMPLE_PAGE.fullmatch(text)
+        or CHINESE_TRAD_PAGE.fullmatch(text)
+    )
+
+
+def _is_initial_header_footer_page_fill(before_field, after_field):
+    return (
+        before_field.kind in HEADER_FOOTER_PAGE_FIELDS
+        and before_field.story.startswith(('header:', 'footer:'))
+        and not before_field.locked
+        and not after_field.locked
+        and before_field.parent is None
+        and after_field.parent is None
+        and not before_field.nested
+        and not after_field.nested
+        and not before_field.unsafe_result
+        and not after_field.unsafe_result
+        and before_field.text == ''
+        and _is_valid_page_number_value(after_field.text)
+    )
+
+
 def parse_fields(story):
     fields, stack = [], []
 
     def visit(node):
         if node is not story.node and (node.tag == W + 'txbxContent' or node.tag == MC + 'Fallback'):
             return
-        if node.tag in {W + 'footnote', W + 'endnote'} and int(node.get(W + 'id', '1')) <= 0:
+        if node.tag in {W + 'footnote', W + 'endnote'} and _parse_note_id(node) <= 0:
             return
         if node.tag == W + 'rPr':
             return
@@ -313,7 +405,7 @@ class Inventory:
                                              dict(id=id_, kind=tag, section=section, type=type_)))
         for kind in ('footnotes', 'endnotes'):
             part = f'word/{kind}.xml'
-            if part in self.roots:
+            if part in self.roots and _has_real_notes(self.roots[part], kind):
                 self.stories.append(Story(kind, part, self.roots[part], dict(id=kind, kind=kind)))
         for story in list(self.stories):
             for box in story.node.iter(W + 'txbxContent'):
@@ -392,9 +484,11 @@ def transplant(baseline, evaluated):
     for a, b in zip(before.fields, after.fields):
         if a.kind not in INTERNAL:
             if a.text != b.text:
+                if _is_initial_header_footer_page_fill(a, b):
+                    continue
                 raise ValueError(f'Unrelated field changed during evaluation: {a.key}')
             continue
-        if re.search(r'Error!|错误[!！]|未定义书签|未找到引用源', b.text, re.I):
+        if FIELD_ERROR.search(b.text):
             raise ValueError(f'Word reported invalid reference: {a.key}: {b.text}')
         set_result(a, b.text)
         for twin in before.twins.get(a.key, []):

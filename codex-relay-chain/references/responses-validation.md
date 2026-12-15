@@ -124,7 +124,7 @@ reasoning effort、`include`、`stream`、`store`、超时和其他请求形态�
 - 本地链路返回 `200` 但 SSE 字段缺失：继续按 Responses 兼容性检查，不把它归为可用。
 
 目标 provider 故障且已有切换或恢复可用链路授权时，通过受支持后台入口切回已验证的备用 provider；只读诊断给出建议，不自动切换。
-切回后核对 `currentProviderCodex`、`is_current` 和当前模式对应的 Codex `base_url`，并在测试授权内验证 Responses SSE。
+切回后核对当前生效供应商（代理路由模式核对官方代理状态接口与 `live-state.json` 的 `apps.codex.proxy_route`，直连模式核对 `currentProviderCodex` 与 `is_current`）和当前模式对应的 Codex `base_url`，并在测试授权内验证 Responses SSE。
 
 ### 上游修复权限与可完成性
 

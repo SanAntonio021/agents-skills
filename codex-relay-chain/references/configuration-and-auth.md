@@ -12,6 +12,7 @@
 - 当前生命周期日志：`%USERPROFILE%\.codex\state\codex-preference-restore\lifecycle.log`
 - 历史能力 watcher 日志：`%USERPROFILE%\.codex\state\codex-capability-ccswitch-watch.log`（只作旧状态取证）
 - CC Switch DB：`%USERPROFILE%\.cc-switch\cc-switch.db`
+- CC Switch 实时路由状态：`%USERPROFILE%\.cc-switch\live-state.json`
 - CodexCont 根目录：`%USERPROFILE%\.codexcont\`
 - CodexCont 服务目录：`%USERPROFILE%\.codexcont\CodexCont\`
 - CodexCont 配置：`%USERPROFILE%\.codexcont\CodexCont\config.toml`
@@ -206,7 +207,7 @@ CC Switch v4.0.47 起已移除旧版 `get_common_config_snippet` / `set_common_c
 
 上下文窗口字段口径：只在已从当前模型或客户端确认可用上限时设置 `model_context_window`（例如 `model_context_window = 272000`）。不要把 `model_auto_compact_*` 当作窗口容量设置；它们改变自动压缩的触发时机，可能让内容更早被压缩，除非用户另有明确目的，否则不要添加这两个字段。若仍处于旧版 snippet 兼容环境（`<= 4.0.23`），才由旧 Common Config 片段承载；无论哪一版本，保存都必须通过 CC Switch 受支持入口完成，不得直接改 Common Config 文件、`config.toml` 或数据库。
 
-保存后至少复核：`currentProviderCodex`（或官方 `get_current_provider`）、目标 provider 的远端 `base_url`、Codex 最终入口和链路模式仍正确。要求实际链路验收时再做 Responses SSE；有反复覆盖线索时至少等待 60 秒比较 `config.toml` 哈希。上下文窗口数值只对已核实的模型/客户端组合成立，不能从 provider 名称或一次普通回复反推。
+保存后至少复核：当前生效供应商（直连模式看 `currentProviderCodex` 或官方 `get_current_provider`，代理路由模式看官方代理状态接口及 `live-state.json` 的 `apps.codex.proxy_route`）、目标 provider 的远端 `base_url`、Codex 最终入口和链路模式仍正确。要求实际链路验收时再做 Responses SSE；有反复覆盖线索时至少等待 60 秒比较 `config.toml` 哈希。上下文窗口数值只对已核实的模型/客户端组合成立，不能从 provider 名称或一次普通回复反推。
 
 在 `ccswitch-owned` 下，provider、认证、provider 固定模型和全局配置基线变更都通过 CC Switch 受支持入口完成；Codex Desktop 的新任务默认值和任务级设置由其自身 UI/协议正常维护。本技能不得直接写数据库、`auth.json` 或 `config.toml`；用户明确要求不修改 provider/认证数据库时，这一边界没有应急例外。
 
@@ -265,7 +266,7 @@ CC Switch 的 `preserveCodexOfficialAuthOnSwitch = true` 只防止后续切换�
 按以下证据顺序判断：
 
 1. 用任务读取工具或对应 `sessions/**/*.jsonl` 找到失败 turn 的时间、错误类型和错误 URL。
-2. 对照当前 `config.toml`、`settings.json.currentProviderCodex`、`providers.is_current`，以及同一时段
+2. 对照当前 `config.toml`、生效供应商状态（代理路由模式以 `live-state.json` 的 `apps.codex.proxy_route` 及官方代理状态接口为准，直连模式对照 `settings.json.currentProviderCodex`、`providers.is_current`），以及同一时段
    CC Switch 转发日志中的真实目标 URL。不要用 provider 名称猜线路。
 3. 优先复用错误 URL 所属 provider 的适用直连记录；资料不足且已有测试授权时做最小 Responses 探测，
    只报告 key 指纹、HTTP 状态和 SSE 事件，不输出 key 或完整响应。

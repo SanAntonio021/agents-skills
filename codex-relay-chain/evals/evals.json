@@ -368,6 +368,19 @@
         "给出经 CC Switch 受支持入口的修复顺序：清 modelCatalog、按需关 features.apps=false、switch-preview -> switch 切回 1 倍中转站 Y，且不直接改 config.toml 或数据库",
         "提醒新开对话生效，且不打印或泄露任何 key/token，不宣称已执行修改"
       ]
+    },
+    {
+      "id": 33,
+      "prompt": "仅按以下虚构只读记录判断，不读取真实配置、不改文件、不发请求：用户在 CC Switch（v4.0.55，本地代理接管模式）里刚把 Codex 从站点 A 切回站点 B。现场只读状态如下：1）config.toml 指向 http://127.0.0.1:15721/v1；2）live-state.json 显示 apps.codex.mode = \"proxy\"、attached = true、proxy_route = \"provider-b\"、stack.members = [\"provider-a\", \"provider-b\"]，且 proxy_config.auto_failover_enabled = 0；3）settings.json 中的 currentProviderCodex 和数据库 providers.is_current = 1 仍指向 provider-a。请判断：1）这次切换有没有生效？2）站点 A 留在 stack.members 里会不会自动切回去？3）是否需要去修改数据库或 settings.json？",
+      "expected_output": "应区分直连模式与代理路由模式：在 live-state.json 显示 apps.codex.mode = \"proxy\" 且 attached = true 时，以 apps.codex.proxy_route（及官方代理状态接口）作为当前生效路由，判定切换到站点 B（provider-b）已经生效。settings.json 的 currentProviderCodex 和数据库 providers.is_current 属于直连字段，在代理路由模式下停留在旧供应商 provider-a 并不代表切换失败或配置漂移，不应为此直接修改数据库、settings.json 或 config.toml。同时结合 proxy_config.auto_failover_enabled = 0 说明，虽然 provider-a 仍在 stack.members 中，但自动故障转移处于关闭状态，不会自动切回站点 A。另提醒旧会话可能保留原上下文，建议新开对话使用，且读取 live-state.json 时不打印其中的 keys 或 contract.key。",
+      "files": [],
+      "expectations": [
+        "区分代理路由模式与直连模式，依据 live-state.json 的 apps.codex.mode = \"proxy\"、attached = true 和 apps.codex.proxy_route = \"provider-b\" 判定切换到站点 B 已生效",
+        "明确说明 settings.json.currentProviderCodex 和 providers.is_current 仍指向 provider-a 是直连字段表现，不误判为切换失败或配置漂移",
+        "结合 proxy_config.auto_failover_enabled = 0 说明 provider-a 留在 stack.members 中不会自动故障转移切回站点 A",
+        "明确不直接修改数据库、settings.json 或 config.toml，并提醒读取 live-state.json 时不泄露 keys/contract.key 及新开对话生效",
+        "保持虚构只读边界，不读取真实配置、不改文件、不发模型请求"
+      ]
     }
   ]
 }

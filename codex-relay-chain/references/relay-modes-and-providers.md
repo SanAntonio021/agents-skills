@@ -104,6 +104,11 @@ mode = "passthrough"
 
 ### 4. 检查 CC Switch 当前 provider
 
+核对当前生效供应商前，先分清 CC Switch 处于**直连模式**还是**代理路由模式**：
+
+- **代理路由模式**（如 v4.0.55+ 开启本地代理接管，且 `%USERPROFILE%\.cc-switch\live-state.json` 中 `apps.codex.mode = "proxy"`、`attached = true`）：实际生效的供应商以官方代理状态接口及 `live-state.json` 中的 `apps.codex.proxy_route` 为准。此时切换代理路由后，`settings.json` 的 `currentProviderCodex` 和数据库 `providers.is_current` 可能仍停留在先前的直连供应商，**不得据此误判为切换失败或配置漂移**。同时可按需核对 `apps.codex.stack.members` 与 `proxy_config.auto_failover_enabled`，区分“旧供应商仅留在备选队列（自动故障转移关闭时不会自动切回）”与“启用了自动故障转移”。读取 `live-state.json` 时同样只输出路由、模式和成员名称，严禁打印其中的 `keys` 或 `contract.key`。
+- **直连模式**（`mode = "direct"` 或未启用本地代理路由接管）：通过已核验的官方桌面通道查询 `get_providers`、`get_current_provider`（以及 `settings.json.currentProviderCodex`）核对当前供应商。
+
 通过已核验的官方桌面通道查询 `get_providers`、`get_current_provider` 及官方代理状态接口，保留目标对象的私有基线。只输出身份、状态和认证摘要，不输出完整 key。通道不可用或该状态没有受支持的查询接口时标记受阻，不改用 SQLite 读取生产数据库。
 
 官方 provider 返回的 `settingsConfig` 里通常有：
@@ -132,7 +137,7 @@ mode = "passthrough"
 
 切换完成后同时核对：
 
-- 官方 `get_current_provider` 返回的当前身份与 provider 清单一致。
+- 按当前模式确认生效供应商与 provider 清单一致：直连模式核对官方 `get_current_provider`（及 `currentProviderCodex`），代理路由模式核对官方代理状态接口及 `live-state.json` 的 `apps.codex.proxy_route`。
 - 实际应用文件和代理状态符合目标链路，目标 provider 的远端地址没有被 watcher 改成本地端口。
 
 #### 官网状态、健康探测和熔断状态不是同一件事
@@ -350,7 +355,7 @@ CC Switch 已让 Codex 经过它；必须另行核对 CC Switch 的代理路由�
 - 远端 provider 指向 `8787/15721` 会形成本地代理回环；先修地址再切换。
 - CC Switch 运行中退出可能写回旧内存状态；先比较 live backup 与当前 provider，再通过 CC Switch
   修正源记录，不由 watcher 直接改 live backup。
-- `settings.json` 的 `currentProviderCodex` 和 `providers.is_current` 都要和目标 provider 对上。
+- 核对当前供应商前先分清直连模式与代理路由模式：直连模式下核对 `settings.json` 的 `currentProviderCodex` 和 `providers.is_current`；代理路由模式下（`live-state.json` 中 `apps.codex.mode = "proxy"` 且 `attached = true`）以官方代理状态接口及 `apps.codex.proxy_route` 为准，直连字段停留在旧供应商不代表切换未生效或配置漂移。
 - CodexCont 的 auth mode 是 `passthrough` 时，Codex 当前 token 仍会被传给 CC Switch。
 - `preserveCodexOfficialAuthOnSwitch` 不能恢复已经被 API key 覆盖的 OAuth 数据，必须使用可信备份。
 - Windows `10013` 若发生在回调端口绑定阶段，优先查排除端口；它和 ChatGPT 是否付费是两回事。

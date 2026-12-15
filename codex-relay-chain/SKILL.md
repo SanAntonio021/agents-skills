@@ -51,7 +51,7 @@ Codex -> CodexCont 127.0.0.1:8787/v1 -> CC Switch 127.0.0.1:15721/v1 -> 当前�
 - `ccswitch-only`：Codex 是否直连 CC Switch，CodexCont 是否保持停用。
 - `disabled`：本地两层都不由 hook 自动启动。
 
-链路验收时还需核对 provider、key、live backup 一致性及真实 Responses SSE。
+链路验收时还需核对当前生效供应商、key、live backup 一致性及真实 Responses SSE。在 CC Switch 代理路由模式下（`%USERPROFILE%\.cc-switch\live-state.json` 中 `apps.codex.mode = "proxy"` 且 `attached = true`），实际生效的路由以 `apps.codex.proxy_route`（及官方代理状态接口）为准；直连字段 `settings.json.currentProviderCodex` 和数据库 `providers.is_current` 可能仍停留在之前的直连供应商，不得据此误判切换未生效或配置漂移。
 
 本机当前默认组合是 `ccswitch-owned + ccswitch-only`。不要把“只监听 15721”误解成允许 watcher
 接管配置；15721 是请求入口。provider、认证和 Common Config 基线仍由 CC Switch 管理，Codex
@@ -60,7 +60,7 @@ Desktop 自己维护的新任务默认值和任务级设置不属于 watcher 接
 ## 按问题读取
 
 - 配置归属、v4.0.47 实时配置三层边界、自定义 `modelCatalog` 误降级、权限模式、Windows 初始化、桌面会话启动独立 CLI 失败、Common Config、OAuth、旧任务认证、T3 Code 会话与提供方状态或云端恢复：[配置与认证](references/configuration-and-auth.md)。
-- 端口、provider、代理回环、key 覆盖、watcher、停用或恢复链路：[模式与供应商](references/relay-modes-and-providers.md)。
+- 端口、provider、代理路由核对（`live-state.json`）、代理回环、key 覆盖、watcher、停用或恢复链路：[模式与供应商](references/relay-modes-and-providers.md)。
 - 流式文本、reasoning 字段、高频自动压缩与中转 token 虚报排查、502/503/524 分层归因及上游修复能力：[Responses 验证](references/responses-validation.md)。
 
 先用当前对话及相关文件定位目标，读取对应小节；无关入口、日志和历史案例不自动全读。

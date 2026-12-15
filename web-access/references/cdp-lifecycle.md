@@ -25,7 +25,7 @@ node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser edge --mode existing
 
 `managed` 使用 `%LOCALAPPDATA%\web-access\managed-edge-profile` 的独立实例、CDP 端口 `9222` 和 Broker `3458`；`existing` 使用当前 Edge、Broker `3456`，CDP 端口从 `DevToolsActivePort` 动态读取。Chrome Broker 使用 `3457`。每个任务默认在后台创建自有 tab，不修改日常 Edge 页面。只有用户明确要求使用已开的页面时，才按网站主机名或标题筛选并核对后认领；缺少这类线索时先询问。来源可证明为本 task 创建的页面和 popup 可在收尾时关闭；认领页面及其派生 popup 只能释放和断开 session。
 
-若运行宿主会在单条普通命令退出时回收整个子进程树（如 Windows Job Object 会使 `check-deps.mjs` 后台派生的 Broker 随命令退出而终止），切勿在后续每条命令开头反复运行 `check-deps.mjs` 重建代理——在 `existing` 模式下每次重连都会触发 Edge 再次弹出“允许远程调试”确认框。此时若确认 `http://127.0.0.1:3456/health` 未留存，应通过宿主支持的常驻后台进程入口单独运行 `node "<web-access技能目录>/scripts/cdp-proxy.mjs" --browser edge --broker-profile-mode existing` 保活，待 `/health` 就绪后再执行一次 `check-deps.mjs --browser edge --mode existing --json` 核验 `ready:true` 与控制探针，整轮后续操作直接复用该常驻 Broker；简单只读核查也可合并到单次命令中完成，避免多次建连。
+Windows 生产模式下，`check-deps.mjs` 启动 Broker 及受管 Edge 时直接调用系统独立进程接口（`Win32_Process.Create`），使代理进程与受管浏览器脱离调用方终端的进程树回收（Windows Job Object），按需拉起后持续保活；Broker 通过 `--log-file` 将日志追加写入原有临时日志文件，受管 Edge 直接独立拉起并由既有端点检查验证（不再继承父进程日志句柄）。独立拉起失败时直接返回明确错误，不静默回退到会在命令结束时被回收的普通子进程；只有在特殊环境禁用该系统接口时，才需改用宿主支持的常驻后台进程入口运行 `node "<web-access技能目录>/scripts/cdp-proxy.mjs" --browser edge --broker-profile-mode existing` 保活。隔离测试模式（`WEB_ACCESS_TEST_MODE=1`）与非 Windows 环境继续使用普通子进程以便测试回收。
 
 正常页面操作不加全局锁。默认多个对话共享 managed Edge、CDP 连接和 Proxy，但各自创建独立 task/token/tab；任务不会触碰日常 Edge。显式 existing 模式下多个对话共享当前 Edge 的连接与登录态，各自创建独立 task/token/tab。若用户明确要求复用已有页面，按网站主机名或标题筛选候选并核实；没有这类线索时先询问，不宽泛扫描。当前 task 的已创建页面无法可靠读取时，可按技能正文用可信完整网址新建后台 tab；新页核实成功后，只清理来源可证明为本 task 创建的旧页。认领页面及其派生 popup 在 `complete keep:false` 或任务删除时只释放，不关闭。
 

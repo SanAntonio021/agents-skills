@@ -2698,6 +2698,105 @@ main().catch(() => {
     };
   });
 
+  await runTest('cli-log-file-and-devtools-path-rediscovery', async () => {
+    const mock1 = await startMockCdpServer('edge');
+    let mock2 = null;
+    let child = null;
+    try {
+      const isolatedRoot = fs.mkdtempSync(path.join(tempRoot, 'cli-flags-'));
+      const isolatedLocal = path.join(isolatedRoot, 'LocalAppData');
+      const customDir = path.join(isolatedRoot, 'custom profile 路径');
+      const customDevTools = path.join(customDir, 'DevToolsActivePort');
+      const logFile = path.join(isolatedRoot, 'logs', 'proxy-cli.log');
+      fs.mkdirSync(customDir, { recursive: true });
+      fs.mkdirSync(path.join(isolatedLocal, 'web-access'), { recursive: true });
+      fs.writeFileSync(customDevTools, `${mock1.port}\n/devtools/browser/edge\n`, 'utf8');
+      fs.writeFileSync(
+        path.join(isolatedLocal, 'web-access', 'config.env'),
+        [
+          'WEB_ACCESS_BROWSER=edge',
+          'WEB_ACCESS_BROWSER_MODE=managed',
+          'WEB_ACCESS_EDGE_PORT=3456',
+          'WEB_ACCESS_EDGE_MANAGED_PORT=3458',
+          'WEB_ACCESS_CHROME_PORT=3457',
+        ].join('\n') + '\n',
+        'utf8',
+      );
+      const proxyPort = await freePort();
+      const env = {
+        ...process.env,
+        WEB_ACCESS_TEST_MODE: '1',
+        WEB_ACCESS_TEST_ROOT: isolatedRoot,
+        LOCALAPPDATA: isolatedLocal,
+        WEB_ACCESS_EDGE_PORT: String(proxyPort),
+        CDP_PROXY_PORT: String(proxyPort),
+      };
+      delete env.WEB_ACCESS_EDGE_DEVTOOLS_PATH;
+
+      // 1. Early config error is captured by --log-file
+      const badChild = spawnNode([
+        proxyScript,
+        '--browser', 'edge',
+        '--broker-profile-mode', 'invalid-mode',
+        '--log-file', logFile,
+      ], env);
+      const badExit = await waitForExit(badChild, 10000);
+      assert.equal(badExit, 2);
+      const earlyLog = fs.readFileSync(logFile, 'utf8');
+      assert.match(earlyLog, /Invalid broker profile mode: invalid-mode/);
+
+      // 2. Relative or empty --devtools-path is rejected early and logged
+      const relChild = spawnNode([
+        proxyScript,
+        '--browser', 'edge',
+        '--devtools-path', 'relative/DevToolsActivePort',
+        '--log-file', logFile,
+      ], env);
+      const relExit = await waitForExit(relChild, 10000);
+      assert.equal(relExit, 2);
+      assert.match(fs.readFileSync(logFile, 'utf8'), /--devtools-path must be an absolute path/);
+
+      const emptyDevToolsChild = spawnNode([
+        proxyScript,
+        '--browser', 'edge',
+        '--devtools-path=',
+        '--log-file', logFile,
+      ], env);
+      assert.equal(await waitForExit(emptyDevToolsChild, 10000), 2);
+      assert.match(fs.readFileSync(logFile, 'utf8'), /--devtools-path requires a non-empty value/);
+
+      // 3. Running proxy appends to --log-file and follows --devtools-path across reconnect
+      child = spawnNode([
+        proxyScript,
+        '--browser', 'edge',
+        '--broker-profile-mode', 'existing',
+        '--devtools-path', customDevTools,
+        '--log-file', logFile,
+      ], env);
+      await waitUntil(async () => {
+        const h = await getHealth(proxyPort);
+        return h?.connected === true && h?.chromePort === mock1.port;
+      }, 'proxy connected via --devtools-path');
+      mock2 = await startMockCdpServer('edge');
+      fs.writeFileSync(customDevTools, `${mock2.port}\n/devtools/browser/edge\n`, 'utf8');
+      await mock1.close();
+      await waitUntil(async () => {
+        const h = await getHealth(proxyPort);
+        return h?.connected === true && h?.chromePort === mock2.port;
+      }, 'proxy reconnected via --devtools-path to mock2');
+      const finalLog = fs.readFileSync(logFile, 'utf8');
+      assert.match(finalLog, /Invalid broker profile mode: invalid-mode/);
+      assert.match(finalLog, new RegExp(`listening on http://127\\.0\\.0\\.1:${proxyPort}`));
+      assert.match(finalLog, new RegExp(`Connected to browser CDP port ${mock1.port}`));
+      assert.match(finalLog, new RegExp(`Connected to browser CDP port ${mock2.port}`));
+      return { earlyErrorLogged: true, appendedAcrossRuns: true, reconnectedPort: mock2.port };
+    } finally {
+      if (child) await stopChild(child);
+      await mock1.close().catch(() => {});
+      if (mock2) await mock2.close().catch(() => {});
+    }
+  });
+
   await runTest('atomic-bind-and-fatal-error-guard', async () => {
     assert.ok(!proxySource.includes('function checkPortAvailable'), '仍存在先探测端口再监听的竞态窗口');
     assert.match(proxySource, /server\.once\('error',[\s\S]*EADDRINUSE/);

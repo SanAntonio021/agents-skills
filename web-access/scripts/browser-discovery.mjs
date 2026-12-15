@@ -19,32 +19,35 @@ export { getProxyPort, readConfig } from './runtime-config.mjs';
 
 // 已知支持 chrome://inspect#remote-debugging toggle 的浏览器
 // 加新浏览器：只改这里
-export function knownBrowsers() {
+export function knownBrowsers({ edgeDevToolsPath = null } = {}) {
   const home = os.homedir();
   const localAppData = process.env.LOCALAPPDATA || '';
+  const explicitEdgeDevToolsPath = edgeDevToolsPath ? path.resolve(edgeDevToolsPath) : null;
   switch (os.platform()) {
     case 'darwin':
       return [
         { id: 'chrome',        label: 'Chrome',         devToolsPath: path.join(home, 'Library/Application Support/Google/Chrome/DevToolsActivePort') },
         { id: 'chrome-canary', label: 'Chrome Canary',  devToolsPath: path.join(home, 'Library/Application Support/Google/Chrome Canary/DevToolsActivePort') },
         { id: 'chromium',      label: 'Chromium',       devToolsPath: path.join(home, 'Library/Application Support/Chromium/DevToolsActivePort') },
-        { id: 'edge',          label: 'Microsoft Edge', devToolsPath: path.join(home, 'Library/Application Support/Microsoft Edge/DevToolsActivePort') },
+        { id: 'edge',          label: 'Microsoft Edge', devToolsPath: explicitEdgeDevToolsPath || path.join(home, 'Library/Application Support/Microsoft Edge/DevToolsActivePort') },
       ];
     case 'linux':
       return [
         { id: 'chrome',   label: 'Chrome',         devToolsPath: path.join(home, '.config/google-chrome/DevToolsActivePort') },
         { id: 'chromium', label: 'Chromium',       devToolsPath: path.join(home, '.config/chromium/DevToolsActivePort') },
-        { id: 'edge',     label: 'Microsoft Edge', devToolsPath: path.join(home, '.config/microsoft-edge/DevToolsActivePort') },
+        { id: 'edge',     label: 'Microsoft Edge', devToolsPath: explicitEdgeDevToolsPath || path.join(home, '.config/microsoft-edge/DevToolsActivePort') },
       ];
-    case 'win32':
-      const edgeDevToolsPath = process.env.WEB_ACCESS_EDGE_DEVTOOLS_PATH
-        ? path.resolve(process.env.WEB_ACCESS_EDGE_DEVTOOLS_PATH)
+    case 'win32': {
+      const rawEdgeDevToolsPath = explicitEdgeDevToolsPath || process.env.WEB_ACCESS_EDGE_DEVTOOLS_PATH;
+      const resolvedEdgeDevToolsPath = rawEdgeDevToolsPath
+        ? path.resolve(rawEdgeDevToolsPath)
         : path.join(localAppData, 'Microsoft/Edge/User Data/DevToolsActivePort');
       return [
         { id: 'chrome',   label: 'Chrome',         devToolsPath: path.join(localAppData, 'Google/Chrome/User Data/DevToolsActivePort') },
         { id: 'chromium', label: 'Chromium',       devToolsPath: path.join(localAppData, 'Chromium/User Data/DevToolsActivePort') },
-        { id: 'edge',     label: 'Microsoft Edge', devToolsPath: edgeDevToolsPath },
+        { id: 'edge',     label: 'Microsoft Edge', devToolsPath: resolvedEdgeDevToolsPath },
       ];
+    }
     default:
       return [];
   }
@@ -62,9 +65,9 @@ export function checkPort(port, host = '127.0.0.1', timeoutMs = 2000) {
 }
 
 // 返回所有开了 toggle 且端口活的浏览器
-async function detectAll() {
+async function detectAll(options = {}) {
   const result = [];
-  for (const browser of knownBrowsers()) {
+  for (const browser of knownBrowsers(options)) {
     let content;
     try { content = fs.readFileSync(browser.devToolsPath, 'utf8'); }
     catch { continue; }
@@ -85,9 +88,9 @@ async function detectAll() {
 //   ambiguous = 没设偏好 + 至少一个浏览器开了 toggle，需问用户
 //   mismatch  = override/配偏好设了但未检测到对应 toggle，硬错
 //   empty     = 0 浏览器开 toggle 且未设偏好/override
-export async function selectBrowser(override = null, { readOnly = false } = {}) {
+export async function selectBrowser(override = null, { readOnly = false, edgeDevToolsPath = null } = {}) {
   runtimeEnvironment();
-  const detected = await detectAll();
+  const detected = await detectAll({ edgeDevToolsPath });
   const config = readOnly ? inspectCanonicalConfig().config : readConfig();
   const configured = config.WEB_ACCESS_BROWSER || null;
 

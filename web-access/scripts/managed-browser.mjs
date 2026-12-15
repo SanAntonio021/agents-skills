@@ -247,6 +247,70 @@ function runPowerShell(script) {
   }
 }
 
+export function quoteWindowsArg(value) {
+  const text = String(value);
+  if (text.length === 0) return '""';
+  if (!/[\s"]/.test(text)) return text;
+  const escaped = text.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1');
+  return `"${escaped}"`;
+}
+
+export function buildWindowsCommandLine(executable, args = []) {
+  return [quoteWindowsArg(executable), ...args.map(quoteWindowsArg)].join(' ');
+}
+
+export function parseWmiCreateResult(rawOutput) {
+  const trimmed = String(rawOutput || '').trim();
+  if (!trimmed) {
+    throw new Error('WMI Win32_Process.Create returned empty output.');
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    throw new Error(`WMI Win32_Process.Create returned invalid JSON: ${trimmed}`);
+  }
+  const returnValue = Number(parsed?.ReturnValue);
+  const pid = Number(parsed?.ProcessId);
+  if (returnValue !== 0) {
+    throw new Error(`WMI Win32_Process.Create failed with ReturnValue=${returnValue}.`);
+  }
+  if (!Number.isInteger(pid) || pid < 1) {
+    throw new Error(`WMI Win32_Process.Create returned invalid ProcessId=${parsed?.ProcessId}.`);
+  }
+  return { pid, returnValue };
+}
+
+export function launchDetachedWindowsProcess(executable, args = [], { cwd = null, showWindow = 0 } = {}) {
+  const commandLine = buildWindowsCommandLine(executable, args);
+  const resolvedWindow = Number.isInteger(showWindow) && showWindow >= 0 ? showWindow : 0;
+  const psScript = [
+    '$ErrorActionPreference = "Stop"',
+    `$startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]${resolvedWindow} }`,
+    '$invokeArgs = @{ CommandLine = $env:WEB_ACCESS_WMI_COMMAND_LINE; ProcessStartupInformation = $startup }',
+    'if ($env:WEB_ACCESS_WMI_CWD) { $invokeArgs.CurrentDirectory = $env:WEB_ACCESS_WMI_CWD }',
+    '$res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments $invokeArgs',
+    '@{ ReturnValue = $res.ReturnValue; ProcessId = $res.ProcessId } | ConvertTo-Json -Compress',
+  ].join('; ');
+  const env = {
+    ...process.env,
+    WEB_ACCESS_WMI_COMMAND_LINE: commandLine,
+    WEB_ACCESS_WMI_CWD: cwd ? path.resolve(cwd) : '',
+  };
+  const output = execFileSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-Command', psScript],
+    {
+      encoding: 'utf8',
+      timeout: 8000,
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env,
+    },
+  );
+  return { ...parseWmiCreateResult(output), commandLine };
+}
+
 export function getPortOwner(port = managedEdgeCdpPort()) {
   const output = runPowerShell(
     `$c=Get-NetTCPConnection -LocalPort ${Number(port)} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1; if($c){[string]$c.OwningProcess}`,
@@ -424,28 +488,44 @@ export async function acquireManagedLock(paths = managedBrowserPaths()) {
 
 function launchManagedEdge(paths, executable) {
   fs.mkdirSync(paths.profilePath, { recursive: true });
-  fs.mkdirSync(path.dirname(paths.logPath), { recursive: true });
-  const logFd = fs.openSync(paths.logPath, 'a');
   const cdpPort = managedEdgeCdpPort();
-  const testArgs = process.env.WEB_ACCESS_TEST_MODE === '1' &&
+  const testMode = process.env.WEB_ACCESS_TEST_MODE === '1';
+  const testArgs = testMode &&
     process.env.WEB_ACCESS_MANAGED_EDGE_HEADLESS === '1'
     ? ['--headless=new', '--disable-gpu']
     : [];
+  const edgeArgs = [
+    `--remote-debugging-port=${cdpPort}`,
+    `--user-data-dir=${paths.profilePath}`,
+    ...testArgs,
+    '--no-first-run',
+    '--no-default-browser-check',
+    'about:blank',
+  ];
+  if (os.platform() === 'win32' && !testMode) {
+    try {
+      const { pid } = launchDetachedWindowsProcess(executable, edgeArgs, {
+        cwd: paths.profilePath,
+        showWindow: 7,
+      });
+      return pid;
+    } catch (error) {
+      throw new ManagedBrowserError(
+        'managed_browser_launch_failed',
+        `Failed to launch managed Edge via Win32_Process.Create: ${error.message}`,
+      );
+    }
+  }
+  fs.mkdirSync(path.dirname(paths.logPath), { recursive: true });
+  const logFd = fs.openSync(paths.logPath, 'a');
   try {
     const child = spawn(
       executable,
-      [
-        `--remote-debugging-port=${cdpPort}`,
-        `--user-data-dir=${paths.profilePath}`,
-        ...testArgs,
-        '--no-first-run',
-        '--no-default-browser-check',
-        'about:blank',
-      ],
+      edgeArgs,
       {
         detached: true,
         stdio: ['ignore', logFd, logFd],
-        windowsHide: process.env.WEB_ACCESS_TEST_MODE === '1',
+        windowsHide: testMode,
       },
     );
     child.unref();

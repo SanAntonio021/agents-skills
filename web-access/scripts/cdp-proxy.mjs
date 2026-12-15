@@ -2,6 +2,7 @@
 // web-access dual-proxy.2: task-scoped CDP proxy protocol v2.
 
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { startPageDownload, downloadUrlAllowed } from './download-page.mjs';
 import { loginAutofillExpression, loginFormProgram, accessProbe } from './browser-access.mjs';
 import { readLoginCredential, credentialStoreInfo } from './login-credentials.mjs';
@@ -10,6 +11,7 @@ import { loadFederatedProviders, hostMatches, classifyReleaseAttributes, classif
 import { createPageFrames, FrameError } from './page-frames.mjs';
 import http from 'node:http';
 import os from 'node:os';
+import path from 'node:path';
 import { URL } from 'node:url';
 import { selectBrowser, findFallbackPort } from './browser-discovery.mjs';
 import { getProxyPort, readConfig, RuntimeConfigError } from './runtime-config.mjs';
@@ -18,8 +20,78 @@ import { BROKER_VERSION } from './broker-version.mjs';
 const REPORTED_BROKER_VERSION = process.env.WEB_ACCESS_TEST_MODE === '1' && process.env.WEB_ACCESS_TEST_REPORTED_BROKER_VERSION
   ? process.env.WEB_ACCESS_TEST_REPORTED_BROKER_VERSION : BROKER_VERSION;
 
+function parseArgValue(name) {
+  const argv = process.argv.slice(2);
+  for (let index = 0; index < argv.length; index++) {
+    if (argv[index] === name && argv[index + 1]) return argv[index + 1];
+    if (argv[index].startsWith(`${name}=`)) return argv[index].slice(name.length + 1);
+  }
+  return null;
+}
+
+function parseStrictArgValue(name) {
+  const argv = process.argv.slice(2);
+  for (let index = 0; index < argv.length; index++) {
+    if (argv[index] === name) {
+      const next = argv[index + 1];
+      if (!next || next.startsWith('--')) {
+        console.error(`[CDP Proxy] ${name} requires a non-empty value.`);
+        process.exit(2);
+      }
+      return next;
+    }
+    if (argv[index].startsWith(`${name}=`)) {
+      const value = argv[index].slice(name.length + 1);
+      if (!value) {
+        console.error(`[CDP Proxy] ${name} requires a non-empty value.`);
+        process.exit(2);
+      }
+      return value;
+    }
+  }
+  return null;
+}
+
+const LOG_FILE = parseStrictArgValue('--log-file');
+let logFd = null;
+if (LOG_FILE) {
+  try {
+    const resolvedLogFile = path.resolve(LOG_FILE);
+    fs.mkdirSync(path.dirname(resolvedLogFile), { recursive: true });
+    logFd = fs.openSync(resolvedLogFile, 'a');
+    const wrapStreamWrite = (stream) => {
+      const originalWrite = stream.write.bind(stream);
+      stream.write = (chunk, encoding, callback) => {
+        const enc = typeof encoding === 'string' ? encoding : undefined;
+        try {
+          const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), enc || 'utf8');
+          if (logFd !== null) fs.writeSync(logFd, buffer);
+        } catch {}
+        return originalWrite(chunk, encoding, callback);
+      };
+    };
+    wrapStreamWrite(process.stdout);
+    wrapStreamWrite(process.stderr);
+    process.once('exit', () => {
+      if (logFd !== null) {
+        try { fs.closeSync(logFd); } catch {}
+        logFd = null;
+      }
+    });
+  } catch (error) {
+    console.error(`[CDP Proxy] Failed to open --log-file ${LOG_FILE}: ${error.message}`);
+    process.exit(2);
+  }
+}
+
 const PROTOCOL_VERSION = 2;
 const BROWSER_OVERRIDE = parseBrowserArg();
+const RAW_DEVTOOLS_PATH = parseStrictArgValue('--devtools-path');
+if (RAW_DEVTOOLS_PATH !== null && !path.isAbsolute(RAW_DEVTOOLS_PATH)) {
+  console.error(`[CDP Proxy] --devtools-path must be an absolute path: ${RAW_DEVTOOLS_PATH}`);
+  process.exit(2);
+}
+const DEVTOOLS_PATH = RAW_DEVTOOLS_PATH ? path.resolve(RAW_DEVTOOLS_PATH) : null;
 const PROFILE_MODE = parseArgValue('--broker-profile-mode') ||
   (process.env.WEB_ACCESS_PROFILE_MODE === 'managed' ? 'managed' : 'existing');
 const MANAGED_INSTANCE_ID = parseArgValue('--managed-instance-id') ||
@@ -157,15 +229,6 @@ function parseBrowserArg() {
   return parseArgValue('--browser');
 }
 
-function parseArgValue(name) {
-  const argv = process.argv.slice(2);
-  for (let index = 0; index < argv.length; index++) {
-    if (argv[index] === name && argv[index + 1]) return argv[index + 1];
-    if (argv[index].startsWith(`${name}=`)) return argv[index].slice(name.length + 1);
-  }
-  return null;
-}
-
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -200,7 +263,7 @@ function websocketUrl(port, wsPath) {
 }
 
 async function discoverBrowser() {
-  const result = await selectBrowser(BROWSER_OVERRIDE);
+  const result = await selectBrowser(BROWSER_OVERRIDE, { edgeDevToolsPath: DEVTOOLS_PATH });
   if (result.kind === 'ok') {
     if (pinnedBrowserId && pinnedBrowserId !== result.browser.id) {
       throw new Error(`Proxy is pinned to ${pinnedBrowserId}; refusing ${result.browser.id}.`);
@@ -2912,7 +2975,7 @@ function existingProxyIsCompatible(health, capabilities, expectedCdpPort) {
 }
 
 async function waitForCompatibleProxy() {
-  const selected = await selectBrowser(CONFIGURED_BROWSER);
+  const selected = await selectBrowser(CONFIGURED_BROWSER, { edgeDevToolsPath: DEVTOOLS_PATH });
   const expectedCdpPort = selected.kind === 'ok' ? selected.browser.port : null;
   const deadline = Date.now() + 10_000;
   let lastHealth = null;

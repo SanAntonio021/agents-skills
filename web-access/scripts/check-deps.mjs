@@ -27,6 +27,7 @@ import {
   acquireManagedLock,
   ensureManagedEdge,
   getProcessCommandLine,
+  launchDetachedWindowsProcess,
   managedBrowserPaths,
   proxyCommandMatchesManaged,
   statusManagedEdge,
@@ -581,6 +582,25 @@ function proxyLogPath(browserId, proxyPort) {
 
 function startProxyDetached(browserId, proxyPort, extraEnv = {}, extraArgs = []) {
   const logFile = proxyLogPath(browserId, proxyPort);
+  const environment = runtimeEnvironment();
+  if (os.platform() === 'win32' && !environment.testMode) {
+    const profileMode = extraEnv.WEB_ACCESS_PROFILE_MODE === 'managed' ? 'managed' : 'existing';
+    const proxyArgs = [PROXY_SCRIPT, '--browser', browserId, ...extraArgs];
+    if (!proxyArgs.some((arg) => arg === '--broker-profile-mode' || arg.startsWith('--broker-profile-mode='))) {
+      proxyArgs.push('--broker-profile-mode', profileMode);
+    }
+    const devToolsPath = extraEnv.WEB_ACCESS_EDGE_DEVTOOLS_PATH ||
+      (browserId === 'edge' ? process.env.WEB_ACCESS_EDGE_DEVTOOLS_PATH : null);
+    if (devToolsPath) {
+      proxyArgs.push('--devtools-path', devToolsPath);
+    }
+    proxyArgs.push('--log-file', logFile);
+    const { pid } = launchDetachedWindowsProcess(process.execPath, proxyArgs, {
+      cwd: ROOT,
+      showWindow: 0,
+    });
+    return { pid, logFile };
+  }
   const logFd = fs.openSync(logFile, 'a');
   try {
     const child = spawn(process.execPath, [PROXY_SCRIPT, '--browser', browserId, ...extraArgs], {
@@ -844,6 +864,7 @@ async function ensureManagedProxy(managed, opts) {
         managed.instanceId,
       ]);
     } catch (error) {
+      diagnosticError(`proxy[edge]: 启动失败 — ${error.message}`);
       return makeResult({
         status: 'start_failed',
         browser,

@@ -1,1 +1,1 @@
-export const BROKER_VERSION = 'existing-edge.9';
+export const BROKER_VERSION = 'existing-edge.10';

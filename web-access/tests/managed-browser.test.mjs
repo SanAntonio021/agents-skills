@@ -8,11 +8,14 @@ import { fileURLToPath } from 'node:url';
 
 import {
   acquireManagedLock,
+  buildWindowsCommandLine,
   commandMatchesManagedEdge,
   managedBrowserPaths,
   managedInstanceId,
   parseDevToolsActivePort,
+  parseWmiCreateResult,
   proxyCommandMatchesManaged,
+  quoteWindowsArg,
 } from '../scripts/managed-browser.mjs';
 import {
   invokedAsMain,
@@ -511,4 +514,48 @@ test('download capability is advertised by the broker capabilities payload', () 
   assert.equal(capabilities.download.verifiesPdfSignature, true);
   assert.equal(capabilities.download.returnsSha256, true);
   assert.ok(capabilities.download.endpoint.includes('/download'));
+});
+
+test('Windows WMI command line quoting preserves managed proxy and Edge identity matching', () => {
+  assert.equal(quoteWindowsArg('--browser'), '--browser');
+  assert.equal(quoteWindowsArg('edge'), 'edge');
+  assert.equal(quoteWindowsArg(''), '""');
+  assert.equal(quoteWindowsArg("C:\\Users\\O'Brien 测试\\dir\\"), '"C:\\Users\\O\'Brien 测试\\dir\\\\"');
+  assert.equal(quoteWindowsArg('a "b" c'), '"a \\"b\\" c"');
+
+  const instanceId = 'a1b2c3d4e5f60718293a4b5c';
+  const proxyCmd = buildWindowsCommandLine('D:\\Program Files\\nodejs\\node.exe', [
+    "C:\\Users\\O'Brien 测试\\.agents\\skills\\web-access\\scripts\\cdp-proxy.mjs",
+    '--browser',
+    'edge',
+    '--broker-profile-mode',
+    'managed',
+    '--managed-instance-id',
+    instanceId,
+    '--devtools-path',
+    'C:\\Users\\Example User\\AppData\\Local\\web-access\\managed-edge-profile\\DevToolsActivePort',
+    '--log-file',
+    'C:\\Users\\Example User\\AppData\\Local\\Temp\\web-access-edge-3458.log',
+  ]);
+  assert.equal(proxyCommandMatchesManaged(proxyCmd, instanceId), true);
+  assert.ok(proxyCmd.startsWith('"D:\\Program Files\\nodejs\\node.exe" '));
+  assert.ok(proxyCmd.includes('--browser edge --broker-profile-mode managed'));
+
+  const profilePath = 'C:\\Users\\Example User\\AppData\\Local\\web-access\\managed-edge-profile';
+  const edgeCmd = buildWindowsCommandLine('C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe', [
+    '--remote-debugging-port=9222',
+    `--user-data-dir=${profilePath}`,
+    '--no-first-run',
+    '--no-default-browser-check',
+    'about:blank',
+  ]);
+  assert.equal(commandMatchesManagedEdge(edgeCmd, profilePath, 9222), true);
+});
+
+test('parseWmiCreateResult validates ReturnValue and ProcessId', () => {
+  assert.deepEqual(parseWmiCreateResult('{"ReturnValue":0,"ProcessId":43210}'), { pid: 43210, returnValue: 0 });
+  assert.throws(() => parseWmiCreateResult(''), /empty output/i);
+  assert.throws(() => parseWmiCreateResult('not-json'), /invalid JSON/i);
+  assert.throws(() => parseWmiCreateResult('{"ReturnValue":2,"ProcessId":0}'), /ReturnValue=2/);
+  assert.throws(() => parseWmiCreateResult('{"ReturnValue":0,"ProcessId":0}'), /invalid ProcessId/);
 });

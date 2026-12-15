@@ -104,18 +104,23 @@ read-only checker unchanged. Only the refresh helper opens a writable isolated t
 Match OOXML and COM fields through independently built composite identities: story identifier,
 zero-based field-begin ordinal in that story's OOXML order, normalized instruction text, and the
 parent ordinal/phase for an allowed nested field. Require a total bijection, never positional pairing
-alone. Skip boilerplate `word/footnotes.xml` and `word/endnotes.xml` parts that contain only
-empty separator entries (`separator` / `continuationSeparator` with `w:id <= 0` and no text,
-fields or bookmarks), because Word does not expose empty note stories in `StoryRanges`. For a nested TOC page field, verify that the COM TOC result's child-field collection matches
+alone. Word omits empty note stories from `StoryRanges`. Skip `word/footnotes.xml` and
+`word/endnotes.xml` when they contain only empty `separator` or `continuationSeparator` entries
+with `w:id <= 0`. Accept an optional sign and surrounding whitespace on integer IDs. Reject missing
+or invalid IDs. Ignore XML comments and blank text when checking for content. Text, fields,
+bookmarks and text boxes keep the story in the inventory.
+
+For a nested TOC page field, verify that the COM TOC result's child-field collection matches
 the expected `PAGEREF` children one-to-one. For text boxes in `mc:AlternateContent`, use `mc:Choice`
 as canonical and apply the same result to its `mc:Fallback` twin; Word exposes that story once, so do
 not count the twin as unmatched. Count differences, instruction mismatches, ambiguous parent/child
-mapping, unmapped fields or unsupported result structures abort the entire transplant. When an
-unlocked top-level `PAGE`, `NUMPAGES` or `SECTIONPAGES` field in a header or footer starts with an
-empty cached result (such as freshly emitted `docx-js` page numbers) and Word populates a valid
-page-number value on open without altering its lock or nesting state, transplant tolerates that
-evaluation difference without writing the populated page-number result back into the baseline field
-(leaving unaffected header or footer parts byte-identical).
+mapping, unmapped fields or unsupported result structures abort the entire transplant.
+
+Word may fill an empty `PAGE`, `NUMPAGES` or `SECTIONPAGES` cache in a header or footer on open.
+Allow this only if the field is unlocked, has no parent or child fields and has a plain text result
+both before and after evaluation. The new text must be nonblank, fit on one line and contain no
+control characters below U+0020 or recognized field errors. Accept any numbering format. Leave the
+original page cache untouched so otherwise unchanged headers and footers remain byte-identical.
 
 The refresh baseline is the prepared full document or the exact paragraph-stage output, not the
 original before authorized structural/prose edits. The field-scoped checker permits only textual

@@ -31,37 +31,12 @@ INTERNAL = {'SEQ', 'STYLEREF', 'REF', 'PAGEREF'}
 HEADER_FOOTER_PAGE_FIELDS = {'PAGE', 'NUMPAGES', 'SECTIONPAGES'}
 NOTE_SEPARATORS = {'separator', 'continuationSeparator'}
 NOTE_BOILERPLATE_TAGS = {
-    W + 'p', W + 'pPr', W + 'r', W + 'rPr',
+    W + 'p', W + 'r', W + 't',
     W + 'separator', W + 'continuationSeparator',
     W + 'footnoteRef', W + 'endnoteRef',
 }
 FIELD_ERROR = re.compile(r'Error!|错误[!！]|未定义书签|未找到引用源', re.I)
-NOTE_ID_RE = re.compile(r'^-?\d+$')
-CHINESE_SIMPLE_PAGE = re.compile(
-    r'^(?:'
-    r'[一二三四五六七八九]千(?:[一二三四五六七八九]百(?:[一二三四五六七八九]十[一二三四五六七八九]?)?|[〇零](?:[一二三四五六七八九]十[一二三四五六七八九]?|[一二三四五六七八九]))?'
-    r'|[一二三四五六七八九]百(?:[一二三四五六七八九]十[一二三四五六七八九]?|[〇零][一二三四五六七八九])?'
-    r'|[一二三四五六七八九]?十[一二三四五六七八九]?'
-    r'|[一二三四五六七八九][〇零一二三四五六七八九]{0,5}'
-    r')$'
-)
-CHINESE_TRAD_PAGE = re.compile(
-    r'^(?:'
-    r'[壹贰叁肆伍陆柒捌玖]仟(?:[壹贰叁肆伍陆柒捌玖]佰(?:[壹贰叁肆伍陆柒捌玖]拾[壹贰叁肆伍陆柒捌玖]?)?|零(?:[壹贰叁肆伍陆柒捌玖]拾[壹贰叁肆伍陆柒捌玖]?|[壹贰叁肆伍陆柒捌玖]))?'
-    r'|[壹贰叁肆伍陆柒捌玖]佰(?:[壹贰叁肆伍陆柒捌玖]拾[壹贰叁肆伍陆柒捌玖]?|零[壹贰叁肆伍陆柒捌玖])?'
-    r'|[壹贰叁肆伍陆柒捌玖]?拾[壹贰叁肆伍陆柒捌玖]?'
-    r'|[壹贰叁肆伍陆柒捌玖][零壹贰叁肆伍陆柒捌玖]{0,5}'
-    r')$'
-)
-PAGE_NUMBER_VALUE = re.compile(
-    r'^(?:'
-    r'\d{1,6}'
-    r'|(?=[IVXLCDM]+$)M{0,3}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})'
-    r'|(?=[ivxlcdm]+$)m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})'
-    r'|([A-Za-z])\1{0,2}'
-    r'|(?:(?:\d{1,3}|[A-Za-z])[-.]\d{1,6})'
-    r')$'
-)
+NOTE_ID_RE = re.compile(r'^[+-]?\d+$')
 XML_SPACE = '{http://www.w3.org/XML/1998/namespace}space'
 NUMBER = r'(?:[A-Za-z]\.)?\d+(?:[.\-]\d+)*[A-Za-z]?'
 LABEL = r'(?:Figure|Fig\.|Table|Equation|Eq\.|图|表|公式|式)'
@@ -186,7 +161,7 @@ class Field:
 
 def _parse_note_id(node):
     raw = node.get(W + 'id')
-    if raw is None or not NOTE_ID_RE.fullmatch(raw):
+    if raw is None or not NOTE_ID_RE.fullmatch(raw.strip()):
         raise ValueError(f'Invalid note id: {raw!r}')
     return int(raw)
 
@@ -195,34 +170,24 @@ def _is_empty_separator_note(node):
     note_id = _parse_note_id(node)
     if note_id > 0 or node.get(W + 'type') not in NOTE_SEPARATORS:
         return False
-    for child in node.iter():
-        if child is node:
-            continue
+    if any(text.strip() for text in node.itertext()):
+        return False
+    walk = etree.iterwalk(node, events=('start',))
+    for _, child in walk:
         if child.tag in {W + 'pPr', W + 'rPr'}:
-            continue
-        if any(ancestor.tag in {W + 'pPr', W + 'rPr'} for ancestor in child.iterancestors() if ancestor is not node):
-            continue
-        if child.tag not in NOTE_BOILERPLATE_TAGS:
-            return False
-        if (child.text and child.text.strip()) or (child.tail and child.tail.strip()):
+            walk.skip_subtree()
+        elif child is not node and child.tag not in NOTE_BOILERPLATE_TAGS:
             return False
     return True
 
 
 def _has_real_notes(root, kind):
     tag = W + ('footnote' if kind == 'footnotes' else 'endnote')
-    notes = root.findall(tag)
-    if any(child.tag != tag for child in root):
-        return True
-    return any(not _is_empty_separator_note(note) for note in notes)
+    return any(child.tag != tag or not _is_empty_separator_note(child) for child in root.iterchildren('*'))
 
 
 def _is_valid_page_number_value(text):
-    return bool(text) and bool(
-        PAGE_NUMBER_VALUE.fullmatch(text)
-        or CHINESE_SIMPLE_PAGE.fullmatch(text)
-        or CHINESE_TRAD_PAGE.fullmatch(text)
-    )
+    return bool(text.strip()) and all(ord(c) >= 32 for c in text) and not FIELD_ERROR.search(text)
 
 
 def _is_initial_header_footer_page_fill(before_field, after_field):

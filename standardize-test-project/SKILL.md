@@ -12,6 +12,7 @@ Build or adapt experimental programs with a consistent output contract. Reuse th
 ## Workflow
 
 1. Read the request, target project's rules, existing entry points and relevant files. Search existing acquisition and experiment implementations before adding code; reuse suitable functions. Reuse the confirmed scope and authorization. A read-only question ends with findings and suggestions; it does not authorize scaffolding, file changes or instrument access.
+   - For offline algorithm references intended to guide real-time hardware development, check before algorithm selection whether processing depends on future samples or iterates over a full frame, and estimate the required buffering and sustained throughput. Use those checks to choose the algorithm and define its real-time boundary. Do not treat full-frame buffering or single-pass processing as universal requirements.
 2. Select the necessary resources:
    - **General experimental project or output changes:** use [the output standard](references/standard.md). Read sections 1–3 for directories, observations and precision; section 4 for automatic plots/replot; section 5 for analysis, compatibility and safety; section 6 for retention and storage acceptance. Read the whole standard when implementing a complete output lifecycle. Ordinary output or plotting tasks do not load the workbench assets.
    - **Complete MATLAB TX/RX workbench:** follow [Workbench reuse](#workbench-reuse). Copy its complete dependencies, without also running the generic scaffold.

@@ -205,6 +205,8 @@ CC Switch v4.0.47 起已移除旧版 `get_common_config_snippet` / `set_common_c
 2. **供应商独有字段（Exclusive，`CODEX_EXCLUSIVE_TOP` 5 项）**：`model_context_window`、`model_auto_compact_token_limit`、`web_search`、`model_supports_reasoning_summaries`、`model_verbosity`。保存在单个供应商行内；切走该供应商时，若实时值仍等于切出供应商所写的值会被 CC Switch 自动删除。通过 `-Action common-config` 修改这 5 项时默认 `ExclusiveScope='refuse'`，需显式传 `ExclusiveScope='active-provider'`（或直接改目标供应商行）才写入单卡；第一期不支持多卡批量扇出。切换前用 `switch-preview` 核对将被删除的独有字段、`codexHistorySplit` 锁定风险与 OAuth 暂存状态。
 3. **客户端全局字段（Global）**：`[features]`（含 `apps`）、`[[skills.config]]`、`approval_policy`、`approvals_reviewer`、`sandbox_mode`、`[desktop]`、`[plugins.*]`、`[projects.*]` 等。切换供应商时不会覆盖，后台修改统一走 `Invoke-CcSwitchDesktop.ps1 -Action common-config`（`preview` → `apply`），不直接改 `config.toml`。
 
+`config.toml` 的 `[features]` 下 `fast_mode = true` 只打开客户端的 Fast 功能开关。要判断某次请求是否选择优先档及实际扣费，按 [Fast 优先档与翻倍计费](responses-validation.md#fast-优先档与翻倍计费)核对该次请求的 `service_tier` 和账单。
+
 上下文窗口字段口径：只在已从当前模型或客户端确认可用上限时设置 `model_context_window`（例如 `model_context_window = 272000`）。不要把 `model_auto_compact_*` 当作窗口容量设置；它们改变自动压缩的触发时机，可能让内容更早被压缩，除非用户另有明确目的，否则不要添加这两个字段。若仍处于旧版 snippet 兼容环境（`<= 4.0.23`），才由旧 Common Config 片段承载；无论哪一版本，保存都必须通过 CC Switch 受支持入口完成，不得直接改 Common Config 文件、`config.toml` 或数据库。
 
 保存后至少复核：当前生效供应商（直连模式看 `currentProviderCodex` 或官方 `get_current_provider`，代理路由模式看官方代理状态接口及 `live-state.json` 的 `apps.codex.proxy_route`）、目标 provider 的远端 `base_url`、Codex 最终入口和链路模式仍正确。要求实际链路验收时再做 Responses SSE；有反复覆盖线索时至少等待 60 秒比较 `config.toml` 哈希。上下文窗口数值只对已核实的模型/客户端组合成立，不能从 provider 名称或一次普通回复反推。

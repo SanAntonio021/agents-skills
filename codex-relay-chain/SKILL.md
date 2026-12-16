@@ -3,7 +3,7 @@ name: codex-relay-chain
 description: >
   Windows 上诊断和维护 Codex、CodexCont、CC Switch 及中转站的配置和请求链路。
   用于 provider 切换、认证失效、配置反复覆盖、代理回环、Responses SSE 缺陷、
-  高频自动压缩与中转 token 虚报、Common Config 与任务设置差异、权限模式、
+  高频自动压缩、中转 token 虚报、Fast 优先档与翻倍计费、Common Config 与任务设置差异、权限模式、
   Windows 初始化、旧任务认证及云端备份恢复问题。
   按具体故障选择检查；只读诊断不自动改配置或发送模型请求。
 ---
@@ -62,6 +62,7 @@ Desktop 自己维护的新任务默认值和任务级设置不属于 watcher 接
 - 配置归属、v4.0.47 实时配置三层边界、自定义 `modelCatalog` 误降级、权限模式、Windows 初始化、桌面会话启动独立 CLI 失败、Common Config、OAuth、旧任务认证、T3 Code 会话与提供方状态或云端恢复：[配置与认证](references/configuration-and-auth.md)。
 - 端口、provider、代理路由核对（`live-state.json`）、代理回环、key 覆盖、watcher、停用或恢复链路：[模式与供应商](references/relay-modes-and-providers.md)。
 - 流式文本、reasoning 字段、高频自动压缩与中转 token 虚报排查、502/503/524 分层归因及上游修复能力：[Responses 验证](references/responses-validation.md)。
+- 排查 [Fast 优先档与翻倍计费](references/responses-validation.md#fast-优先档与翻倍计费)时，按实际请求的 `service_tier` 核实，不能凭 `fast_mode = true` 判断。默认只读，用户明确测试范围和小额费用上限后才可做两笔直连对照。
 
 先用当前对话及相关文件定位目标，读取对应小节；无关入口、日志和历史案例不自动全读。
 只有关联线索影响当前判断时才扩大只读检查，修复仍在已有授权范围内。

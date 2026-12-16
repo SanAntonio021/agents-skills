@@ -109,7 +109,9 @@ Body 为 `{}`。只有 `handoff` task 可以恢复，且至少一个自建或已
 {"url":"https://example.com","background":true}
 ```
 
-每个任务新建 `background:true` 的自有 tab，不导航或激活用户原有页面；只有确需用户接管才激活本任务页面。只允许 `http:`、`https:` 和 `about:` URL。Proxy 固定先以 `about:blank` 创建 target，归属当前 task 并完成 attach/session 初始化后，才用 `Page.navigate` 前往请求 URL；返回 `201` 时该显式导航命令已经被浏览器接收。调用方仍应按需要用 `/wait` 与页面回读确认加载结果。Popup 按 `openerId` 自动继承 opener 的 task。
+每个任务默认用 `background:true` 新建自有 tab，不导航或激活用户原有页面。确需[可见截图](cdp-content.md#screenshot)且获准切到前台时，可用 `background:false` 新建任务页。已有任务页的 `handoff` 仅用于用户接管。
+
+只允许 `http:`、`https:` 和 `about:` URL。Proxy 固定先以 `about:blank` 创建 target，归属当前 task 并完成 attach/session 初始化后，才用 `Page.navigate` 前往请求 URL；返回 `201` 时该显式导航命令已经被浏览器接收。调用方仍应按需要用 `/wait` 与页面回读确认加载结果。Popup 按 `openerId` 自动继承 opener 的 task。
 
 `Target.createTarget` 超时后可能晚到。task 仍为 `active` 或 `handoff` 时，晚到 tab 继续归入原 task 并继续导航到原请求 URL；task 已按默认 `keep:false` 完成时，Proxy 关闭晚到 tab。`expired` 或 `keep:true` 的其他终态不再建立归属，但 Proxy 仍先尝试导航到原请求 URL，再释放给用户，不能遗留无意的空白页。首次返回 `UNKNOWN_RESULT` 后不得换 key 原样重试。
 
@@ -250,6 +252,7 @@ Body 为 `{}`。只有 `handoff` task 可以恢复，且至少一个自建或已
 | 410 | `LEGACY_API_DISABLED` | 迁移到 `/v2` |
 | 415 | `JSON_REQUIRED` | 使用 `application/json` |
 | 429 | `TASK_LIMIT_REACHED` | 完成或等待旧 task 回收 |
+| 504 | `CDP_TIMEOUT` | 读取超时，截图时先[检查页面可见性](cdp-content.md#screenshot) |
 | 504 | `UNKNOWN_RESULT` | 先读取状态，不得换 key 原样重试 |
 
 业务失败另附分类，不覆盖上述协议状态或既有 CLI 状态：

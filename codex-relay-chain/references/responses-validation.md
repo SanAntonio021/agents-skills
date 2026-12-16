@@ -4,7 +4,7 @@
 
 不要用 `/v1/models` 判断 Codex 是否可用。它只能初筛，不能证明 Responses 流和 reasoning 字段可用。
 
-使用真实 `stream=true` 的 `/v1/responses`，并用 list-form input，避免 CodexCont 把字符串 input 拆成字符。
+只查计费时直接看 [Fast 优先档与翻倍计费](#fast-优先档与翻倍计费)。获准验证流式响应时，使用真实 `stream=true` 的 `/v1/responses` 和 list-form input，避免 CodexCont 把字符串 input 拆成字符。
 
 请求形态示例，模型与推理强度按本次已授权目标替换，不把示例模型固定为探测默认值：
 
@@ -88,12 +88,23 @@ reasoning effort、`include`、`stream`、`store`、超时和其他请求形态�
 2. **再查中转站上报倍率与 SSE 缺陷**：
    - 对比同一 Codex 版本、同一模型在**不同中转站**或**同站不同上游线路**（如不同长度/前缀的 `response_id`）下的本地会话记录（`%USERPROFILE%\.codex\sessions\**\*.jsonl`）及切站时间点日志，核对 `input_tokens` / `cached_input_tokens` 相对实际请求内容是否存在系统性倍增（常见特征：常规长回复上报 ~1.67×–2.0×，短回复或压缩调用回落至 ~1.0×，或同会话中途换上游线路时历史不变但上报骤降一半）。
    - 检查 `%USERPROFILE%\.codex\logs_2.sqlite` 中同一时段是否伴随高频 `OutputTextDelta without active item` 等 Responses SSE 转换报错。
-3. **只读核对服务端实际扣费（不发模型请求）**：若目标中转站支持只读用量/账单接口（如 CC Switch `usage_script` 使用的 `GET /v1/usage`），在进程内存中调用该只读接口（严禁打印或落盘 API key）并与本地 rollout 同日 `input_tokens` / `cached_input_tokens` 汇总逐项对账，确认虚报 token 是否仅误导客户端压缩、还是已真实按虚报数值扣减余额。
-4. **结论边界与处置**：本地对照与 `/v1/usage` 对账足以坐实“服务端上报放大及实际多扣费”，但在缺少中转站服务端代码时，不能断定是站方刻意加倍率还是网关转发 Bug。两类情况均无法靠本地配置修补，获准修复后应通过受支持的 CC Switch 后台入口（`switch-preview` → `switch`）切至已验证 1× 的正常供应商，并提醒用户老会话需新开对话生效。
+3. 按 [Fast 优先档与翻倍计费](#fast-优先档与翻倍计费)分别核对请求档位、上报用量和实际扣费。仅凭上报异常无法判断站方意图。确认中转站异常且获准切换后，通过 CC Switch 后台（`switch-preview` → `switch`）切至已验证按正常倍率计费的供应商，并提醒用户新开对话。
 
 目标是“OAuth 登录 + 中转请求”时，SSE 通过后还要运行一次真实 `codex exec`。只有
 `codex login status` 为 ChatGPT、CLI 显示目标 `custom` provider、返回预期文本，且 CC Switch
 请求日志记录当前 provider HTTP 200，才证明身份和请求线路同时成立。
+
+### Fast 优先档与翻倍计费
+
+**默认只读，不发模型请求。** `config.toml` 中 `[features]` 下的 `fast_mode = true` 只是客户端功能开关。从 `%USERPROFILE%\.codex\logs_2.sqlite` 中对应的日志或实际请求负载核对 `service_tier`。`priority` 表示客户端请求了 Fast 优先档，`unset`（明确未设置）或 `default` 表示未指定优先档。日志没有记录该字段且缺少完整请求时，档位未知。
+
+**核对实际扣费。** 即使该站规定 Fast 按 2× 计费，也要通过只读账单或用量接口（如 `GET /v1/usage`）核对对应请求的扣款或余额变化。按该站模型、分组和档位费率分别计算未缓存输入、缓存输入和输出费用。仅凭 `priority` 或当日 token 汇总与本地一致，不能认定已翻倍扣费。API key 只在内存中使用，不打印、不写入文件。
+
+站方只试了短回复，或换了模型、分组后未复现异常，仍不能排除原条件下的问题。**仅当用户明确授权两笔直连测试，指定站点、模型、分组和小额总费用上限，且两笔费用能控制在限额内时，才做以下对照。**
+
+1. 绕过本地客户端和代理，直接向该站 `POST /v1/responses`，依次发两笔，不自动重试。沿用原模型、分组、`service_tier` 和同一份约 50K token 的合成输入，只改回复长度要求，一短一长（如长回复超过 150 token）。
+2. 每笔请求前后分别查只读账单，待入账后计算该笔实扣差额。用已知的合成输入长度核对上报的 `input_tokens`，确认实际回复一短一长，再比较各自应付与实扣金额，计入输出长度和缓存命中带来的正常价差。若有其他消费混入且无法分开，不能认定该笔多扣。
+3. 相同异常在直连时仍出现，说明本地客户端和代理并非触发该异常的必要条件。两笔未复现时，结论只限于本次样本。
 
 ### 上游 502/503/524 的归因
 

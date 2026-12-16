@@ -31,7 +31,7 @@ node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser edge --mode managed 
 
 正常页面操作不加全局锁。同一模式下的对话共享浏览器连接和站点登录状态，各自创建独立的 task、token 和后台标签页。若用户明确要求复用已有页面，按网站主机名或标题筛选候选并核实；没有这类线索时先询问，不宽泛扫描。当前 task 的已创建页面无法可靠读取时，可按技能正文用可信完整网址新建后台 tab；新页核实成功后，只清理来源可证明为本 task 创建的旧页。认领页面及其派生 popup 在 `complete keep:false` 或任务删除时只释放，不关闭。
 
-正常任务需同时确认 `ready:true`、浏览器身份和 `controlProbe.passed:true`。只读诊断跳过控制探针，单凭 `ready:true` 不能确认后台标签页可用。任务创建使用 `background:true`，不主动激活或抢占用户当前页面。
+正常任务需同时确认 `ready:true`、浏览器身份和 `controlProbe.passed:true`。只读诊断跳过控制探针，单凭 `ready:true` 不能确认后台标签页可用。新建标签页默认使用 `background:true`，不抢占用户当前页面。截图超时时先按[截图排查](cdp-content.md#screenshot)核对可见性。
 
 ## 状态恢复与实例身份
 

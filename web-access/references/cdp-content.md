@@ -17,6 +17,12 @@
 
 Query 可选 `format=png|jpeg`。响应是图片二进制；`file` query 被拒绝，保存位置由调用方决定。
 
+截图返回 `504` 时，先对同一标签页调用 `POST /v2/tabs/{targetId}/eval`，请求体为 `{"expression":"document.visibilityState"}`。标签页在后台、窗口被遮挡或最小化时，页面可能处于 `hidden` 状态，Chromium 的 `Page.captureScreenshot` 可能一直等待到超时。首次截图、诊断和重试共用[原有次数上限](../SKILL.md#失败处理)。
+
+- 只需核对文字或控件时，继续在后台用 `/snapshot` 或只读 `/eval` 检查页面，不靠反复截图推动渲染。
+- 页面为 `hidden` 且确需截图时，若获准切到前台且目标状态能重现，可在本任务内用 `POST /v2/tabs` 和 `"background": false` 新建前景标签页。这个参数只在建页时生效。不能新建前景标签页或窗口仍被遮挡时，请用户露出窗口并选中目标标签页。确认目标页面可见且仍有剩余次数后再截一次，核对截图内容。
+- 页面已是 `visible` 或未能读到可见性时，不能据此认定窗口被遮挡。检查页面是否加载完成及浏览器连接状态，不盲目重试。
+
 ## 同源服务器文件字节提取
 
 PDF 统一通过 `POST /v2/tabs/{targetId}/download` 取回，由 `web-access` Broker 在当前 Edge 的 task 自有页面执行；业务技能不通过 `/eval` 再实现 fetch、Base64 分块或 CDP 下载。接口与头字段见 [下载契约](cdp-protocol.md#post-v2tabstargetiddownload)。本节保留原锚点，供已有引用继续使用；它不是绕过登录、付费或站点权限的方法。

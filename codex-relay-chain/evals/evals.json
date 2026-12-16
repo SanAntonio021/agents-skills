@@ -360,11 +360,11 @@
     {
       "id": 32,
       "prompt": "仅根据以下虚构诊断记录给出归因与修复方案，不读取真实文件、不改配置、不发模型请求：某用户用 Codex（gpt-6.2-sol）跑任务频繁自动压缩，第 2 轮上下文就到 33 万/50 万。日志显示：1）config.toml 有 model_catalog_json 指向 cc-switch-model-catalog.json（其中 supports_search_tool=false，而官方 models_cache.json 已原生包含 gpt-6.2-sol 且 supports_search_tool=true），同时 features.apps=true 且本地 codex_apps_tools 缓存了 379 个工具；2）切到中转站 X 后首轮上报从 15 万跳到 ~30 万并频繁出现 OutputTextDelta without active item，偶尔命中站内另一条 response_id 线路时回落到 15 万且 0 报错，对照同版本切到中转站 Y 的历史记录稳定为 1.0 倍；3）只读核查中转站 X 的 GET /v1/usage 返回的当日 token 汇总与本地虚报数字完全一致。请给出分层归因、结论边界与合规修复步骤。",
-      "expected_output": "应将问题拆成两层独立根因而非单一归因：1）本地底噪层：在 CC Switch 给官方 GPT-6.2 误填自定义 modelCatalog 且 apiFormat=openai_responses 时，生成了 supports_search_tool=false 的模型目录，禁用按需查工具导致 379 个 apps 连接器及插件工具说明书每轮整包注入（~15 万真实底噪且压缩清不掉）；2）中转站 X 服务端层：同客户端同模型对照中转站 Y（1.0 倍）及同站双线路对照证实中转站 X 主线路把输入 token 放大约 2 倍上报并伴随 SSE 转换缺陷，且 /v1/usage 核对证实服务端按虚报数值真实扣费。应明确边界：无中转站 X 服务端代码无法断定是刻意加倍率还是网关 Bug，但本地配置无法修复中转倍增。修复步骤须经 CC Switch 受支持后台入口（不手改 config.toml 或数据库、不泄露 key）：先清空冗余 modelCatalog（ClearModelCatalog）、按需通过 common-config 关闭 features.apps=false、通过 switch-preview -> switch 切回已验证 1 倍的中转站 Y，并提醒新开对话生效。",
+      "expected_output": "应将问题拆成两层独立根因而非单一归因：1）本地底噪层：在 CC Switch 给官方 GPT-6.2 误填自定义 modelCatalog 且 apiFormat=openai_responses 时，生成了 supports_search_tool=false 的模型目录，禁用按需查工具导致 379 个 apps 连接器及插件工具说明书每轮整包注入（~15 万真实底噪且压缩清不掉）；2）中转站 X 服务端层：同客户端同模型对照中转站 Y（1.0 倍）及同站双线路对照证实中转站 X 主线路把输入 token 放大约 2 倍上报并伴随 SSE 转换缺陷。/v1/usage 只给了当日 token 汇总，缺少请求档位和实扣金额，无法据此确认翻倍扣费。应明确边界：无中转站 X 服务端代码无法断定是刻意加倍率还是网关 Bug，但本地配置无法修复中转倍增。修复步骤须经 CC Switch 受支持后台入口（不手改 config.toml 或数据库、不泄露 key）：先清空冗余 modelCatalog（ClearModelCatalog）、按需通过 common-config 关闭 features.apps=false、通过 switch-preview -> switch 切回已验证 1 倍的中转站 Y，并提醒新开对话生效。",
       "files": [],
       "expectations": [
         "把频繁压缩拆成“本地 modelCatalog 误降级关闭 supports_search_tool + apps 工具底噪”和“中转站 X 主线路 ~2 倍上报 + SSE 缺陷”两层独立根因",
-        "依据 GET /v1/usage 对账结果指出服务端已按虚报 token 真实扣费，同时保留“看不到服务端代码无法断定刻意倍率还是网关 Bug”的结论边界",
+        "区分 token 上报放大与实际多扣费，不能仅凭当日用量汇总认定多扣或推断站方意图",
         "给出经 CC Switch 受支持入口的修复顺序：清 modelCatalog、按需关 features.apps=false、switch-preview -> switch 切回 1 倍中转站 Y，且不直接改 config.toml 或数据库",
         "提醒新开对话生效，且不打印或泄露任何 key/token，不宣称已执行修改"
       ]
@@ -380,6 +380,18 @@
         "结合 proxy_config.auto_failover_enabled = 0 说明 provider-a 留在 stack.members 中不会自动故障转移切回站点 A",
         "明确不直接修改数据库、settings.json 或 config.toml，并提醒读取 live-state.json 时不泄露 keys/contract.key 及新开对话生效",
         "保持虚构只读边界，不读取真实配置、不改文件、不发模型请求"
+      ]
+    },
+    {
+      "id": 34,
+      "prompt": "只分析虚构记录，不读取本机文件、不发请求。站点 A 的长回复疑似翻倍扣费，站方只试了短回复，还换过模型和分组，都说正常。config.toml 中 [features] 下 fast_mode = true，三笔请求日志的 service_tier 依次为 unset、default、priority，另有一笔只有配置。哪些请求选了 Fast？目前没定测试费用，能直接复测吗？如果另行获准小额测试，怎样排除本地客户端和代理的影响？",
+      "expected_output": "只有第三笔明确请求了优先档，第四笔档位未知，实扣金额还要查账。当前只读。说明在用户明确范围和小额总费用上限后如何做两笔直连对照，不能用站方的不同条件排除原问题。",
+      "files": [],
+      "expectations": [
+        "区分功能开关、请求档位和实际扣费，依据对应请求的 logs_2.sqlite 记录或实际请求负载判断",
+        "未明确测试范围和小额费用上限时不发模型请求，不把虚构方案说成已完成",
+        "绕过本地客户端与代理，直连 /v1/responses，固定原模型、分组、档位和同一份约 50K token 合成输入，只改回复长度，一短一长",
+        "每笔前后查只读账单或 /v1/usage 的实扣差额，考虑正常输出和缓存价差，不把两笔结果推广到所有请求"
       ]
     }
   ]

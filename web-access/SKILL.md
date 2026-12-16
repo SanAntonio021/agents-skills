@@ -71,7 +71,8 @@ HTTP `/json/version` 或 `/json` 返回 404 只表示 HTTP 发现接口不可用
 - **宿主方法缺失**：遇到 `agent.documentation.search is not a function` 等宿主方法缺失，判定为工具版本或接口不兼容，报告具体方法后停止该入口；不重复调用，也不换参数伪装重试。
 - **浏览器控制故障**：按 `cdp_unreachable`、`tab_create_failed`、`action_timeout`、`browser_restart_required` 区分；先重读 `DevToolsActivePort` 并核验监听进程，再试 WebSocket `Browser.getVersion` 和后台 tab 创建。必要时正常重启 Edge 前记录原有页面，重启后恢复并复核页面和控制能力。仍失败时才切换已可用的 Browser Use 扩展，最后才使用 Computer Use；前台兜底后恢复原窗口。不得因单次 HTTP 404 重启浏览器。
 - **Broker 故障**：保留 `proxy_version_mismatch`、`control_probe_failed`、`task_capacity_reached` 等实际状态；不把它们改写成站点登录或学校权限问题。故障时不自动切换浏览器模式。
-- **安全只读的临时故障**：对已确认可安全重复的读取、下载或复查，连接超时、连接重置、临时 TLS 握手中断和 502/503/504 等错误，同一入口最多尝试 3 次（含首次），后两次分别等待约 10 秒、30 秒，并沿用有界的单次超时。工具内部重试和必要的诊断探针计入同一总次数，后续调用按剩余次数限制内部重试；探针成功也不重置次数。优先直接重试原只读步骤。
+- **截图超时**时，若 `GET /v2/tabs/{targetId}/screenshot` 返回 `504`，先用同一标签页的 `/eval` 查 `document.visibilityState`，按[截图排查](references/cdp-content.md#screenshot)处理，不直接重试。只有确需截图且获准切到前台时，才新建前景标签页。
+- **安全只读的临时故障**：对已确认可安全重复的读取、下载或复查，连接超时、连接重置、临时 TLS 握手中断和 502/503/504 等错误，同一入口最多尝试 3 次（含首次），后两次分别等待约 10 秒、30 秒，并沿用有界的单次超时。工具内部重试和必要的诊断探针计入同一总次数，后续调用按剩余次数限制内部重试；探针成功也不重置次数。除上述截图超时外，优先直接重试原只读步骤。
 - **站点访问失败**：将 `auth_required`、`verification_required`、`access_denied`、`challenge` 与浏览器控制失败分开记录。目标站点要求登录且无法按授权继续时，按实际 `browserMode` 说明情况。`existing` 模式说明日常 Edge 尚未登录该站点，无需再询问是否切到 `existing`。只有明确选用 `managed` 时才报告“受管专用 Edge 未登录”。保持原任务的只读或操作范围，不自动切换模式。对 401/403/429/418、访问检查页和反爬挑战不做无上限重试；最多先完成一次控制层恢复，再依据真实页面判断认证、验证、站点拒绝或机构权限不足，不能换端点/工具绕过站点限制。
 - **文件校验失败**：保留 `not_pdf`、`incomplete`、`identity_mismatch`、`too_large`、`download_timeout` 等具体原因；不得把 HTML 登录页、访问检查页或截断内容作为 PDF 返回。
 - **写操作或结果未知**：先读取实际状态，核对目标、账号、内容和是否已生效；不得直接重放。只有实际状态证明未生效、操作可安全重复且仍在原授权范围内时，才允许恢复。

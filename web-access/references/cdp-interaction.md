@@ -64,7 +64,7 @@ ref 在 Proxy 内绑定 `taskId + targetId + generation + backendDOMNodeId`，�
 
 若 `STALE_REF` 返回 `details.reason:"obscured"` 且 `details.obscuredBy:null`，说明该节点的几何中心落在当前视口外（`document.elementFromPoint(x, y)` 返回空），而非被弹层挡住。先看 `details.x` / `details.y` 区分两类情况：若只是页面滚动后不在当前视口内，先滚到可见区域再重新 snapshot 操作；若坐标为远超视口的大负值（如 `x < -1000`，常见于自定义样式的复选框、标签式输入框等传统表单，把原生 `<input>` 移到屏幕外但仍保留在 AX tree 中），不要反复重试该隐藏 `<input>`，改操作关联的可见 `<label>`、可见外层容器或可见输入/文本区域（必要时先点击可见容器再输入），动作后回读原生控件或页面状态确认生效。
 
-后台标签里的弹窗和模态框常放在较深的 DOM 层级，默认 `depth` 的 snapshot 可能看不到，如 IEEE 的机构登录面板；找不到预期控件时用 `depth=40` 重新 snapshot，必要时先截图带动页面渲染一帧。
+后台标签里的弹窗和模态框常放在较深的 DOM 层级，默认 `depth` 的 snapshot 可能看不到，如 IEEE 的机构登录面板。找不到预期控件时用 `depth=40` 重新 snapshot，控件已加载但位置异常时检查[后台标签页的弹层与菜单](#后台标签页的弹层与菜单)。
 
 首版不支持跨域 OOPIF ref。
 
@@ -152,7 +152,7 @@ JavaScript dialog 的处理按上文执行；接口要求确认参数时依据�
 
 处理按以下顺序，不为此激活标签页或抢焦点：
 
-1. 在本 task 自有页面内用 `/eval` 装一次补丁，把 `requestAnimationFrame` 换成基于 `setTimeout` 的实现；导航或刷新后重装。装好后先关闭再重新打开弹层，再读坐标操作。补丁只改当前页面的脚本环境。页面首次渲染完成后再装：后台的 `setTimeout` 同样被限流，过早装会让首屏渲染更慢。首屏迟迟不出现时，调用一次 `/screenshot` 能带动页面渲染一帧，之后再读 DOM（2026-11-21 实测：截图前读不到组件，截图后立即可读）。
+1. 在本 task 自有页面内用 `/eval` 装一次补丁，把 `requestAnimationFrame` 换成基于 `setTimeout` 的实现；导航或刷新后重装。装好后先关闭再重新打开弹层，再读坐标操作。补丁只改当前页面的脚本环境。页面首次渲染完成后再装：后台的 `setTimeout` 同样被限流，过早装会让首屏渲染更慢。首屏迟迟不出现时，用 `/wait` 等待目标元素再读 DOM。后台截图偶尔能推动一帧渲染，也可能超时，不用它等待首屏。截图返回 `504` 时按[截图排查](cdp-content.md#screenshot)处理。
 
    ```js
    (()=>{if(window.__rafPatched)return 'already';window.__rafPatched=true;let id=0;const m=new Map();

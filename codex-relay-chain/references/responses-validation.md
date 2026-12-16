@@ -86,9 +86,11 @@ reasoning effort、`include`、`stream`、`store`、超时和其他请求形态�
 
 1. **先查本地真实底噪层**：按[配置与认证](configuration-and-auth.md#自定义模型列表modelcatalog误降级官方-gpt-模型)核对 `config.toml` 中的 `model_catalog_json`、`[features] apps`、`model_auto_compact_token_limit`，以及 `cc-switch-model-catalog.json` 与 `models_cache.json` 的 `supports_search_tool` 状态，排除工具说明书整包注入造成的真实底噪。
 2. **再查中转站上报倍率与 SSE 缺陷**：
+   - 优先看原始 Responses SSE 的 `response.completed` 事件中 `response.usage` 的逐项统计。若 `usage.attribution` 完整列出不重复的原始用量，将顶层 `usage` 的 `input_tokens`、`output_tokens`、`output_tokens_details.reasoning_tokens` 分别除以明细中对应字段之和，得到该笔输入、输出、推理各自的上报倍数。字段缺失或分母为零的项无法计算。同站同模型的不同分组可能走不同上游或网关，须逐组核对，不能外推整站。
+   - 缺少可用明细时，重点核对同一会话切站前后的输入变化，以及客户端版本、模型、工具和系统提示相同的各站新会话首轮输入分布。仅凭分布只能估算倍数。
    - 对比同一 Codex 版本、同一模型在**不同中转站**或**同站不同上游线路**（如不同长度/前缀的 `response_id`）下的本地会话记录（`%USERPROFILE%\.codex\sessions\**\*.jsonl`）及切站时间点日志，核对 `input_tokens` / `cached_input_tokens` 相对实际请求内容是否存在系统性倍增（常见特征：常规长回复上报 ~1.67×–2.0×，短回复或压缩调用回落至 ~1.0×，或同会话中途换上游线路时历史不变但上报骤降一半）。
    - 检查 `%USERPROFILE%\.codex\logs_2.sqlite` 中同一时段是否伴随高频 `OutputTextDelta without active item` 等 Responses SSE 转换报错。
-3. 按 [Fast 优先档与翻倍计费](#fast-优先档与翻倍计费)分别核对请求档位、上报用量和实际扣费。仅凭上报异常无法判断站方意图。确认中转站异常且获准切换后，通过 CC Switch 后台（`switch-preview` → `switch`）切至已验证按正常倍率计费的供应商，并提醒用户新开对话。
+3. 上报倍数只能说明响应里的计数差异。按 [Fast 优先档与翻倍计费](#fast-优先档与翻倍计费)核对请求档位和只读账单或 `/v1/usage` 中对应请求的实扣。当日用量汇总相符不能证明按放大值扣费，也不能据此判断站方意图。确认中转站异常且获准切换后，通过 CC Switch 后台（`switch-preview` → `switch`）切至已验证按正常倍率计费的供应商，并提醒用户新开对话。
 
 目标是“OAuth 登录 + 中转请求”时，SSE 通过后还要运行一次真实 `codex exec`。只有
 `codex login status` 为 ChatGPT、CLI 显示目标 `custom` provider、返回预期文本，且 CC Switch

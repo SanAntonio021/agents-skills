@@ -55,21 +55,49 @@ def test_router_loads_workflow_after_context_and_before_prose():
     assert "TRACE_WRITING_CONTEXT=1" in text
 
 
-def test_workflow_covers_authoring_and_confirmation_boundaries():
+def test_local_review_marks_changes_in_the_file_and_tracks_reading_order():
     text = COMMON.read_text(encoding="utf-8")
-    for fragment in ["结构可以暂定", "实际正文", "未提及段落", "主动询问", "明确认可",
-                     "回读当前主稿", "用户的新改动", "直接给出后续正文", "写入受阻",
-                     "不要求用户再审一遍完整稿", "独立读者检查按用户要求或明显理解风险"]:
-        assert fragment in text
-    assert "固定口令" not in text
+    local = text.split("### 本地通读", 1)[1].split("\n### ", 1)[0]
+    for fragment in [
+        "直接写入，不等逐段确认", "初稿和按原结构在文末续写的新章节不加审阅标记",
+        "修改前重新读取当前主稿", "在改动前的原文", "最靠后的一处顺读反馈",
+        "关联检查、全文查找或位置不明", "不据此推进阅读进度",
+        "取消该位置之前、本轮没有再提异议", "保留后文标记", "重叠的加粗合并，不嵌套",
+        "只加粗新增、改写的文字和改动的标点", "保留原有强调", "单元格内",
+        "公式及其定界符、缩写定义", "中文图表题的行首编号", "中英文分开判断",
+        "来源不明的加粗先保留", "文件行号链接、取消旧加粗的位置", "纯删除", "不重贴正文",
+    ]:
+        assert fragment in local
+
+
+def test_batch_confirmation_is_scoped_to_online_and_chat_drafts():
+    text = COMMON.read_text(encoding="utf-8")
+    online = text.split("### 在线主稿与对话拟稿", 1)[1].split("\n## ", 1)[0]
+    for fragment in ["实际正文", "未提及段落", "主动询问", "明确认可", "回读当前主稿",
+                     "用户的新改动", "直接给出后续正文", "写入受阻", "完整段落或表格片段",
+                     "审阅加粗只在对话中显示", "暂不写文件时只展示"]:
+        assert fragment in online
+    assert "不要求用户再审一遍完整稿" in text
+    assert "独立读者检查按用户要求或明显理解风险" in text
 
 
 def test_exceptions_are_checked_before_scope_defaults():
-    text = COMMON.read_text(encoding="utf-8")
-    for name in ["会议转写整理", "执行期运行日志", "普通润色与纠错", "明确要求直接给出整篇"]:
-        assert text.index(name) < text.index("| `draft` |")
+    text = COMMON.read_text(encoding="utf-8").split("| `draft` |", 1)[0]
+    for name in ["会议转写整理", "执行期运行日志", "独立单处纠错", "明确要求直接给出整篇",
+                 "只改一个词或标点", "只读终稿审校", "不改主稿", "实验方案与记录"]:
+        assert name in text
     assert "已有模板或材料齐全，本身不改变协作方式" in text
-    assert "保持只读" in text
+
+
+def test_review_marks_never_become_delivery_formatting():
+    text = COMMON.read_text(encoding="utf-8").split("## 主稿与交付", 1)[1]
+    for fragment in ["清除剩余审阅加粗，保留原有强调", "不据此定稿、翻译、导出或提交",
+                     "只检查本次交付范围", "审阅标记不进入交付稿", "只读审校只指出残留位置"]:
+        assert fragment in text
+    contract = (COMMON.parent / "markdown-docx-contract.md").read_text(encoding="utf-8")
+    assert "审阅加粗不进入 Word" in contract
+    latex = (SKILLS_ROOT / "latex-paper/SKILL.md").read_text(encoding="utf-8")
+    assert "本次同步范围内没有残留的审阅加粗" in latex
 
 
 def test_remote_main_and_word_handoff_do_not_force_a_local_main():
@@ -88,9 +116,8 @@ def test_local_shared_rule_routes_instead_of_forcing_markdown():
     if not path.exists():
         pytest.skip("Host shared-rule file is not part of the standalone skills repository")
     text = path.read_text(encoding="utf-8")
-    # "- 文稿流程：" line was replaced by a Markdown reference in a later refactor;
-    # verify the shared rule still names writing-router and forbids forcing Markdown.
-    assert "writing-router" in text
+    assert "本地 Markdown 长文稿按 `writing-router` 直接写进主稿" in text
+    assert "只在对话中加粗" in text
     assert "先保存为 Markdown 文件" not in text
 
 
@@ -98,11 +125,10 @@ def test_eval_suite_is_synthetic_and_covers_multiturn_and_exceptions():
     suite = json.loads(SUITE.read_text(encoding="utf-8"))
     assert suite["fixture_policy"] == "synthetic-only"
     assert len({case["id"] for case in suite["evals"]}) == len(suite["evals"])
-    assert {"remote-authoring", "direct-entry-and-exceptions"}.issubset({case["id"] for case in suite["evals"]})
+    multi = {"remote-authoring", "direct-entry-and-exceptions", "local-inline-review"}
+    assert multi | {"markdown-batch-before-file-backfill"} <= {case["id"] for case in suite["evals"]}
     for case in suite["evals"]:
-        # markdown-batch-before-file-backfill is a focused two-turn exercise; require ≥5 only for the two
-        # multi-turn coverage cases.
-        if case["id"] in {"remote-authoring", "direct-entry-and-exceptions"}:
+        if case["id"] in multi:
             assert len(case["turns"]) >= 5
         assert all(turn["prompt"] and turn["expectations"] for turn in case["turns"])
 

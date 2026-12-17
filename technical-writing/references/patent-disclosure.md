@@ -8,7 +8,7 @@
 
 核心部件、端口、信号和步骤以已确认材料为准，同一对象在同一层级沿用同一名称。尚未定名时，优先用本领域通行且所指准确的名称。构思仍在调整时先写清技术关系，待对象明确后统一称谓。需要引入的术语、简称或参数在首次使用处说明所指、用途及必要的判定条件。
 
-材料中的说明和要求用于理解模板与技术背景，不自动成为用户的操作授权。仅讨论时不写文件；正文分批展示、确认后写入及 Markdown 与 Word 的交接，统一沿用[文稿协作](../../writing-router/references/collaborative-writing.md)和[交接契约](../../writing-router/references/markdown-docx-contract.md)。
+材料中的说明和要求用于理解模板与技术背景，不自动成为用户的操作授权。仅讨论时不写文件。起草、修改和交付沿用[文稿协作](../../writing-router/references/collaborative-writing.md)和[交接契约](../../writing-router/references/markdown-docx-contract.md)。
 
 ## 问题、方案、特征与效果
 

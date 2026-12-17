@@ -243,7 +243,7 @@ class ParagraphQualityTests(unittest.TestCase):
         self.assertEqual(1, text.count(heading))
         section = text.split(heading, 1)[1].split("\n## ", 1)[0]
         for fragment in [
-            "首次起草、续写、局部修改或审查前", "每次展示正文前", "loaded_refs",
+            "首次起草、续写、局部修改或审查前", "每次展示正文前", "所有展示前检查都在写入前完成", "loaded_refs",
             "标题和图表说明", "不扩展到普通对话讨论回复", "上下文已缺失",
             "先核对数字、公式、术语、完成状态和成立条件", "没有损失就删除",
             "对照材料检查实际增删", "合理推断不能写成已确认安排",
@@ -265,24 +265,24 @@ class ParagraphQualityTests(unittest.TestCase):
         self.assertIn((SKILLS_ROOT / CATALOG).resolve(), linked_paths(path))
         self.assertIn((SKILLS_ROOT / VOCAB).resolve(), linked_paths(path))
 
-    def test_collaboration_checks_revisions_before_showing_and_preserves_approval(self):
+    def test_direct_writing_and_online_drafts_have_distinct_checkpoints(self):
         path = SKILLS_ROOT / COLLABORATION
         text = read_text(path)
-        section = text.split("## 正文循环", 1)[1].split("\n## ", 1)[0]
+        cycle = text.split("## 正文循环", 1)[1].split("\n## ", 1)[0]
+        shared, rest = cycle.split("### 本地通读", 1)
+        local, online = rest.split("### 在线主稿与对话拟稿", 1)
         self.assertIn((SKILLS_ROOT / COMMON).resolve(), linked_paths(path))
-        self.assertIn("中文正文展示前检查", section)
-        self.assertRegex(
-            section,
-            r"起草或修改\s*→\s*展示前检查\s*→\s*展示\s*→\s*用户确认\s*→\s*原样写入并回读",
-        )
+        self.assertIn("中文正文展示前检查", shared)
+        self.assertIn("论文严格缩写等检查都在写入前完成", shared)
+        self.assertIn("直接处理任务在交付或写入前检查，不增加确认轮次", shared)
+        self.assertIn("材料充分就直接改文件", local)
+        self.assertNotIn("用户确认 →", local)
         for fragment in [
-            "直接处理任务在交付或写入前检查，不增加确认轮次",
-            "先检查修改后的中文正文，再在对话中给出",
-            "不能用上批的检查代替本次检查", "原样写入已认可的正文",
-            "不在写入时悄悄重写", "中文后续正文也须先检查",
-            "只报告问题，不生成替换稿",
+            "起草或修改 → 展示前检查 → 展示 → 用户确认 → 原样写入并回读",
+            "先检查修改后的中文正文，再在对话中给出", "不能用上批的检查代替本次检查",
+            "原样写入已认可的正文", "不在写入时悄悄重写", "中文后续正文也须先检查",
         ]:
-            self.assertIn(fragment, section)
+            self.assertIn(fragment, online)
 
     def test_vocab_distinguishes_contextual_batch_checks_from_full_audit(self):
         path = SKILLS_ROOT / VOCAB
@@ -365,7 +365,8 @@ class ParagraphQualityTests(unittest.TestCase):
         vocab = read_text(SKILLS_ROOT / VOCAB)
         self.assertIn('默认只交付正文或审查意见，不附检查记录和改写理由', router)
         self.assertIn('完整正式稿才运行词表审计', paper)
-        self.assertIn('局部文本：只给修改稿', paper)
+        self.assertIn('对话中改句只给修改稿', paper)
+        self.assertIn('只回复定位链接', paper)
         self.assertIn('不为这些操作启动完整报告审计', report)
         self.assertIn('不能把未验收自动接成该交期结论的转折', report)
         self.assertIn('不要求在交付正文时宣布结果', vocab)
@@ -380,7 +381,10 @@ class ParagraphQualityTests(unittest.TestCase):
         self.assertIn("英文论文起草", paper)
         self.assertIn("Sainani", paper)
         self.assertIn("上下文重复", paper)
-        self.assertIn("Before displaying any English paper prose", english)
+        self.assertIn("Before displaying or directly writing English paper prose", english)
+        for entry in (router, paper):
+            self.assertIn("每次展示或写入正文前", entry)
+        self.assertIn("审阅加粗不带入英文", paper)
         self.assertIn("Sainani", english)
         self.assertIn("repetition against the surrounding context", english)
         self.assertIn("英文论文起草", router)

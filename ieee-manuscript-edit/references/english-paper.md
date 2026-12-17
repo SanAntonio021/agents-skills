@@ -27,7 +27,7 @@ Claims such as “widely used,” “the first,” “state of the art,” or �
 
 Read the `vocab/英文/通用.md` and `vocab/英文/论文.md` files shipped with the `style-vocab` skill when available. Read `vocab/术语.md` only when bilingual terms need alignment.
 
-Before displaying any English paper prose drafted, translated from Chinese, or locally revised, read the [AI-smell catalog](../../writing-router/references/ai-smell-catalog.md) and the core checks from rounds 1–3 of [Sainani sentence review](sainani-sentence-review.md). Check for removable redundancy, direct verbs instead of avoidable nominalizations, and repetition against the surrounding context. Keep the check within the requested passage. Full drafts, structural rewrites, final audits, and `audit_only` use the complete review appropriate to their scope.
+Before displaying or directly writing English paper prose in local Markdown, read the [AI-smell catalog](../../writing-router/references/ai-smell-catalog.md) and the core checks from rounds 1–3 of [Sainani sentence review](sainani-sentence-review.md). Check for removable redundancy, direct verbs instead of avoidable nominalizations, and repetition against the surrounding context. Apply these checks to drafts, translations from Chinese, and local edits within the requested passage. Full drafts, structural rewrites, final audits, and `audit_only` use the complete review appropriate to their scope.
 
 Before writing or merging prose into the manuscript, run the strict acronym whitelist audit described in [final-audit.md](final-audit.md), including any project `术语.md` that exists. Record the references actually read in `loaded_refs`.
 

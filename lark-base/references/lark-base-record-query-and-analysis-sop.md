@@ -61,7 +61,7 @@ SOP 选定这条路径后再读取 [data-query DSL](lark-base-data-query.md)。�
 
 ## 5. Manifest 与 NDJSON 结构
 
-`--output ./records.ndjson` 在当前工作目录生成记录文件和同名 `.manifest.json`；一次性导出分析应先将工作目录切到系统临时目录的任务独立子目录再执行，用完即删，避免在项目或仓库根目录残留临时导出文件。高频 manifest 字段：
+`+record-get` / `+record-list` / `+record-search` 默认 `ndjson` 格式，省略 `--output` 或使用 `--output ./records.ndjson` 时都会在当前工作目录生成记录文件和同名 `.manifest.json`；一次性导出分析应先将工作目录切到系统临时目录的任务独立子目录再执行，用完即删，避免在项目或仓库根目录残留临时导出文件。高频 manifest 字段：
 
 | 字段 | 分析用途 |
 | --- | --- |

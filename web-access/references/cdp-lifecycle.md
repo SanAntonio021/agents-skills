@@ -25,7 +25,7 @@ node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser edge --mode managed 
 
 `existing` 使用日常 Edge 和 Broker `3456`，CDP 端口从 `DevToolsActivePort` 动态读取。`managed` 使用独立目录 `%LOCALAPPDATA%\web-access\managed-edge-profile`、CDP 端口 `9222` 和 Broker `3458`。Chrome Broker 使用 `3457`。每个任务默认在后台新建自己的标签页，不修改用户原有页面。只有用户明确要求使用已开的页面时，才按网站主机名或标题筛选并核对后认领；缺少这类线索时先询问。来源可证明为本 task 创建的页面和 popup 可在收尾时关闭；认领页面及其派生 popup 只能释放和断开 session。
 
-在 Windows 生产环境中，`check-deps.mjs` 通过 `Win32_Process.Create` 独立启动 `existing` 和 `managed` 两种模式的 Broker，只有 `managed` 模式还会按需启动受管专用 Edge。终端退出时，Windows 不会随终端的进程树一起回收这些进程。Broker 通过 `--log-file` 追加写入原有临时日志。受管 Edge 不继承父进程的日志句柄，启动后仍需验证调试端点。
+在 Windows 生产环境中，`check-deps.mjs` 通过 `Win32_Process.Create` 独立启动 `existing` 和 `managed` 两种模式的 Broker，只有 `managed` 模式还会按需启动受管专用 Edge。终端退出时，Windows 不会随终端的进程树一起回收这些进程。Broker 工作目录设在日志目录（不指向技能安装目录），避免在 Windows 上锁住技能目录并妨碍后续技能更新；通过 `--log-file` 追加写入原有临时日志。受管 Edge 不继承父进程的日志句柄，启动后仍需验证调试端点。
 
 独立启动失败时直接报告错误，不改用会随终端退出的普通子进程。若系统策略禁用了该接口，`existing` 模式可用宿主支持的常驻后台进程运行 `node "<web-access技能目录>/scripts/cdp-proxy.mjs" --browser edge --broker-profile-mode existing`，避免每次重建连接都触发授权提示。隔离测试模式（`WEB_ACCESS_TEST_MODE=1`）与非 Windows 环境仍使用普通子进程。
 

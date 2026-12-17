@@ -580,8 +580,14 @@ function proxyLogPath(browserId, proxyPort) {
   return path.join(logRoot, `web-access-${browserId}-${proxyPort}.log`);
 }
 
+export function proxyWorkingDirectory(logFile) {
+  return path.dirname(path.resolve(logFile));
+}
+
 function startProxyDetached(browserId, proxyPort, extraEnv = {}, extraArgs = []) {
   const logFile = proxyLogPath(browserId, proxyPort);
+  const proxyCwd = proxyWorkingDirectory(logFile);
+  fs.mkdirSync(proxyCwd, { recursive: true });
   const environment = runtimeEnvironment();
   if (os.platform() === 'win32' && !environment.testMode) {
     const profileMode = extraEnv.WEB_ACCESS_PROFILE_MODE === 'managed' ? 'managed' : 'existing';
@@ -596,7 +602,7 @@ function startProxyDetached(browserId, proxyPort, extraEnv = {}, extraArgs = [])
     }
     proxyArgs.push('--log-file', logFile);
     const { pid } = launchDetachedWindowsProcess(process.execPath, proxyArgs, {
-      cwd: ROOT,
+      cwd: proxyCwd,
       showWindow: 0,
     });
     return { pid, logFile };
@@ -604,6 +610,7 @@ function startProxyDetached(browserId, proxyPort, extraEnv = {}, extraArgs = [])
   const logFd = fs.openSync(logFile, 'a');
   try {
     const child = spawn(process.execPath, [PROXY_SCRIPT, '--browser', browserId, ...extraArgs], {
+      cwd: proxyCwd,
       detached: true,
       stdio: ['ignore', logFd, logFd],
       env: {

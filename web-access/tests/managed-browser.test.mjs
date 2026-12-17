@@ -22,6 +22,7 @@ import {
   judgeCdpAvailability,
   managedProxyIssue,
   probeBrowserControl,
+  proxyWorkingDirectory,
 } from '../scripts/check-deps.mjs';
 import {
   canonicalConfigPath,
@@ -559,4 +560,15 @@ test('parseWmiCreateResult validates ReturnValue and ProcessId', () => {
   assert.throws(() => parseWmiCreateResult('not-json'), /invalid JSON/i);
   assert.throws(() => parseWmiCreateResult('{"ReturnValue":2,"ProcessId":0}'), /ReturnValue=2/);
   assert.throws(() => parseWmiCreateResult('{"ReturnValue":0,"ProcessId":0}'), /invalid ProcessId/);
+});
+
+test('detached proxy working directory stays outside the skill root to avoid Windows directory locks', () => {
+  const skillRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const logFile = path.join(os.tmpdir(), 'web-access-edge-3456.log');
+  const proxyCwd = proxyWorkingDirectory(logFile);
+  assert.equal(proxyCwd, path.resolve(os.tmpdir()));
+  const rel = path.relative(skillRoot, proxyCwd);
+  assert.ok(rel.startsWith('..') || path.isAbsolute(rel), `expected cwd outside skill root, got ${proxyCwd}`);
+  const checkDepsSrc = fs.readFileSync(path.join(skillRoot, 'scripts', 'check-deps.mjs'), 'utf8');
+  assert.doesNotMatch(checkDepsSrc, /cwd:\s*ROOT\b/);
 });

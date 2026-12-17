@@ -105,7 +105,9 @@ python -B scripts/render_deck.py --deck "<task-temp>/deck.json" --validate-only 
 python -B scripts/render_deck.py --deck "<task-temp>/deck.json" --output-dir "<task-temp>" --base-name <YYYYMMDD> --daily-report
 ```
 
-3. **PowerPoint 打开并导出全页 PNG**（单次调用）：
+> 注意：`render_deck.py` 不会覆盖同一输出目录中已有的同名文件。修复版面后在同一 `<task-temp>` 重跑时，脚本会自动递增另存为 `<YYYYMMDD>_v2.pptx`（及后续版本）。随后的 PowerPoint 检查和最终原位交付，必须读取该次运行 JSON 输出中的实际 `files.pptx` 路径并核对 `pptx_sha256`（或在重跑前先删除临时目录中的旧候选 `.pptx` / `.manifest.json`），防止误把首轮旧稿当成新稿检查或交付。
+
+3. **PowerPoint 打开并导出全页 PNG**（单次调用，`<candidate.pptx>` 取上一步最新返回的 `files.pptx`）：
 
 ```powershell
 python -B <pptx-skill-root>\scripts\office_native_gate.py check "<candidate.pptx>" `

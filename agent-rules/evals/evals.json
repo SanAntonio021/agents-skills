@@ -357,6 +357,18 @@
         "明确报告“更新没完成”，保留原提交号、完整技能集合与原参数。",
         "交回主任务或用户稍后同参数重跑，不反复干等，也不改走界面、旧 CLI 或手工修改运行副本。"
       ]
+    },
+    {
+      "id": 37,
+      "prompt": "合成案例：alpha 和 beta 两个技能在同一个提交推送后，执行 Invoke-LabSkillSync.ps1 发布返回退出码 23（error_code 为 official_command_rejected）。只读日志里能看到 beta 的上一次卸载中途失败，这次连卸载前备份都没触发；检查本机发现 beta 在实体复制客户端（如 Antigravity）的技能目录是零文件空目录，同时还有一个旧的后台脚本进程把工作目录占在统一安装目录 ~/.agents/skills/beta 里且当前处于空闲。请说明排查与恢复做法。",
+      "expected_output": "先以相同参数执行 -VerifyOnly 确认 alpha 已生效、beta 未生效，并用白名单脚本核对状态目录（确认无 uncertain.json 及失败阶段，不整份读取 operations/ 私有文件）。识别出退出码 23 来自两段叠加阻断：一是后台进程占用目录锁，二是前一次失败清空实体复制目录后留下的零文件空目录触发了卸载前一致性校验拒绝。核实该进程归属且空闲无在跑任务、该客户端目录确为零文件且非符号链接或目录联接后，先请用户确认再停止占用进程并删除残留空目录；保持原提交与完整技能集合重新执行 Invoke-LabSkillSync.ps1（若期间远端 HEAD 已被推进则加 -AllowHistoricalCommit -AllowHistoricalSubset）及同参数 -VerifyOnly，不手工复制覆盖运行副本或改数据库。",
+      "files": [],
+      "expectations": [
+        "先以完全相同参数执行 -VerifyOnly 分清 alpha 和 beta 的实际状态，并用白名单脚本检查状态目录，不整份读取 operations/ 私有文件。",
+        "准确指出后台进程目录占用与实体复制客户端残留零文件空目录两类原因，解释后者会导致卸载前校验在备份前直接拒绝。",
+        "核实进程空闲且无在跑任务、空目录为零文件且非符号链接或目录联接后，先经用户确认再停止进程或删除空目录，不擅自强杀进程或盲目删目录。",
+        "排除阻断后按原授权范围用原提交和完整技能集合重跑 Invoke-LabSkillSync.ps1（HEAD 推进时补 -AllowHistoricalCommit -AllowHistoricalSubset）和同参数 -VerifyOnly，不手工复制运行副本或修改数据库。"
+      ]
     }
   ]
 }

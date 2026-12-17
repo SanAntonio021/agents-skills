@@ -1,6 +1,6 @@
 ---
 name: writing-router
-description: 统一写作协作与中文编辑。用于撰写、重写、润色或审查项目书、技术方案、对外器件与分系统指标单（spec_sheet）、会前技术交流稿、系统说明、专利技术交底书、专利申请稿与权利要求审改、审查意见答复、测试与结果分析、调研报告、会议纪要、中文或英文论文，先确定主稿、修改范围和协作方式，再结合对应专业技能完成正文、检查与写回；也处理界面文案、中文去 AI 味、删废话及其他中文材料。投稿事务、通用全文审查、文献检索和单纯文件排版由对应专门技能处理。
+description: 统一写作协作与中文编辑。用于撰写、重写、润色或审查项目书、技术方案、对外器件与分系统指标单和机械结构修改与加工意见单（spec_sheet）、会前技术交流稿、系统说明、专利技术交底书、专利申请稿与权利要求审改、审查意见答复、测试与结果分析、调研报告、会议纪要、中文或英文论文，先确定主稿、修改范围和协作方式，再结合对应专业技能完成正文、检查与写回；也处理界面文案、中文去 AI 味、删废话及其他中文材料。投稿事务、通用全文审查、文献检索和单纯文件排版由对应专门技能处理。
 ---
 
 # 通用写作流程与编辑
@@ -65,7 +65,7 @@ Markdown 正文写作或实质修改时，按 [Markdown 正文写法](references
 2. 原文件的栏目、模板和内容职责。
 3. 仍无法区分且会改变产物时，只问一个最关键的问题；不影响实质结果时按最窄范围继续。
 
-面向外部设计方或承制方的器件或分系统定制、外协加工与采购验收指标单，使用 `document_type=technical`、`mode=spec_sheet`，进入 [technical-writing](../technical-writing/SKILL.md#spec_sheet)。两节结构已固定，直接逐行确定指标和外部端口关系，参数齐全时直接起草。内部跨分系统总体方案与链路预算推导使用 `technical_scheme`。
+对外器件与分系统电性能指标单、机械结构修改与加工意见单均使用 `document_type=technical`、`mode=spec_sheet`，进入 [technical-writing](../technical-writing/SKILL.md#spec_sheet)。改图意见和加工要求按[对外机械结构修改与加工意见单](../technical-writing/references/spec-sheet.md#对外机械结构修改与加工意见单)编写。电性能指标单按采购验收或方案讨论确定结构，逐行明确指标和外部端口关系，参数齐全时直接起草。内部跨分系统总体方案与链路预算推导使用 `technical_scheme`。
 
 会前方案讨论稿、技术交流材料或待讨论问题清单，目标是区分已有条件、会上决定和另行工作时，使用 `document_type=technical`、`mode=technical_exchange`。会议已经结束，任务是整理实际发言、结论和行动项时，使用 `meeting_notes`。
 
@@ -104,7 +104,7 @@ Markdown 正文写作或实质修改时，按 [Markdown 正文写法](references
 
 保持只读，按共同质量规则的同名章节在对话中分点报告问题；不生成替换稿，不因先前授权过修改而越过本轮只读范围。
 
-审查对外器件或分系统指标单时，保留 `mode=spec_sheet`，设置 `edit_scope=audit_only`，沿用 [technical-writing 的审查要求](../technical-writing/SKILL.md#audit_only)。
+审查对外电性能指标单或机械结构修改与加工意见单时，保留 `mode=spec_sheet`，设置 `edit_scope=audit_only`，沿用 [technical-writing 的审查要求](../technical-writing/SKILL.md#audit_only)。
 
 ## 相邻任务边界
 
@@ -120,5 +120,5 @@ Markdown 正文写作或实质修改时，按 [Markdown 正文写法](references
 
 - 写作上下文字段已经确定，`loaded_refs` 与实际读取一致。
 - 本轮范围及适用的协作、质量和交付检查已完成，满足共同质量规则的停笔条件。
-- 采用 `spec_sheet` 时，已按 [指标单要求](../technical-writing/references/spec-sheet.md)核对两节结构、验收判据、外部端口和交付物。已写入飞书时，已重新读取并核对文档位置和权限。
+- 采用 `spec_sheet` 时，按[文稿类型](../technical-writing/references/spec-sheet.md)分别检查。机械意见单按需核对适用版本、图文对应、加工要求和待确认事项。电性能指标单按采购验收或方案讨论核对结构、验收判据、外部端口和交付物。已写入飞书时，已重新读取并核对文档位置和权限。
 - 写入后已重新读取核对；未完成或受阻的部分如实说明，不把待确认内容算作已保存。

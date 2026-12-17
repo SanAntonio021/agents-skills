@@ -55,7 +55,7 @@ Windows 默认用 `existing` 连接已开启远程调试的日常 Edge，直接�
 node "<web-access技能目录>/scripts/check-deps.mjs" --browser edge --json
 ```
 
-`--status-only` 只诊断，不创建或迁移 `config.env`，也不启动或修复 Broker；维护时将 `--status-only` 与 `--no-probe` 合用，只读查看在用连接，跳过会创建后台标签的控制探针。正常任务只有在返回 `ready:true`、`controlProbe.passed:true` 后才能继续。读取 `browserMode`、`browser.cdpPort`、`proxy.url`、`cdp` 和 `controlProbe` 确认实际实例及控制能力。
+`--status-only` 只诊断，不创建或迁移 `config.env`，也不启动或修复 Broker；维护时将 `--status-only` 与 `--no-probe` 合用，只读查看在用连接，跳过会创建后台标签的控制探针。正常任务只有在返回 `ready:true`、`controlProbe.passed:true` 后才能继续。读取顶层 `browserMode`、`browser.cdpPort`、`proxyUrl`、`controlProbe`（多浏览器或明细看 `results[].proxy.url`、`results[].cdp`）确认实际实例及控制能力。
 
 在 Windows 生产环境中，`check-deps.mjs` 通过 `Win32_Process.Create` 独立启动两种模式的 Broker。只有 `managed` 模式还会按需独立启动受管专用 Edge。终端退出后，这些进程仍可运行，后续命令和对话可复用已授权的连接。若系统策略禁止独立启动，脚本直接报错，不改用会随终端退出的普通子进程。排查方法和 `existing` 模式下避免反复弹出授权提示的办法见[生命周期参考](references/cdp-lifecycle.md#启动与浏览器选择)。
 

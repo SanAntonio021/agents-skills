@@ -65,7 +65,9 @@ python <skill>/scripts/native_nodes.py --input diagram.json --output native.json
 | 菱形 | `diamond` | 判断、选择或条件 |
 | 平行四边形 | `parallelogram` | 滤波器、参数或数据 |
 | 独立文本 | `type: "text"` | 参考面、备注、图例 |
-| 绑定连线 | `connections` | 必须有 `start_id`、`end_id`，可选锚点、线型、箭头和标签 |
+| 绑定连线 | `connections` | 必须有 `start_id`、`end_id`，可选锚点、线型、粗细、箭头和标签 |
+
+样式字段可在清单里直接声明：形状与独立文本支持 `font_size`、`text_color`、`font_weight`（`regular`/`bold`）、`horizontal_align`（`left`/`center`/`right`）、`vertical_align`（`top`/`mid`/`bottom`）及 `italic`/`underline`/`line_through`；形状支持 `fill_color`、`border_color`、`border_style`、`border_width`（`extra_narrow`/`narrow`/`medium`/`bold`）以及 0–100 的 `fill_opacity`/`border_opacity`；连线支持 `border_color`、`border_style`、`border_width` 和 0–100 的 `border_opacity`。注意 `whiteboard.py --append-raw` 追加新对象时仍要求不透明（`100`）；另外，粗线（`bold`）配 `triangle_arrow` 会渲染出偏大的实心箭头，标尺类双箭头优先用 `medium` 配 `line_arrow` 或 `narrow` 配 `triangle_arrow`。
 
 `ports` 和 `groups` 是清单语义，不是 RAW 对象。`ports` 可在清单中记录模块端口；RAW 中仍是连线两端的 `start_object` / `end_object`。`groups` 表示预期分区或编辑组合，真正形成原生组合必须通过已验证的 `group` 编辑操作。不要伪造 `type: "group"` 的 RAW 节点。
 

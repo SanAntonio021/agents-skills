@@ -186,6 +186,91 @@ class ManifestCompiler(unittest.TestCase):
                                'connectors': [{'id': 'c', 'start_id': 'a', 'end_id': 'b'}]})
         self.assertEqual([n['type'] for n in raw['nodes']], ['composite_shape', 'composite_shape', 'connector'])
 
+    def test_typography_opacity_and_connector_width_options_compile(self):
+        spec = {
+            'nodes': [
+                {'id': 'card', 'type': 'shape', 'shape': 'round_rect', 'x': 0, 'y': 0, 'width': 200, 'height': 100,
+                 'text': 'Title', 'font_size': 16, 'font_weight': 'bold', 'horizontal_align': 'left',
+                 'vertical_align': 'top', 'italic': True, 'underline': True, 'line_through': False,
+                 'fill_opacity': 24, 'border_opacity': 90},
+                {'id': 'target', 'type': 'shape', 'shape': 'rect', 'x': 300, 'y': 0, 'width': 120, 'height': 80,
+                 'text': 'End'},
+                {'id': 'note', 'type': 'text', 'x': 0, 'y': 140, 'width': 240, 'height': 30,
+                 'text': 'Footnote', 'font_size': 12, 'font_weight': 'bold', 'horizontal_align': 'right',
+                 'vertical_align': 'bottom'},
+            ],
+            'connections': [
+                {'id': 'edge', 'start_id': 'card', 'end_id': 'target', 'border_width': 'medium',
+                 'border_opacity': 80, 'start_arrow': 'line_arrow', 'end_arrow': 'line_arrow'},
+            ],
+        }
+        raw = compile_diagram(spec)
+        nodes = {n['id']: n for n in raw['nodes']}
+        self.assertEqual(nodes['card']['text']['font_weight'], 'bold')
+        self.assertEqual(nodes['card']['text']['horizontal_align'], 'left')
+        self.assertEqual(nodes['card']['text']['vertical_align'], 'top')
+        self.assertTrue(nodes['card']['text']['italic'])
+        self.assertTrue(nodes['card']['text']['underline'])
+        self.assertFalse(nodes['card']['text']['line_through'])
+        self.assertEqual(nodes['card']['style']['fill_opacity'], 24)
+        self.assertEqual(nodes['card']['style']['border_opacity'], 90)
+        self.assertEqual(nodes['note']['text']['font_weight'], 'bold')
+        self.assertEqual(nodes['note']['text']['horizontal_align'], 'right')
+        self.assertEqual(nodes['note']['text']['vertical_align'], 'bottom')
+        self.assertEqual(nodes['edge']['style']['border_width'], 'medium')
+        self.assertEqual(nodes['edge']['style']['border_opacity'], 80)
+
+    def test_opaque_styled_manifest_passes_append_validation(self):
+        from whiteboard import validate_append_payload
+        spec = {
+            'nodes': [
+                {'id': 'a', 'type': 'shape', 'shape': 'rect', 'x': 0, 'y': 0, 'width': 120, 'height': 60,
+                 'text': 'A', 'font_weight': 'bold', 'horizontal_align': 'left', 'vertical_align': 'mid'},
+                {'id': 'b', 'type': 'shape', 'shape': 'rect', 'x': 240, 'y': 0, 'width': 120, 'height': 60,
+                 'text': 'B'},
+                {'id': 't', 'type': 'text', 'x': 0, 'y': 90, 'width': 180, 'height': 30,
+                 'text': 'Note', 'font_weight': 'bold', 'horizontal_align': 'right'},
+            ],
+            'connections': [
+                {'id': 'c', 'start_id': 'a', 'end_id': 'b', 'border_width': 'bold',
+                 'start_arrow': 'line_arrow', 'end_arrow': 'line_arrow'},
+            ],
+        }
+        raw = compile_diagram(spec)
+        self.assertEqual(validate_append_payload(raw), raw)
+
+    def test_invalid_typography_opacity_and_connector_width_reject(self):
+        bad_node_cases = [
+            ({'font_weight': 'heavy'}, 'font_weight'),
+            ({'horizontal_align': 'justify'}, 'horizontal_align'),
+            ({'vertical_align': 'middle'}, 'vertical_align'),
+            ({'italic': 1}, 'italic'),
+            ({'underline': 'yes'}, 'underline'),
+            ({'fill_opacity': -1}, 'fill_opacity'),
+            ({'fill_opacity': 101}, 'fill_opacity'),
+            ({'border_opacity': True}, 'border_opacity'),
+        ]
+        for extra, pattern in bad_node_cases:
+            with self.subTest(extra=extra):
+                spec = {'nodes': [dict(id='a', type='shape', x=0, y=0, width=100, height=60, **extra)]}
+                with self.assertRaisesRegex(ValueError, pattern):
+                    compile_diagram(spec)
+        bad_conn_cases = [
+            ({'border_width': 'huge'}, 'border_width'),
+            ({'border_opacity': 150}, 'border_opacity'),
+        ]
+        for extra, pattern in bad_conn_cases:
+            with self.subTest(extra=extra):
+                spec = {
+                    'nodes': [
+                        {'id': 'a', 'type': 'shape', 'x': 0, 'y': 0, 'width': 100, 'height': 60},
+                        {'id': 'b', 'type': 'shape', 'x': 200, 'y': 0, 'width': 100, 'height': 60},
+                    ],
+                    'connections': [dict(id='c', start_id='a', end_id='b', **extra)],
+                }
+                with self.assertRaisesRegex(ValueError, pattern):
+                    compile_diagram(spec)
+
 
 if __name__ == '__main__':
     unittest.main()

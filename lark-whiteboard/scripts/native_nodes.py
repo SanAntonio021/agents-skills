@@ -20,6 +20,10 @@ SHAPES = {
 }
 LINE_SHAPES = ('straight', 'right_angled_polyline')
 LINE_STYLES = ('solid', 'dash', 'dot')
+BORDER_WIDTHS = ('extra_narrow', 'narrow', 'medium', 'bold')
+FONT_WEIGHTS = ('regular', 'bold')
+HORIZONTAL_ALIGNS = ('left', 'center', 'right')
+VERTICAL_ALIGNS = ('top', 'mid', 'bottom')
 ARROW_STYLES = (
     'none', 'line_arrow', 'triangle_arrow', 'empty_triangle_arrow',
     'circle_arrow', 'empty_circle_arrow', 'diamond_arrow',
@@ -93,6 +97,13 @@ def _z_index(value):
     return value
 
 
+def _opacity(value, name):
+    number = _number(value, name)
+    if not 0 <= number <= 100:
+        raise ValueError(name + ' must be in [0, 100]')
+    return number
+
+
 def color(value):
     if not isinstance(value, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', value):
         raise ValueError('Colors must be #RRGGBB')
@@ -130,9 +141,12 @@ def _style(item):
             raise ValueError('border_style must be solid, dash or dot')
         style['border_style'] = item['border_style']
     if 'border_width' in item:
-        if item['border_width'] not in ('extra_narrow', 'narrow', 'medium', 'bold'):
+        if item['border_width'] not in BORDER_WIDTHS:
             raise ValueError('Unsupported border_width')
         style['border_width'] = item['border_width']
+    for key in ('border_opacity', 'fill_opacity'):
+        if key in item:
+            style[key] = _opacity(item[key], key)
     return style
 
 
@@ -145,6 +159,21 @@ def _text(item):
         text['font_size'] = _number(item['font_size'], 'font_size', positive=True)
     if 'text_color' in item:
         text['text_color'] = color(item['text_color'])
+    if 'font_weight' in item:
+        if item['font_weight'] not in FONT_WEIGHTS:
+            raise ValueError('font_weight must be regular or bold')
+        text['font_weight'] = item['font_weight']
+    if 'horizontal_align' in item:
+        if item['horizontal_align'] not in HORIZONTAL_ALIGNS:
+            raise ValueError('horizontal_align must be left, center or right')
+        text['horizontal_align'] = item['horizontal_align']
+    if 'vertical_align' in item:
+        if item['vertical_align'] not in VERTICAL_ALIGNS:
+            raise ValueError('vertical_align must be top, mid or bottom')
+        text['vertical_align'] = item['vertical_align']
+    for key in ('italic', 'underline', 'line_through'):
+        if key in item:
+            text[key] = _bool(item[key], key)
     return text
 
 
@@ -206,6 +235,10 @@ def _connector_record(item, shapes, ports=None):
     line_style = item.get('border_style', 'solid')
     if line_style not in LINE_STYLES:
         raise ValueError('Connector border_style must be solid, dash or dot')
+    line_width = item.get('border_width', 'narrow')
+    if line_width not in BORDER_WIDTHS:
+        raise ValueError('Unsupported connector border_width')
+    line_opacity = _opacity(item['border_opacity'], 'border_opacity') if 'border_opacity' in item else 100
     start_arrow, end_arrow = item.get('start_arrow', 'none'), item.get('end_arrow', 'line_arrow')
     if start_arrow not in ARROW_STYLES or end_arrow not in ARROW_STYLES:
         raise ValueError('Unsupported connector arrow style')
@@ -213,8 +246,8 @@ def _connector_record(item, shapes, ports=None):
     node = dict(
         id=ident, type='connector', angle=0, z_index=_z_index(item.get('z_index', 2)),
         x=min(x, ex), y=min(y, ey), width=abs(ex - x), height=abs(ey - y),
-        style=dict(border_color=line_color, border_color_type=1, border_opacity=100,
-                   border_style=line_style, border_width='narrow'),
+        style=dict(border_color=line_color, border_color_type=1, border_opacity=line_opacity,
+                   border_style=line_style, border_width=line_width),
         connector=dict(
             shape=line_shape, specified_coordinate=True, caption_auto_direction=False,
             start_object=a, end_object=b,

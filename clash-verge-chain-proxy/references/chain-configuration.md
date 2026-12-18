@@ -333,6 +333,15 @@ Mihomo `v1.19.32` 的相关实现：[Fake-IP 查询处理](https://github.com/Me
 版本依据：[2.5.8 增强顺序与 DNS 合并](https://github.com/clash-verge-rev/clash-verge-rev/blob/v2.5.8/src-tauri/src/enhance/mod.rs)、
 [2.5.8 DNS 覆写状态](https://github.com/clash-verge-rev/clash-verge-rev/blob/v2.5.8/src-tauri/src/config/dns.rs)。
 
+### 未开嗅探时放开多级子域 Fake-IP 过滤
+
+部分长连接或中继客户端依赖 DNS 返回多个真实边缘 IP 做故障切换；在 Fake-IP 黑名单模式下，Mihomo 默认只为每个主机名返回一个占位假 IP，链路波动时容易触发边缘地址耗尽。需要放开此类域名的假 IP 过滤并单独分流时，按以下四点配套配置：
+
+1. **多级子域必须使用 `+.` 前缀**：在 `fake-ip-filter` 中写成 `+.example.com` 才能匹配 `a.b.example.com` 等多级子域；`*.example.com` 在 Mihomo 中只匹配一级子域，会导致多级子域继续返回假 IP。
+2. **同步配置目标分组的加密 DNS 策略**：在 `nameserver-policy` 中为该域名及关联中继域名显式指定海外加密 DNS 与目标代理组（如 `https://.../dns-query#<目标组>`），避免放开假 IP 后落回默认或国内解析器，也避免与 AI 专属 `#<出口组>` 策略互相覆盖。
+3. **未开启流量嗅探（`sniffer`）时必须补进程加目标端口规则**：配置未开启 `sniffer` 且进程识别可用时，客户端拿到真实 IP 后直接按 IP 建连，Mihomo 看不到域名，纯 `DOMAIN-SUFFIX` 规则会漏匹配。应在本地回环/私网直连规则和 AI 专属规则之后、普通订阅规则与 `MATCH` 之前，使用 `AND,((PROCESS-NAME,<proc>),(DST-PORT,<port>))` 精确匹配该客户端及附带边缘探测进程的目标端口，再保留 `DOMAIN-SUFFIX` 作为兜底；不要把同时访问其他高风控接口的整进程直接划入新分组。
+4. **核对多版本持久源差异与进程内存缓存**：不同版本 Clash Verge Rev 的 DNS 覆写细节可能存在差异（例如 `dns_config.yaml` 与生成配置的过滤项和解析策略一致，但 `respect-rules` 等单项值不同），须按上节同步更新有效持久源（如绑定脚本与 `dns_config.yaml`，保留原有列表项不整段覆盖），原生重新激活后同时核对两份生成配置并通过 `verge-mihomo -t` 校验。运行中的长连接客户端可能在进程内存中缓存旧假 IP，单次平滑重连未必立即刷新其内存地址池；验收时应分开说明“连接已改走新分组”“域名可解析出多个真实地址”和“客户端是否实际已用真实地址完成注册”，不把旧缓存重连写成真实地址已生效。
+
 ## 订阅 DNS、脚本异常与应用受管字段
 
 以下机制已在 Clash Verge Rev `v2.5.6` 核实；其他版本先核对实际行为与对应源码。

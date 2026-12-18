@@ -13,6 +13,7 @@
 - 从当前运行配置 `clash-verge.yaml` 生成副本，不修改源配置；记录快照日期、来源和 SHA-256。
 - 保留全部 `proxies`、`proxy-groups`、有效 `rules` 和节点级 `dialer-proxy`，不要只导出前置节点或落地节点。
 - 只移除明确的桌面环境字段和规则，例如外部控制器、secret、TUN、Windows 进程模式、`bind-address` 和 `PROCESS-NAME`。
+- 若源配置包含单身份 WireGuard 节点（尤其是开启了 `persistent-keepalive` 的节点），严禁直接复制电脑私钥，须先按[网络诊断](network-diagnostics.md#wireguard-多端离线快照与服务端扩容)排除该节点及派生链，或先在服务端分配独立客户端身份并替换私钥与内网地址后再导出。
 - 默认组顺序决定初始选择。需要链式路径时，按“国外网站 → 出口选择 → 落地供应商 → 自动组”核对第一项，但保留仅前置和其他落地路径供切换。
 - 静态快照不会跟随 Clash 订阅更新；重新导出时必须替换共享副本并重新验证，不能宣称自动更新。
 

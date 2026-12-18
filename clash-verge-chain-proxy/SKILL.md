@@ -22,10 +22,10 @@ description: >
 
 ## 按问题读取
 
-- 单域名下载、TLS、双网卡、TUN、命名管道、临时切换、WireGuard 隔离排障、测速历史保护或链路故障自行恢复：[网络诊断](references/network-diagnostics.md)。
+- 单域名下载、TLS、双网卡、TUN、命名管道、临时切换、WireGuard 隔离排障与多端离线快照扩容、测速历史保护或链路故障自行恢复：[网络诊断](references/network-diagnostics.md)。
 - 同一 Wi-Fi 下让 iPhone/iPad 使用电脑 Mihomo 代理，或判断 LAN 代理与热点/ICS：[网络诊断](references/network-diagnostics.md#同一-wi-fi-下的-ipad-局域网代理)。
 - 多上游、多出口，手动控制出口与供应商、供应商内部自动选节点：[手动多出口架构](references/manual-multi-exit.md)。
-- 前置与落地链、AI 分流、订阅重导入、增强 YAML 缺键静默丢弃与多文件写入顺序、原生重新激活与冷启动风险、DNS 覆写未生效、全局 DNS 页面覆盖脚本、脚本生成报错、TUN 受管字段冲突及 select / fallback 验收：[链路配置](references/chain-configuration.md)。
+- 前置与落地链、AI 分流、订阅重导入、增强 YAML 缺键静默丢弃与多文件写入顺序、原生重新激活与冷启动风险、DNS 覆写未生效、全局 DNS 页面覆盖脚本、未开嗅探时放开多级子域 Fake-IP 过滤、脚本生成报错、TUN 受管字段冲突及 select / fallback 验收：[链路配置](references/chain-configuration.md)。
 - 浏览器 DNS 泄露、普通检测站与 AI 出口不同、Fake-IP 与真实解析路径判断：[DNS 隐私验收](references/chain-configuration.md#浏览器-dns-隐私验收)。
 - 扩展提示损坏、更新失败或重启后复发：[浏览器扩展恢复](references/browser-extension-recovery.md)。
 - 门户 DNS、路由排除、PktMon 或自动登录：[本地认证门户](references/local-auth-portal.md)。
@@ -70,4 +70,6 @@ description: >
 - 临时切换先保存原选择；结束前重读，仍为本次临时值才恢复，用户已改成第三个值则保留。具体命名管道步骤见网络诊断参考。
 - 绕过 HTTP 代理或命中 DIRECT 不能证明绕过 TUN。隔离测试使用独立端口/controller，关闭自有 TUN 并核对真实物理出口；不破坏线上节点来制造故障。
 - 排查 WireGuard 节点时，若该客户端配置了定时保活（`persistent-keepalive`）或线上核心仍在承载该节点的流量，严禁用同一密钥并发启动隔离核心测试：WireGuard 服务端的漫游机制会按最近认证数据包切换回包端口，造成线上连接受扰并制造假超时；动手前先核查是否存在线上保活或并发流量，存在争用时暂停同密钥并发隔离测试，或改用获准的独立测试客户端身份（详见[网络诊断](references/network-diagnostics.md#wireguard-隔离测试与测速历史保护)）。
+- 向手机或其他设备导出含 WireGuard 节点的离线快照时，同样严禁直接复制电脑私钥：必须排除该节点及其派生链，或先在服务端为新设备新增独立客户端身份（不同私钥与独立 `/32` 内网地址）并优先热加载（`wg addconf` / `wg syncconf`，不直接重启整个接口以免打断电脑连接）；服务端扩容前须核查原有 NAT/防火墙规则是否只覆盖了首个 `/32` 地址，若是则同步补齐新地址规则与持久化，导出后在内存中做密钥与地址隔离核验并移除 Windows 字段和进程规则（详见[网络诊断](references/network-diagnostics.md#wireguard-多端离线快照与服务端扩容)）。
+- 在未开启流量嗅探（`sniffer`）且采用 Fake-IP 黑名单模式的配置中，为需要多个真实边缘地址的多级子域放开 `fake-ip-filter` 时，必须使用 `+.` 前缀（`*.` 只匹配一级子域），同步为该域名配置指向目标代理组的加密 DNS 策略（`nameserver-policy`），并用进程加目标端口的 `AND` 规则匹配直连真实 IP 的流量，避免纯域名规则漏匹配或整进程规则误伤其他高风控业务（详见[链路配置](references/chain-configuration.md#未开嗅探时放开多级子域-fake-ip-过滤)）。
 - `current`、接口索引和运行态可能变化，按本轮实际状态定位。PowerShell 读写中文按共享规则使用 UTF-8。

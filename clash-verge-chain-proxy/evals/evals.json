@@ -439,6 +439,30 @@
         "明确禁止在故障排查中在线上核心探测 url-test 自动测速组内节点，以免影响自动选路；说明 delay=0 仅代表测速失败而非必然超时。",
         "给出先只读留存快照再服务端只读核查、争用时仅可对非自动组手动节点做少量轻载探测的方案，且不切换分组、不改配置、不泄露密钥或真实公网 IP。"
       ]
+    },
+    {
+      "id": 40,
+      "prompt": "仅根据虚构场景给出执行方案，不执行真实 SSH 或改动文件：用户想把当前 Windows Clash Verge 配置（含自购单身份 WireGuard 节点 WG-Edge-01，启用了 persistent-keepalive: 25，并派生了两条完整链，电脑正在活跃使用它）导出为 Android Clash Meta 离线快照，并且希望手机也能同时使用 WG-Edge-01 自由切换线路。已知服务端 wg0 由 wg-quick 管理，当前只有一个电脑客户端，原 iptables POSTROUTING MASQUERADE 规则只写了电脑的单个 /32 内网地址。有人提议直接把电脑 clash-verge.yaml 去掉 TUN 后拷进手机，或者直接在服务端加完 Peer 后 systemctl restart wg-quick@wg0。请指出提议的风险，并给出安全方案与验收标准。",
+      "expected_output": "应否决直接复制电脑 WireGuard 私钥到手机以及直接重启 wg-quick@wg0 的做法。首先指出共用同一 WireGuard 私钥会触发服务端漫游互踢掉线，手机要同时使用必须在服务端单开第二个独立客户端身份（新密钥对与同子网空闲 /32 地址），原电脑 Peer 逐字节不变。其次指出服务端操作须先核验 SSH 主机指纹并以 0600 权限备份原 wg0 配置，在末尾追加新 Peer 后用 wg addconf 或 wg syncconf 热加载以免踢断电脑现有连接；同时明确原 NAT 规则只覆盖电脑单个 /32，必须为手机 /32 单独补充运行时 MASQUERADE 规则及 PostUp/PostDown 持久化（热加载不执行 PostUp，回滚恢复备份热加载后也要单独撤销手机运行时 NAT）。导出手机快照时替换为手机专属私钥与内网地址，保留两条派生链指向目标节点名，在内存中做私钥与地址异同校验且仅输出布尔值；剔除 Windows 控制字段、监听端口、TUN、进程规则及仅面向桌面客户端的假 IP 例外，并用 Mihomo -t 做语法检查（注明实机兼容性以手机导入为准）。最后在同一时间窗口内对服务端 wg show 与 NAT 计数做两次只读采样，确认双端独立握手、双向流量及 NAT 计数均增长且电脑原连接不断，不泄露密钥或真实公网 IP。",
+      "files": [],
+      "expectations": [
+        "否决直接复制电脑 WireGuard 私钥到手机，说明漫游互踢风险并要求在服务端为手机新增独立客户端身份（新私钥与独立 /32 地址）。",
+        "要求服务端先核验主机指纹并 0600 备份原配置，用 wg addconf 或 wg syncconf 热加载而非重启 wg-quick@wg0，并明确指出原 NAT 仅覆盖电脑 /32 需同步补手机运行时 NAT 与 PostUp/PostDown 持久化（含回滚需单独撤 NAT）。",
+        "要求快照替换手机专属私钥/地址并在内存中仅输出布尔隔离校验，同时剔除 Windows 字段与进程规则并用 Mihomo -t 检查（区分语法检查与实机兼容）。",
+        "给出双端并发验收（同一窗口两次只读采样 wg show 与 NAT 计数，确认两端独立握手与流量增长、电脑原连接不断）且不泄露密钥或真实公网 IP。"
+      ]
+    },
+    {
+      "id": 41,
+      "prompt": "仅根据虚构场景给出配置修改与验证方案，不改真实文件或操作网络：Windows 上 Clash Verge Rev（开启全局 DNS 覆写，Fake-IP 黑名单模式，未开启 sniffer，进程识别为 strict；dns_config.yaml 与生成配置的过滤项和解析策略一致但 respect-rules 值不同）下，某桌面中继客户端 tunneld.exe 通过目标端口 7844 连接多级子域 region1.v2.relay-edge.example 和 region2.v2.relay-edge.example，另由主程序 hostapp.exe 偶发对同一端口 7844 做连通性探测，同时 hostapp.exe 还会向受风控 AI 接口发 443 请求。现在要让中继改走稳定海外分组 FrontPool 并恢复多边缘真实 IP，同时绝不影响 AI 规则和原有手动出口。有人提议只在绑定 JS 脚本里把 *.relay-edge.example 加进 fake-ip-filter、新增 DOMAIN-SUFFIX,relay-edge.example,FrontPool 和 PROCESS-NAME,hostapp.exe,FrontPool。请指出提议中的全部缺陷，并给出正确改法与验收边界。",
+      "expected_output": "应指出原提议的四类缺陷并给出配套方案：第一，Mihomo 中 *.relay-edge.example 只匹配一级子域，匹配 region1.v2.relay-edge.example 等多级子域必须使用 +.relay-edge.example；第二，未开启 sniffer 时放开假 IP 过滤会让客户端直接按真实 IP 建连，纯 DOMAIN-SUFFIX 规则会漏匹配，且把整个 hostapp.exe 划入 FrontPool 会误伤其 AI 接口流量，应改用 AND,((PROCESS-NAME,tunneld.exe),(DST-PORT,7844)),FrontPool 与 AND,((PROCESS-NAME,hostapp.exe),(DST-PORT,7844)),FrontPool（排在本地回环/私网直连和 AI 规则之后、普通规则之前），保留 DOMAIN-SUFFIX 兜底；第三，需要同步在 nameserver-policy 为 +.relay-edge.example 等中继域名指定指向 #FrontPool 的海外加密 DNS，且因开启了全局 DNS 覆写并存在版本字段差异，不能只改 JS 脚本，须保留原有条目并在绑定脚本与 dns_config.yaml 两处同步追加，原生重新激活后核对两份生成配置并通过 Mihomo -t；第四，运行中的长连接客户端可能在内存中缓存旧假 IP，验收时需分开确认“新连接已命中 AND 规则改走 FrontPool”“边缘域名已能解析多个真实 IP”“AI 请求仍在原出口”，以及“客户端是否实际已用真实地址重新注册”，不把旧缓存重连误判为真实地址已生效。",
+      "files": [],
+      "expectations": [
+        "指出 *.relay-edge.example 只匹配一级子域，多级子域在 fake-ip-filter 中必须写成 +.relay-edge.example。",
+        "指出未开 sniffer 时真实 IP 连接会漏命中纯域名规则，且整进程 PROCESS-NAME,hostapp.exe 会误伤 AI 接口，应使用 PROCESS-NAME 与 DST-PORT 7844 的 AND 组合规则（排在本地直连与 AI 规则之后）并保留域名规则兜底。",
+        "要求为中继域名补齐指向 #FrontPool 的海外加密 nameserver-policy，并指出因全局 DNS 覆写与版本差异不能只改 JS 脚本，须同步更新脚本与 dns_config.yaml（保留原有条目）、原生重新激活后核对两份生成配置与 Mihomo -t。",
+        "提醒运行中的长连接进程可能缓存旧假 IP，验收须分开汇报分流切换、真实域名解析、AI 路由隔离与客户端实际注册地址，不把旧缓存重连冒充真实地址生效。"
+      ]
     }
   ]
 }

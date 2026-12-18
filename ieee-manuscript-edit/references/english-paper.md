@@ -9,6 +9,8 @@ Load this file only for `mode=en_paper` or an English final audit.
 - Methods: object, setup, conditions, parameters, procedure, and rationale needed for reproduction.
 - Results: observations first, interpretation second. State why a representative operating point was selected.
 - Conclusion: answer the research question within the tested scope. Do not copy the abstract or results paragraph.
+  - Keep only the numbers that support the main finding or a key comparison. When a number is needed, state the value reported in the body without adding "about" or "approximately"; otherwise use qualitative wording.
+  - Define statistical criteria such as the median once in the body. In the conclusion, state the outcome (for example, "met the threshold") without restating the criterion. If a retained number is itself a statistic, keep its name (for example, "median") so it is not misread. Never drop the criterion definition from the body.
 
 For section drafting, Discussion restructuring, or cross-section repetition checks, use [section-by-section-review.md](section-by-section-review.md) for section roles, compact method reminders, and comparison direction. A local sentence edit does not require this additional reference.
 

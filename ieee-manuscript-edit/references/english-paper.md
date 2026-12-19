@@ -19,9 +19,19 @@ For section drafting, Discussion restructuring, or cross-section repetition chec
 - Put the technical subject and main verb where readers can find them. Keep passive voice when the procedure or object matters more than the actor.
 - Prefer one stable term for one concept. Variation is useful only when the terms name different levels or components.
 - Preserve qualifiers that define evidence, probability, scope, comparison, or measurement uncertainty.
-- Replace empty metadiscourse with the actual result or relation. Keep signposting when it helps readers follow a long derivation or section.
+- Replace empty metadiscourse with the actual result or relation. Keep signposting when it helps readers follow a long derivation or section; numbered section cross-references follow the rules below.
 - Break a long sentence only when it contains separable claims. Do not create short, repetitive sentences merely to vary rhythm.
 - Use articles, number, tense, and comparison forms consistently; do not change a technical claim to solve a grammar problem.
+
+## Section cross-references
+
+Treat section cross-references as a separate check when drafting, revising, or auditing. The counts below are review prompts, not automatic failures.
+
+- State a conclusion directly when one sentence suffices instead of writing "as described in Section X". Cite the figure, table, or equation that supports a claim. Check every "as mentioned above", "see Section X", and "will be discussed later"; delete it when nothing is lost.
+- Nature Portfolio journals: no section-by-section roadmap at the end of the Introduction and no numbered section references in the main text. Point to details with "(Methods)" or "Supplementary Note X". The final paragraph of the Introduction summarizes the major results and conclusions.
+- IEEE Transactions: at most one paragraph outlining the paper at the end of the Introduction; usually no more than two numbered section references in the body, each naming the specific model, parameter, or method it points to.
+- When the target venue is unknown, apply the general principle of using few section references without imposing either venue's counts.
+- Do not leave placeholders such as "[Section TBD]". Never delete necessary Methods pointers or evidence locators merely to reduce the count.
 
 ## Evidence and style
 

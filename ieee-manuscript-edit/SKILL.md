@@ -2,7 +2,7 @@
 name: ieee-manuscript-edit
 description: 中文或英文科学与工程论文的起草、精修和终稿文字审校，也处理摘要、引言、方法、结果、结论、图注、Cover Letter 与 Response Letter 的正文。Use when 用户要改中文论文、英文 SCI/IEEE 论文、中文改英文、删论文套话、保护实验事实，或做终稿文字规范检查；先区分 zh_paper、en_paper、final_audit，只加载当前语言规则。全文科学内容审查转 paper-review，LaTeX 工程转 latex-paper，投稿合规检查和事务转 journal-submission。
 metadata:
-  version: "2.0.0"
+  version: "2.1.0"
 ---
 
 # 科学与工程论文写作

@@ -1,7 +1,7 @@
 ---
 domain: google.com
-aliases: [Google, Google 搜索]
-updated: 2026-08-30
+aliases: [Google, Google 搜索, policies.google.com]
+updated: 2026-12-18
 ---
 
 ## 平台特征
@@ -23,3 +23,11 @@ Google 搜索结果页的底部位置提示通常在 `#footcnt`。该提示可�
 - 页脚明确写“根据您的活动记录”或“根据您的地点（住址）”时，不要仅凭浏览器定位权限、Windows 定位或
   IP 反向库宣称已经修复。除非用户另行授权，不能由此修改 Google 账号、活动记录或住址。
 - 若用户仅授权 Edge 本机改动，删除 Cookie 也只能针对已识别的位置 Cookie；无法识别且只能清整站 Google 数据时停止并说明可能退出登录的影响。
+
+## Google 关联地区申请
+
+在 `policies.google.com` 的 `country-association-form` 上，按页面显示的登录账号核对申请人。`/u/数字/` 仅表示当前会话里的账号顺序。目标地区和理由以用户提供的信息为准，不从网络出口或其他账号推断。
+
+按[自定义下拉框](../cdp-interaction.md#自定义下拉框)选国家。英语页面选美国后会出现 `Select a subregion`，按州名选择。提交前核对 `Select a region` 和 `Select a subregion` 两个控件各自的值、勾选的理由及说明。字段滚出视口后若读到空文本，重新查看快照里的控件值，必要时滚回该字段确认。
+
+按[提交回执](../cdp-interaction.md#提交回执)逐个核对。页面显示 `Your request has been submitted` 或同义提示时，核对回执中的国家、州和通知邮箱。匹配后只报告申请已提交，等待 Google 审核。地区生效和具体产品能否使用需要另行验证。

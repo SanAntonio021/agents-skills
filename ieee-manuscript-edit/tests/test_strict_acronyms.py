@@ -5,6 +5,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
 SCRIPT_PATH = SKILL_DIR / "scripts" / "audit_manuscript_conventions.py"
@@ -91,6 +93,107 @@ def test_mismatched_expansion_blocks_and_unbounded_chinese_is_unresolved(tmp_pat
 
     assert findings(wrong_report, "blocking_findings", "ACR_EXPANSION_MISMATCH")
     assert findings(ambiguous_report, "unresolved", "ACR_EXPANSION_UNRESOLVED")
+
+
+def subband_terms(tmp_path: Path, members: str = "SB1;SB2;SB3;SB4;SB5;SB6") -> Path:
+    return write(
+        tmp_path / "术语.md",
+        "| 中文 | 英文 | 缩写 |\n|---|---|---|\n"
+        f"| 子带 | subband 1–6 | {members} |\n",
+    )
+
+
+@pytest.mark.parametrize(
+    ("language", "definition"),
+    [
+        ("zh", "六个子带（SB1–SB6）"),
+        ("zh", "子带 1–6（SB1–SB6）"),
+        ("zh", "子带 1-6（SB1-SB6）"),
+        ("en", "Six subbands (SB1–SB6)"),
+        ("en", "Subbands 1–6 (SB1-SB6)"),
+    ],
+)
+def test_numbered_range_defines_each_registered_member(
+    tmp_path: Path, language: str, definition: str
+) -> None:
+    source = write(tmp_path / "paper.md", f"{definition}. SB1, SB2, SB3, SB4, SB5, SB6. SB2-SB4.\n")
+    report = run_strict([source], terms_root(tmp_path), language, subband_terms(tmp_path))
+
+    assert report["status"] == "clean"
+
+
+def test_numbered_subrange_defines_only_its_own_members(tmp_path: Path) -> None:
+    source = write(tmp_path / "paper.md", "Subbands (SB2–SB4) were tested. SB1, SB3 and SB5.\n")
+    report = run_strict([source], terms_root(tmp_path), "en", subband_terms(tmp_path))
+
+    assert report["counts"]["total"] == 2
+    assert {item["evidence"] for item in findings(report, "blocking_findings", "ACR_UNDEFINED")} == {"SB1", "SB5"}
+
+
+@pytest.mark.parametrize("dash", ["–", "-"])
+def test_numbered_range_requires_all_members_in_one_row(tmp_path: Path, dash: str) -> None:
+    source = write(tmp_path / "paper.md", f"六个子带（SB1{dash}SB6）。SB3。\n")
+    vocab = terms_root(tmp_path)
+    project = subband_terms(tmp_path, "SB1;SB2;SB3;SB5;SB6")
+    report = run_strict([source], vocab, "zh", project)
+
+    unknown = findings(report, "blocking_findings", "ACR_NOT_WHITELISTED")
+    assert [item["evidence"] for item in unknown] == ["SB4"]
+    assert findings(report, "blocking_findings", "ACR_UNDEFINED")
+
+    write(project, project.read_text(encoding="utf-8") + "| 另一条目 | other label | SB4 |\n")
+    split = run_strict([source], vocab, "zh", project)
+    assert findings(split, "blocking_findings", "ACR_EXPANSION_MISMATCH")
+    assert findings(split, "blocking_findings", "ACR_UNDEFINED")
+
+
+@pytest.mark.parametrize(
+    ("definition", "category", "rule"),
+    [
+        ("其他标签（SB1–SB6）", "unresolved", "ACR_EXPANSION_UNRESOLVED"),
+        ("子带 2–6（SB1-SB6）", "unresolved", "ACR_EXPANSION_UNRESOLVED"),
+        ("Other labels (SB1-SB6)", "blocking_findings", "ACR_EXPANSION_MISMATCH"),
+        ("Subband 1–6 (SB2–SB4)", "blocking_findings", "ACR_EXPANSION_MISMATCH"),
+    ],
+)
+def test_numbered_range_with_wrong_expansion_defines_nothing(
+    tmp_path: Path, definition: str, category: str, rule: str
+) -> None:
+    source = write(tmp_path / "paper.md", f"{definition}. SB3.\n")
+    report = run_strict([source], terms_root(tmp_path), "mixed", subband_terms(tmp_path))
+
+    assert findings(report, category, rule)
+    assert not findings(report, "blocking_findings", "ACR_NOT_WHITELISTED")
+    assert any(item["evidence"] == "SB3" for item in findings(report, "blocking_findings", "ACR_UNDEFINED"))
+
+
+def test_numbered_definition_preserves_order_and_scope(tmp_path: Path) -> None:
+    source = write(
+        tmp_path / "paper.md",
+        "# 摘要\n\nSB3。\n\n# 正文\n\nSB2。\n六个子带（SB1–SB6）。SB3。\n",
+    )
+    report = run_strict([source], terms_root(tmp_path), "zh", subband_terms(tmp_path))
+
+    undefined = findings(report, "blocking_findings", "ACR_UNDEFINED")
+    assert [(item["evidence"], item["line"]) for item in undefined] == [("SB2", 7)]
+    separate = findings(report, "safe_findings", "ACR_SCOPE_REDEFINITION")
+    assert [(item["evidence"], item["scope"]) for item in separate] == [("SB3", "abstract")]
+
+
+def test_only_explicitly_marked_models_and_names_skip_definition(tmp_path: Path) -> None:
+    project = write(
+        tmp_path / "术语.md",
+        "| 中文 | 英文 | 缩写 |\n|---|---|---|\n"
+        "| 【型号】功率计 | power meter | PM5 |\n"
+        "| 【专有名称】示例产品 | example product | XPT |\n"
+        "| 功率计型号 | meter model | PM6 |\n",
+    )
+    source = write(tmp_path / "paper.md", "采用 **PM5 功率计**和示例产品（XPT）。PM6、PM7。\n")
+    report = run_strict([source], terms_root(tmp_path), "zh", project)
+
+    assert report["counts"]["total"] == 2
+    assert [item["evidence"] for item in findings(report, "blocking_findings", "ACR_UNDEFINED")] == ["PM6"]
+    assert [item["evidence"] for item in findings(report, "blocking_findings", "ACR_NOT_WHITELISTED")] == ["PM7"]
 
 
 def test_ascii_boundaries_exact_case_and_explicit_plural_variants(tmp_path: Path) -> None:

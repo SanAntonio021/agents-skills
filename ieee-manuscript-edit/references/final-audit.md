@@ -39,6 +39,10 @@ python -B -X utf8 scripts/audit_manuscript_conventions.py --input <path> --forma
 python -B -X utf8 scripts/audit_manuscript_conventions.py --input <主稿或 Markdown> --input <其他相关文件> --language en --strict-acronyms --project-terms <项目术语.md> --format json
 ```
 
+**编号范围。** 同一术语的编号在缩写列逐个登记，例如 `| 子带 | subband 1–3 | SB1;SB2;SB3 |`。写作“三个子带（SB1–SB3）”“子带 1–3（SB1-SB3）”或 `subbands (SB1–SB3)` 时，该作用域内的三个编号同时完成定义。括号内的起止编号须共用前缀、按升序排列，用 `–` 或 `-` 连接。只定义其中一段时，括号前若写明编号，须与括号内的范围一致。缺少成员、成员分属不同行或全称不符时，整个范围都不算已定义。
+
+**型号和专有名称。** 在中文列开头加 `【型号】` 或 `【专有名称】`，例如 `| 【型号】功率计 | power meter | PM5 |`。这一行登记的名称可直接使用，无需在首次出现时写“全称（缩写）”。仅在中文名称中写“型号”不会自动免除检查，其他条目仍按原规则审计。
+
 严格模式的 `2.0` 报告返回固定键集合。退出码 `0` 为 `clean`，`1` 为有非阻断发现，`2` 为解析错误，`3` 为存在阻断缩写发现。写入主稿前须排除 `blocked`、`parse_error` 和未解决的缩写类 `unresolved`；其他语言审阅候选按类别人工处理，保护限定语不自动删除。表外缩写需经用户确认后加入对应术语表，再重新运行审计。
 
 中英文词表审计使用 [style-vocab 的现有命令](../../style-vocab/SKILL.md#检查)：`--file`、`--language`、`--document-kind` 及适用的词表目录；不要使用规范审计脚本的参数调用词表脚本。

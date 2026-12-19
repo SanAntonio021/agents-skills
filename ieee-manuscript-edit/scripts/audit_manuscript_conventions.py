@@ -2424,6 +2424,10 @@ def audit_path(path: Path) -> dict[str, object]:
 
 STRICT_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9])[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?![A-Za-z0-9])")
 STRICT_PAREN_RE = re.compile(r"[（(](?P<inside>[^()（）\n]{1,180})[）)]")
+STRICT_NUMBERED_RANGE_RE = re.compile(
+    r"(?<![A-Za-z0-9-])(?P<prefix>[A-Za-z]+)(?P<first>[0-9]+)"
+    r"[ \t]*[-–][ \t]*(?P=prefix)(?P<last>[0-9]+)(?![A-Za-z0-9-])"
+)
 STRICT_STANDARD_RE = re.compile(
     r"(?<![A-Za-z0-9])(?:IEEE|ITU-R|ITU-T|3GPP|ETSI|ISO|IEC|RFC|GB/T)\s+"
     r"(?:(?:Std\.?|TR|TS|EN|Rec\.?)\s+)?(?:[A-Z]{1,3}\.?\s*)?"
@@ -2519,12 +2523,39 @@ def mask_strict_units(text: str) -> str:
     return masked
 
 
+def strict_range_members(numbered: re.Match[str], aliases: set[str]) -> tuple[str, ...]:
+    """Expand an ascending range up to and including the first unlisted member."""
+    prefix, first, last = numbered.group("prefix", "first", "last")
+    if numbered.group() in aliases or len(numbered.group()) > 180:
+        return ()
+    if prefix + first not in aliases and prefix + last not in aliases and sum(c.isupper() for c in prefix) < 2:
+        return ()
+    start, stop = int(first), int(last)
+    width = len(first) if first.startswith("0") else 0
+    if start >= stop or str(stop).zfill(width) != last:
+        return ()
+    members = []
+    for index in range(start, stop + 1):
+        token = prefix + str(index).zfill(width)
+        members.append(token)
+        if token not in aliases:
+            break
+    return tuple(members)
+
+
 def strict_candidate_occurrences(
     text: str,
     aliases: set[str],
 ) -> list[StrictOccurrence]:
     visible = mask_strict_units(text)
     candidates: list[StrictOccurrence] = []
+    buffer = list(visible)
+    for numbered in STRICT_NUMBERED_RANGE_RE.finditer(visible):
+        members = strict_range_members(numbered, aliases)
+        if members:
+            candidates.extend(StrictOccurrence(token, *numbered.span()) for token in members)
+            replace_range(buffer, *numbered.span())
+    visible = "".join(buffer)
     for match in STRICT_TOKEN_RE.finditer(visible):
         token = match.group(0)
         if re.fullmatch(r"([A-Z])\d+-\1\d+", token):
@@ -2578,10 +2609,16 @@ def strict_candidate_occurrences(
 
 def strict_parenthetical_abbreviations(
     text: str, aliases: set[str]
-) -> list[tuple[re.Match[str], StrictOccurrence]]:
-    found: list[tuple[re.Match[str], StrictOccurrence]] = []
+) -> Iterable[tuple[re.Match[str], StrictOccurrence, re.Match[str] | None]]:
     for parenthetical in STRICT_PAREN_RE.finditer(text):
         inside = parenthetical.group("inside")
+        numbered = STRICT_NUMBERED_RANGE_RE.fullmatch(inside.strip())
+        if numbered and numbered.group() not in aliases:
+            start = parenthetical.start("inside") + len(inside) - len(inside.lstrip())
+            end = start + len(numbered.group())
+            token = numbered["prefix"] + numbered["first"]
+            yield parenthetical, StrictOccurrence(token, start, end, "range"), numbered
+            continue
         token_matches = [
             match for match in STRICT_TOKEN_RE.finditer(inside)
             if match.group(0) in aliases or sum(char.isupper() for char in match.group(0)) >= 2
@@ -2592,8 +2629,7 @@ def strict_parenthetical_abbreviations(
         token = token_match.group(0)
         start = parenthetical.start("inside") + token_match.start()
         end = parenthetical.start("inside") + token_match.end()
-        found.append((parenthetical, StrictOccurrence(token, start, end, "definition")))
-    return found
+        yield parenthetical, StrictOccurrence(token, start, end, "definition"), None
 
 
 def strict_expansion_candidates(
@@ -2613,8 +2649,20 @@ def strict_expansion_candidates(
     return candidates
 
 
+def strict_range_label(label: str, numbered: re.Match[str]) -> str:
+    """A table label can cover a wider interval than the one being defined."""
+    bounds = re.search(r"(?<![0-9])([0-9]{1,180})\s*-\s*([0-9]{1,180})$", label)
+    if not bounds:
+        return label
+    if int(bounds[1]) <= int(numbered["first"]) and int(numbered["last"]) <= int(bounds[2]):
+        return label[: bounds.start()].rstrip()
+    return ""
+
+
 def strict_match_expansion(
-    candidates: Sequence[str], entry: terminology_table.TermEntry
+    candidates: Sequence[str],
+    entry: terminology_table.TermEntry,
+    numbered: re.Match[str] | None = None,
 ) -> tuple[bool, bool, str]:
     """Return (matched, ambiguous_chinese, normalized_observed_form)."""
     normalized_english = terminology_table.normalized_english(
@@ -2623,7 +2671,16 @@ def strict_match_expansion(
     normalized_chinese = re.sub(r"\s+", "", entry.chinese)
     for candidate in candidates:
         normalized = normalize_expansion(candidate)
-        english_words = re.findall(r"[A-Za-z0-9]+(?:[-/][A-Za-z0-9]+)*", candidate)
+        if numbered:
+            suffix = rf"(?<![0-9]){numbered['first']}\s*-\s*{numbered['last']}$"
+            phrase = re.sub(suffix, "", normalized).rstrip()
+            english = strict_range_label(normalized_english, numbered)
+            chinese = strict_range_label(normalize_expansion(entry.chinese), numbered)
+            if english and re.search(r"(?<![a-z0-9])" + re.escape(english) + r"s?$", phrase):
+                return True, False, normalized_english
+            if chinese and re.sub(r"\s+", "", phrase).endswith(re.sub(r"\s+", "", chinese)):
+                return True, False, normalized_english
+            return False, bool(re.search(r"[\u3400-\u9fff]", candidate)), normalized
         if normalized and normalized.endswith(normalized_english):
             return True, False, normalized_english
         if normalized_chinese and re.sub(r"\s+", "", candidate).endswith(normalized_chinese):
@@ -2633,6 +2690,7 @@ def strict_match_expansion(
                 return True, False, normalized_english
         if re.search(r"[\u3400-\u9fff]", candidate):
             return False, True, normalized
+        english_words = re.findall(r"[A-Za-z0-9]+(?:[-/][A-Za-z0-9]+)*", candidate)
         if len(english_words) >= 2:
             return False, False, normalized
     return False, False, ""
@@ -3002,22 +3060,43 @@ def strict_acronym_findings(
 ) -> dict[str, list[dict[str, object]]]:
     raw_findings: list[dict[str, object]] = []
     alias_set = set(aliases)
+    names = {
+        token for token, entry in aliases.items()
+        if entry.chinese.startswith(("【型号】", "【专有名称】"))
+    }
     definitions: list[tuple[int, StrictOccurrence, str, bool]] = []
-    definitions_by_unit: dict[int, dict[int, tuple[str, bool, str]]] = {}
+    definitions_by_unit: dict[int, set[tuple[int, str]]] = {}
 
     for unit_index, unit in enumerate(units):
         markdown = FORMAT_BY_SUFFIX.get(unit.document.path.suffix.lower()) == "markdown"
         visible = mask_inline_markup(unit.text, markdown=markdown)
         parentheticals = strict_parenthetical_abbreviations(visible, alias_set)
-        unit_definitions: dict[int, tuple[str, bool, str]] = {}
-        for parenthetical, occurrence in parentheticals:
-            candidates = strict_expansion_candidates(visible, parenthetical, occurrence)
+        unit_definitions: set[tuple[int, str]] = set()
+        for parenthetical, occurrence, numbered in parentheticals:
             entry = aliases.get(occurrence.token)
             if entry is None:
                 continue
-            matched, ambiguous_chinese, observed = strict_match_expansion(candidates, entry)
-            unit_definitions[occurrence.start] = (occurrence.token, matched, observed)
-            definitions.append((unit_index, occurrence, observed or "", matched))
+            members = strict_range_members(numbered, alias_set) if numbered else (occurrence.token,)
+            if not members or any(token not in aliases for token in members):
+                continue
+            if any(aliases[token] is not entry for token in members):
+                raw_findings.append(
+                    strict_make_finding(
+                        "blocking_findings", "ACR_EXPANSION_MISMATCH", unit, occurrence.start,
+                        occurrence.token, "A numbered range must refer to one terminology entry.",
+                        parenthetical.group(),
+                    )
+                )
+                continue
+            if occurrence.token in names:
+                continue
+            candidates = strict_expansion_candidates(visible, parenthetical, occurrence)
+            matched, ambiguous_chinese, observed = strict_match_expansion(candidates, entry, numbered)
+            for token in members:
+                member = StrictOccurrence(token, occurrence.start, occurrence.end, "definition")
+                definitions.append((unit_index, member, observed, matched))
+                if matched:
+                    unit_definitions.add((occurrence.start, token))
             if not matched:
                 if ambiguous_chinese:
                     raw_findings.append(
@@ -3133,7 +3212,7 @@ def strict_acronym_findings(
         events.extend(strict_candidate_occurrences("".join(candidate_text), alias_set))
         events.sort(key=lambda item: (item.start, item.end))
         scope_seen = seen_in_scope.setdefault(unit.scope_id, set())
-        valid_definitions = definitions_by_unit.get(unit_index, {})
+        valid_definitions = definitions_by_unit[unit_index]
         for occurrence in events:
             token = occurrence.token
             if occurrence.kind == "model_review":
@@ -3158,7 +3237,8 @@ def strict_acronym_findings(
                         )
                     )
                 continue
-            definition = valid_definitions.get(occurrence.start)
+            if token in names:
+                continue
             if occurrence.kind.startswith("macro:"):
                 mode = occurrence.kind.split(":", 1)[1]
                 prior = token in scope_seen
@@ -3166,7 +3246,7 @@ def strict_acronym_findings(
                 if mode == "long":
                     continue
             else:
-                is_definition = definition is not None and definition[1]
+                is_definition = (occurrence.start, token) in valid_definitions
                 prior = token in scope_seen
             if is_definition:
                 if prior:
@@ -3203,28 +3283,23 @@ def strict_acronym_findings(
             scope_seen.add(token)
 
     for unit_index, unit in enumerate(units):
-        definitions_here = definitions_by_unit.get(unit_index, {})
-        for start, (token, matched, _) in definitions_here.items():
-            if not matched:
-                continue
-            entry = aliases.get(token)
-            if entry is None:
-                continue
-            scope_text = mask_inline_markup(
-                unit.text,
-                markdown=FORMAT_BY_SUFFIX.get(unit.document.path.suffix.lower()) == "markdown",
-            )
-            if unit.kind == "abstract":
-                count = sum(1 for item in strict_candidate_occurrences(scope_text, alias_set) if item.token == token)
-                if count == 1:
-                    raw_findings.append(
-                        strict_make_finding(
-                            "safe_findings", "ACR_ABSTRACT_SINGLE_USE", unit,
-                            start, token,
-                            "An acronym used once in the abstract can remain written in full.",
-                            scope_text[max(0, start - 50) : start + len(token)],
-                        )
+        if unit.kind != "abstract" or not definitions_by_unit[unit_index]:
+            continue
+        scope_text = mask_inline_markup(
+            unit.text,
+            markdown=FORMAT_BY_SUFFIX.get(unit.document.path.suffix.lower()) == "markdown",
+        )
+        occurrences = strict_candidate_occurrences(scope_text, alias_set)
+        for start, token in sorted(definitions_by_unit[unit_index]):
+            if sum(1 for item in occurrences if item.token == token) == 1:
+                raw_findings.append(
+                    strict_make_finding(
+                        "safe_findings", "ACR_ABSTRACT_SINGLE_USE", unit,
+                        start, token,
+                        "An acronym used once in the abstract can remain written in full.",
+                        scope_text[max(0, start - 50) : start + len(token)],
                     )
+                )
 
     return merge_strict_findings(raw_findings)
 

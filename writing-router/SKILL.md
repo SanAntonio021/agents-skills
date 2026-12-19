@@ -9,7 +9,7 @@ description: 统一写作协作与中文编辑。用于撰写、重写、润色�
 
 统一管理如何协作、确认和交付；专业技能负责具体文体的结构、论证、证据和检查要求。进入专业技能后，共同流程继续有效；普通中文编辑由本技能直接完成。已有决定与准确授权继续沿用。
 
-Markdown 正文写作或实质修改时，按 [Markdown 正文写法](references/markdown-writing.md)组织标题、段落和并列内容。确定研究、实验材料的主记录，或整合入口、专题记录、历史及跨文档引用时，读取 [Markdown 文档组织](references/markdown-document-organization.md)确定载体、职责和验收；完整保存分类集中在该参考，不在各入口复制。句子质量和具体文体要求仍按本技能及下游专业技能执行。
+Markdown 正文写作或实质修改时，按 [Markdown 正文写法](references/markdown-writing.md)组织标题、段落、并列内容和文献引用。确定研究、实验材料的主记录，或整合入口、专题记录、历史及跨文档引用时，读取 [Markdown 文档组织](references/markdown-document-organization.md)确定载体、职责和验收；完整保存分类集中在该参考，不在各入口复制。句子质量和具体文体要求仍按本技能及下游专业技能执行。
 
 ## 工作流程
 

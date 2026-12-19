@@ -51,7 +51,9 @@ sections/ 拆分只在稿子超长或多人协作时用；单人单稿默认单�
 
 转换前按下方“内容同步与排版保留”核对审阅加粗，避免误转成 `\textbf{}`。
 
-有 pandoc 时先 `pandoc draft.md -o body.tex --top-level-division=section` 得到底稿，再按 [references/md-to-latex-conversion.md](references/md-to-latex-conversion.md) 的映射表逐类修正；没有 pandoc 就直接按映射表手工转。无论哪种方式，转换后必须过一遍该文件末尾的"常见残留清单"——pandoc 处理不了的 Unicode 符号、中文标点、图表环境细节是返工的主要来源。
+用 Pandoc 转换含[文献引用](../writing-router/references/markdown-writing.md#文献引用)的主稿时，保留引用键供 LaTeX 排版。BibTeX 工程可用 `pandoc draft.md -o body.tex --top-level-division=section --natbib`。IEEEtran 使用标准 `\cite` 时，将生成的普通 `\citep{key}`、`\citep{key1, key2}` 分别转为 `\cite{key}`、`\cite{key1,key2}`。使用 biblatex 的工程改用 `--biblatex`。导出可编辑的 LaTeX 源码时不用 `--citeproc`，以免把引用提前排成静态文本。
+
+得到底稿后按 [references/md-to-latex-conversion.md](references/md-to-latex-conversion.md) 的映射表逐类修正；没有 pandoc 就直接按映射表手工转。无论哪种方式，转换后必须过一遍该文件末尾的"常见残留清单"——pandoc 处理不了的 Unicode 符号、中文标点、图表环境细节是返工的主要来源。
 
 转换原则：
 

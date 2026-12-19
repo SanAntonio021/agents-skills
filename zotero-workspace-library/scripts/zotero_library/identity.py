@@ -24,6 +24,38 @@ def creators(value):
         ((x.get('firstName') or '') + ' ' + (x.get('lastName') or '')))) for x in value or []]
 
 
+def duplicate_identity(left, right):
+    """Two stored parents only. Never fall back from a one-sided or invalid DOI."""
+    raw = [data.get('DOI', '') for data in (left, right)]
+    if not all(isinstance(value, str) for value in raw):
+        return None
+    if any(value.strip() for value in raw):
+        a, b = map(normalize_doi, raw)
+        return 'doi' if a == b and re.fullmatch(r'10\.\d{4,9}/\S+', a) else None
+
+    def signature(data):
+        if not isinstance(data.get('title'), str) or not isinstance(data.get('date'), str):
+            return None
+        title = normalize_text(data['title'])
+        years = re.findall(r'(?<!\d)[12][0-9]{3}(?!\d)', data['date'])
+        people = data.get('creators')
+        if not title or len(years) != 1 or not isinstance(people, list):
+            return None
+        authors = []
+        for person in people:
+            if not isinstance(person, dict) or not person.get('creatorType'):
+                return None
+            if person['creatorType'] == 'author':
+                if (not all(isinstance(person.get(k, ''), str) for k in ('name', 'firstName', 'lastName'))
+                        or not normalize_text(person.get('name') or person.get('lastName'))):
+                    return None
+                authors.append(person)
+        return (title, creators(authors), years[0]) if authors else None
+
+    first = signature(left)
+    return 'title_authors_year' if first and first == signature(right) else None
+
+
 def match_identity(data, identity):
     if data.get('itemType') in {'attachment', 'note', 'annotation'} or data.get('deleted') or data.get('parentItem'):
         return 'parent_not_regular'

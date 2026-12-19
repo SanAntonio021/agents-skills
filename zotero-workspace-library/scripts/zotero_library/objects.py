@@ -5,8 +5,8 @@ from pathlib import Path
 
 from .errors import LibraryError
 from .files import inspect_pdf
-from .identity import match_identity
-from .protection import candidate_state, confirm, snapshot
+from .identity import duplicate_identity, match_identity
+from .protection import candidate_state, confirm, merge_changes, merge_fingerprint, snapshot
 from .reading import file_path
 from .request import require
 
@@ -82,7 +82,7 @@ class Objects:
         self.result.setdefault('trashed', [])
         self.result.setdefault('skipped', [])
 
-    def mutate(self, stage, path, method='POST', **kwargs):
+    def mutate(self, stage, path, method='POST', expected_item=None, **kwargs):
         record = {'name': stage, 'state': 'intent'}
         self.receipt.setdefault('api_stages', []).append(record)
         self.receipt['in_flight'] = stage
@@ -93,6 +93,11 @@ class Objects:
             failures = list(result['failed'].values())
             code = failures[0].get('code') if failures else None
             raise LibraryError('local_api_version_conflict' if code == 412 else 'local_api_batch_rejected')
+        if expected_item is not None:
+            successful = result.get('successful') if isinstance(result, dict) else None
+            row = successful.get('0') if isinstance(successful, dict) else None
+            require(isinstance(row, dict) and (row.get('key'), row.get('version')) == expected_item,
+                    'invalid_local_api_response')
         record['state'] = 'confirmed'
         self.receipt.pop('in_flight', None)
         self.save()
@@ -366,8 +371,125 @@ class Objects:
         restored = self.lookup(key)
         require(restored and not restored['data'].get('deleted'), 'trash_restore_unknown')
         self.result['trashed'] = [x for x in self.result['trashed'] if x != key]
-        self.receipt['prune_actions'].pop(key, None)
+        self.receipt.get('prune_actions', {}).pop(key, None)
         self.save()
+
+    def merge_pair(self):
+        version = self.library_version()
+        keep, duplicate = (self.client.get(self.library, self.request[role]['key'], trashed=True)
+                           for role in ('keep', 'duplicate'))
+        for item in (keep, duplicate):
+            require(isinstance(item.get('data'), dict) and type(item.get('version')) is int,
+                    'invalid_local_api_response')
+            data = item['data']
+            require(data.get('itemType') and data['itemType'] not in ('attachment', 'note', 'annotation')
+                    and not data.get('parentItem'), 'merge_not_parent')
+        require(not keep['data'].get('deleted'), 'merge_keep_trashed')
+        if duplicate['children'] or duplicate.get('meta', {}).get('numChildren'):
+            self.result['skipped'] = [{'key': duplicate['key'], 'reason': 'merge_duplicate_has_children',
+                'children': [{'key': x.get('key'), 'itemType': x.get('data', {}).get('itemType')}
+                             for x in duplicate['children']]}]
+            raise LibraryError('merge_duplicate_has_children')
+        self.result['skipped'] = []
+        match = duplicate_identity(keep['data'], duplicate['data'])
+        require(match, 'merge_identity_mismatch')
+        self.result['matchedBy'] = match
+        require(version == self.library_version(), 'merge_concurrent_change')
+        return keep, duplicate, version
+
+    def merge_write(self, stage, item, version, changes):
+        self.mutate(stage, self.prefix + '/items',
+                    expected_item=(item['key'], version + 1),
+                    body=[dict(changes, key=item['key'], version=item['version'])],
+                    headers={'If-Unmodified-Since-Version': str(version)})
+
+    def merge_readback(self, stage):
+        # A lost response is evidence of neither success nor ownership. Mark
+        # verified effects separately from writes acknowledged by the server.
+        if self.receipt.get('in_flight') == stage:
+            self.receipt['api_stages'][-1]['state'] = 'verified_by_readback'
+            self.receipt.pop('in_flight')
+
+    def merge(self, create):
+        key = self.request['duplicate']['key']
+        stage = 'trash:' + key
+        plan = self.receipt.get('merge_plan')
+        if plan and plan.get('completed'):
+            return self.verify_merge(plan, False)
+        confirmed = {x['name'] for x in self.receipt.get('api_stages', []) if x['state'] == 'confirmed'}
+        if stage in confirmed:
+            return self.verify_merge(plan, create)
+        if self.receipt.get('in_flight') == stage:
+            # Only retry a lost request if its original, live version still exists.
+            item = self.lookup(key) if create else None
+            if (not item or item['data'].get('deleted') or
+                    item['version'] != self.request['duplicate']['expected_version']):
+                return self.verify_merge(plan, False)
+
+        keep, duplicate, version = self.merge_pair()
+        require(not duplicate['data'].get('deleted'), 'merge_duplicate_trashed')
+        require(duplicate['version'] == self.request['duplicate']['expected_version'],
+                'merge_state_changed_requires_review')
+        before = self.request['keep']['expected_version']
+        copy_stage = 'merge:' + keep['key']
+        changes = merge_changes(keep['data'], duplicate['data'])
+        if plan is None:
+            require(keep['version'] == before, 'merge_state_changed_requires_review')
+            plan = {'before': merge_fingerprint(keep), 'target': merge_fingerprint(keep, changes),
+                    'duplicate': merge_fingerprint(duplicate), 'keep_version': before}
+            self.receipt['merge_plan'] = plan
+            self.result.update(parentKey=keep['key'], duplicateKey=key)
+        require(create, 'merge_not_confirmed')
+        require(merge_fingerprint(duplicate) == plan['duplicate'], 'merge_state_changed_requires_review')
+        if changes:
+            require(keep['version'] == before and merge_fingerprint(keep) == plan['before']
+                    and copy_stage not in confirmed, 'merge_state_changed_requires_review')
+            plan['keep_version'] = version + 1
+            self.merge_write(copy_stage, keep, version, changes)
+            keep, duplicate, version = self.merge_pair()
+        elif keep['version'] != before:
+            require(copy_stage in confirmed or self.receipt.get('in_flight') == copy_stage or
+                    plan.get('copy_verified'), 'merge_state_changed_requires_review')
+        require(keep['version'] == plan['keep_version'] and merge_fingerprint(keep) == plan['target']
+                and not duplicate['data'].get('deleted')
+                and duplicate['version'] == self.request['duplicate']['expected_version']
+                and merge_fingerprint(duplicate) == plan['duplicate'], 'merge_state_changed_requires_review')
+        self.merge_readback(copy_stage)
+        plan['copy_verified'] = True
+        self.result['collections'] = keep['data']['collections']
+        plan['trash_version'] = version + 1
+        self.merge_write(stage, duplicate, version, {'deleted': True})
+        return self.verify_merge(plan, True)
+
+    def verify_merge(self, plan, allow_restore):
+        key = self.request['duplicate']['key']
+        try:
+            keep, duplicate, _ = self.merge_pair()
+            require(duplicate['data'].get('deleted') and duplicate['version'] == plan['trash_version']
+                    and merge_fingerprint(duplicate) == plan['duplicate']
+                    and keep['version'] == plan['keep_version'] and merge_fingerprint(keep) == plan['target'],
+                    'merge_readback_failed')
+        except LibraryError as error:
+            self.result.update(verified=False, preserved=False, status='unknown', error=error.code)
+            if not allow_restore:
+                raise
+            try:
+                current = self.lookup(key)
+                require(current is not None, 'trash_restore_unknown')
+                if current['data'].get('deleted'):
+                    require(current['version'] == plan['trash_version'], 'trash_restore_unknown')
+                    self.restore(key, current)
+                    self.result['restored'] = [key]
+                elif self.receipt.get('in_flight') == 'restore:' + key:
+                    self.merge_readback('restore:' + key)
+                    self.result['restored'] = [key]
+            except LibraryError:
+                raise LibraryError('trash_restore_unknown') from None
+            raise
+        self.merge_readback('trash:' + key)
+        plan['completed'] = True
+        self.result.update(verified=True, preserved=True, status='completed', error=None, trashed=[key])
+        return self.result
 
     def update_collection(self, create):
         plan = inspect_collection_update(self.client, self.request)
@@ -486,6 +608,8 @@ class Objects:
             return self.archive(create)
         if self.receipt['kind'] == 'prune':
             return self.prune(create)
+        if self.receipt['kind'] == 'merge':
+            return self.merge(create)
         if self.receipt['kind'] == 'tags':
             return self.add_tags(create)
         if self.receipt['kind'] == 'membership':

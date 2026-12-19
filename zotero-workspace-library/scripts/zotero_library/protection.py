@@ -5,7 +5,7 @@ from .errors import LibraryError
 from .files import file_hash, inspect_pdf
 from .identity import match_identity
 from .reading import file_path, plain
-from .request import require
+from .request import KEY, digest, require
 
 
 def stable(data, parent=False, trashed=False):
@@ -77,6 +77,45 @@ def confirm(client, library, parent_key, baseline, trashed=(), expected_tags=Non
             require([stable(x['data']) for x in child.get('children', [])] ==
                     [stable(x) for x in annotations], 'protected_annotations_changed')
     return [key for key in children if key not in {x['key'] for x in baseline.get('children', [])}]
+
+
+def merge_fields(data):
+    collections, tags = data.get('collections'), data.get('tags')
+    require(isinstance(collections, list) and
+            all(isinstance(key, str) and KEY.fullmatch(key) for key in collections) and
+            isinstance(tags, list) and all(isinstance(tag, dict) and
+                isinstance(tag.get('tag'), str) and tag['tag'].strip() and
+                tag.get('type', 0) in (0, 1) for tag in tags), 'invalid_local_api_response')
+    require(len({tag['tag'] for tag in tags}) == len(tags), 'invalid_local_api_response')
+    return collections, tags
+
+
+def merge_changes(keep, duplicate):
+    collections, tags = merge_fields(keep)
+    other_collections, other_tags = merge_fields(duplicate)
+    changes = {}
+    missing = sorted(set(other_collections) - set(collections))
+    if missing:
+        changes['collections'] = collections + missing
+    names = {tag['tag'] for tag in tags}
+    additions = [tag for tag in other_tags if tag['tag'] not in names]
+    if additions:
+        changes['tags'] = tags + additions
+    return changes
+
+
+def merge_fingerprint(item, changes=None):
+    # Zotero can reorder memberships and tags. Child keys/versions cover the
+    # retained notes, attachments and annotations without opening their files.
+    fields = stable(item['data'], trashed=True)
+    fields.update(changes or {})
+    collections, tags = merge_fields(fields)
+    fields['collections'] = sorted(collections)
+    fields['tags'] = sorted((tag['tag'], tag.get('type', 0)) for tag in tags)
+    children = sorted((x['key'], x['version'],
+                       sorted((y['key'], y['version']) for y in x.get('children', [])))
+                      for x in item['children'])
+    return digest([fields, children])
 
 
 def candidate_state(client, request, candidate):

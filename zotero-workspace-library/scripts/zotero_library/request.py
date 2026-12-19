@@ -127,9 +127,10 @@ def validate(value, kind='archive'):
         return validate_collection(value)
     if kind == 'membership':
         return validate_membership(value)
-    if kind == 'tags':
-        obj(value, {'schema', 'operation_id', 'library', 'key', 'expected_version', 'tags'},
-            {'schema', 'library', 'key', 'expected_version', 'tags'})
+    if kind in ('tags', 'merge'):
+        fields = {'keep', 'duplicate'} if kind == 'merge' else {'key', 'expected_version', 'tags'}
+        required = {'schema', 'library'} | fields
+        obj(value, required | {'operation_id'}, required)
         require(value['schema'] == 1)
         if 'operation_id' in value:
             try:
@@ -138,9 +139,17 @@ def validate(value, kind='archive'):
                 raise LibraryError('invalid_operation_id') from None
         lib = value['library']
         obj(lib, {'type', 'id'}, {'type'})
-        require(lib['type'] in {'user', 'group'})
         require((lib['type'] == 'user' and 'id' not in lib) or
                 (lib['type'] == 'group' and type(lib.get('id')) is int and lib['id'] > 0))
+        if kind == 'merge':
+            require(type(value['schema']) is int)
+            for role in ('keep', 'duplicate'):
+                item = value[role]
+                obj(item, {'key', 'expected_version'}, {'key', 'expected_version'})
+                key(item['key'])
+                require(type(item['expected_version']) is int and item['expected_version'] >= 0)
+            require(value['keep']['key'] != value['duplicate']['key'], 'merge_same_key')
+            return value
         key(value['key'])
         require(type(value['expected_version']) is int and value['expected_version'] >= 0)
         require(isinstance(value['tags'], list) and 0 < len(value['tags']) <= 30)

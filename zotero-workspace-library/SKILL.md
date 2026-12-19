@@ -1,6 +1,8 @@
 ---
 name: zotero-workspace-library
-description: 统一 Zotero 分类、归档、引用导出、PDF 分页阅读与笔记批注检索。Use when organizing workspace references, archiving verified metadata or PDFs, exporting BibTeX, inserting Markdown or LaTeX citations, reading PDF pages, searching notes or annotations, protecting reading content, pruning redundant attachments, or resuming unknown operations. Business skills provide identity, version, purpose and archive authorization.
+description: 统一 Zotero 分类、归档、重复父条目合并、引用导出、PDF 分页阅读与笔记批注检索。Use when organizing workspace references, archiving verified metadata or PDFs, merging duplicate parents, exporting BibTeX, inserting Markdown or LaTeX citations, reading PDF pages, searching notes or annotations, protecting reading content, pruning redundant attachments, or resuming unknown operations. Business skills provide identity, version, purpose and archive authorization.
+metadata:
+  version: "1.0.0"
 ---
 
 # Zotero 工作区资料库
@@ -65,6 +67,7 @@ python $zl collection update --request '<集合整理请求.json>'
 python $zl membership --request '<条目集合归属请求.json>'
 python $zl tags --request '<追加标签请求.json>'
 python $zl prune --request '<核实后的清理请求.json>'
+python -B $zl merge --request '<重复父条目合并请求.json>'
 python $zl operation status --id '<原操作UUID>'
 python $zl operation resume --id '<原操作UUID>'
 ```
@@ -114,6 +117,14 @@ python $zl operation resume --id '<原操作UUID>'
 `prune` 只处理业务层已核实的候选与保留附件，不自动清扫全库。同版本重复文件可列入；不同版本必须提供 `superseded` 及依据。执行层重新检查同一父条目、文件哈希、版本依据、Zotero 批注、PDF 内嵌批注、附件笔记、父条目笔记及引用该附件的独立笔记。存在阅读内容或未知项就保留。
 
 合格候选通过带库版本和对象版本条件的官方更新设置 `deleted=true`，进入回收站；不调用永久删除接口。写前复查、写后回读，确认本次回收后发现并发变化时按版本条件恢复；无法确认恢复则报告 `unknown`。官方 API 不能把全部检查和回收合为一个事务，这个边界保留在验收记录中。
+
+## 合并重复父条目
+
+用户已授权合并且明确保留哪一条时，分别用 `get --key` 核对同库两个父条目，按[合并请求](references/contract.md#合并重复父条目)填写 `keep` 和 `duplicate` 的 key 和当前版本。两条的 DOI 规范化后必须相同。仅当两条都没有 DOI 时，才按完整题名、全部作者及其顺序和年份逐项比对。
+
+`duplicate` 有任何子项就停止并报告，包括已在回收站的附件、笔记或批注。`merge` 不搬移子项，不自动查找全库重复项。需要合并两边的子项或处理更复杂的情况时，使用 Zotero 自带的“重复条目”功能。
+
+`merge` 先按版本条件为 `keep` 补齐集合和标签，核对无误后才把 `duplicate` 移入回收站，最后重新读取两条确认。只恢复能确认由本操作回收且版本未变的条目。结果为 `unknown` 时用原操作编号查询和续做。普通归档和 `prune` 不触发合并。
 
 ## 执行交接
 

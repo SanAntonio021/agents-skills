@@ -176,6 +176,28 @@ DOI 去首尾空白、`doi:` 与 `http(s)://(dx.)doi.org/` 前缀并转小写，
 
 `schema/operation_id/library/identity/parent_key` 同上，另传 `keep` 和非空 `candidates`；每项均为 `key/sha256/version/evidence`。同版本冗余正文默认按 `duplicate` 处理。不同版本只有业务层确认已被目标版本替代、提供核实依据并在候选中指定 `"disposition":"superseded"` 时才可提交；执行层不替业务层判定版本关系。`keep` 不接受 disposition。版本未知或补充材料不进入候选。保留文件必须可读且哈希一致；任何候选状态未知则保留并返回 `skipped`。有父条目笔记时保守保留候选，引用该附件的独立笔记同样阻止清理。
 
+## 合并重复父条目
+
+`merge --request <请求.json>` 只处理同一资料库中指定的两个父条目。先用 `get --key` 分别读取两条，把要保留的条目填入 `keep`，要回收的填入 `duplicate`。两处 `expected_version` 都取各自响应中的 `version`。示例中的 key 和版本仅供说明。
+
+```json
+{
+  "schema": 1,
+  "library": {"type": "user"},
+  "keep": {"key": "KEEP2345", "expected_version": 42},
+  "duplicate": {"key": "DUPE6789", "expected_version": 37}
+}
+```
+
+群组库使用 `{"type":"group","id":1234}`，查询两条时也要指定同一个 `--group`。顶层可选字段只有 `operation_id`，省略时按现有规则生成。两条必须是不同的、尚未回收的普通父条目。不能在请求中指定 DOI、标签、集合或删除方式。
+
+1. 按库内的 DOI 核对身份，去掉首尾空白、`doi:` 和 DOI 链接前缀，忽略大小写。仅一条有 DOI、格式无效或两者不同都拒绝。两条都没有 DOI 时，完整题名、按顺序排列的全部作者和唯一可识别的四位年份必须齐全且相同。题名和姓名按 NFKC、空白和大小写规范化。相同网址不能代替这些条件。身份不符返回 `merge_identity_mismatch`。
+2. 检查 `duplicate` 的全部子项，包括回收站中的子项。发现附件、笔记或批注时返回 `merge_duplicate_has_children`，在 `native.skipped` 中列出查到的子项 key 和类型。需要搬移子项或全库查重时使用 Zotero 的“重复条目”功能。
+3. 只把 `duplicate` 独有的集合和标签补到 `keep`，同名标签沿用原有类型，新增标签保留来源类型。没有缺项就跳过这次写入。核对保留条目、原有子项和待回收条目后，才给 `duplicate` 设置 `deleted=true`。两次写入都用请求头 `If-Unmodified-Since-Version` 检查库版本，用请求体中的 `version` 检查对应条目版本。一次性授权可能需要分别确认。
+4. 重新读取两条，核对身份、版本、集合、标签、子项及回收状态。成功时 `state=completed`、`readback_verified=true`，`native.parentKey` 指向保留条目，`native.trashed` 只含已回收的 key。`native.matchedBy` 表示按 `doi` 或 `title_authors_year` 匹配。
+
+两次写入之间若发现并发修改，停止回收，已补的集合和标签保留。回收后发现不一致，只有官方接口已确认本次回收且该条目版本仍相符时，才按版本条件恢复，并在 `native.restored` 中列出已恢复的 key。无法确认结果或恢复失败时保留 `unknown`，先用原编号执行 `operation status`，再按需 `operation resume`。查询只读。响应丢失后靠重新读取确认的步骤记作 `verified_by_readback`，不会据此撤销其他客户端的操作。已完成的合并再次执行只核对结果。
+
 ## 回执与续做
 
 返回 `operation_id/kind/state/native/readback_verified` 等兼容字段；`native` 只是历史结果字段名。退出码 0 表示回读通过，2 表示待续或失败终态，1 表示请求、连接或依赖错误。`native.trashed/skipped` 分开，归档完成不等于候选全部清理。

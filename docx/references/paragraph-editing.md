@@ -57,7 +57,8 @@ Each `old` must match the complete original paragraph exactly and uniquely. For 
 index or stale text fails. It never silently uses the first occurrence. New `text` is one paragraph;
 use separate edits for separate paragraphs, with no newline or tab characters in the text.
 
-Replacements retain the original paragraph and uniform character formatting. Insertions inherit
+Replacements retain the original paragraph and uniform character formatting (runs that differ only
+by Word's IME `w:rFonts w:hint="eastAsia"` attribute count as uniform). Insertions inherit
 their anchor's formatting by default. To choose the anchor or a physically adjacent sibling paragraph
 as the formatting source, add a `format_from` selector:
 

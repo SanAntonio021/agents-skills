@@ -157,6 +157,70 @@ class ParagraphEditTests(unittest.TestCase):
         self.assertFalse(inspection["paragraphs"][0]["supported"])
         self.assert_rejected([{"op": "replace", "old": "Alpha bold", "text": "Flattened"}])
 
+    def test_east_asia_hint_only_difference_counts_as_uniform(self) -> None:
+        p = self.document.paragraphs[0]
+        p.clear()
+        r1 = p.add_run("202")
+        r1.font.size = Pt(14)
+        rf1 = OxmlElement("w:rFonts")
+        rf1.set(qn("w:ascii"), "SimSun")
+        rf1.set(qn("w:eastAsia"), "SimSun")
+        rf1.set(qn("w:hAnsi"), "SimSun")
+        r1._r.get_or_add_rPr().insert(0, rf1)
+
+        r2 = p.add_run("×年×月×日")
+        r2.font.size = Pt(14)
+        rf2 = OxmlElement("w:rFonts")
+        rf2.set(qn("w:ascii"), "SimSun")
+        rf2.set(qn("w:eastAsia"), "SimSun")
+        rf2.set(qn("w:hAnsi"), "SimSun")
+        rf2.set(qn("w:hint"), "eastAsia")
+        r2._r.get_or_add_rPr().insert(0, rf2)
+
+        # Bare w:hint="eastAsia" alongside a run without w:rPr also counts as uniform.
+        p2 = self.document.paragraphs[1]
+        p2.clear()
+        p2.add_run("前缀")
+        r_hint_only = p2.add_run("后缀")
+        rf_only = OxmlElement("w:rFonts")
+        rf_only.set(qn("w:hint"), "eastAsia")
+        r_hint_only._r.get_or_add_rPr().insert(0, rf_only)
+
+        # Anchor / donor paragraph with w:hint="eastAsia" difference also works for insertions.
+        p3 = self.document.paragraphs[2]
+        p3.clear()
+        p3.add_run("段落")
+        r_donor_hint = p3.add_run("示例")
+        rf_donor = OxmlElement("w:rFonts")
+        rf_donor.set(qn("w:hint"), "eastAsia")
+        r_donor_hint._r.get_or_add_rPr().insert(0, rf_donor)
+        self.save_source()
+
+        inspected = editor.inspect_document(self.source)
+        self.assertTrue(inspected["paragraphs"][0]["supported"])
+        self.assertTrue(inspected["paragraphs"][1]["supported"])
+        self.assertTrue(inspected["paragraphs"][2]["supported"])
+
+        result = self.apply([
+            {"op": "replace", "old": "202×年×月×日", "text": "2026年12月20日"},
+            {"op": "replace", "old": "前缀后缀", "text": "更新内容"},
+            {"op": "insert_after", "old": "段落示例", "text": "沿用段落格式"},
+        ])
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(self.texts()[0], "2026年12月20日")
+        self.assertEqual(self.texts()[1], "更新内容")
+        self.assertEqual(self.texts()[3], "沿用段落格式")
+        self.assertTrue(editor.guard.audit_docx(self.source, self.output)["ok"])
+
+        # Real font differences alongside w:hint="eastAsia" must still be rejected.
+        rf2.set(qn("w:ascii"), "Arial")
+        self.save_source()
+        self.output.unlink(missing_ok=True)
+        self.record.unlink(missing_ok=True)
+        inspected_mixed = editor.inspect_document(self.source)
+        self.assertFalse(inspected_mixed["paragraphs"][0]["supported"])
+        self.assert_rejected([{"op": "replace", "old": "202×年×月×日", "text": "Flattened"}])
+
     def test_formula_target_is_rejected_for_all_operations(self) -> None:
         formula = OxmlElement("m:oMath")
         run = OxmlElement("m:r")

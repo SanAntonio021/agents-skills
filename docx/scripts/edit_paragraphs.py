@@ -54,7 +54,7 @@ def unsupported(paragraph: etree._Element) -> str | None:
         props = run.find(W + "rPr")
         if props is not None and props.find(W + "rPrChange") is not None:
             return "Tracked character formatting"
-        signatures.add(canonical(props) if props is not None else b"")
+        signatures.add(guard.normalized_run_properties_signature(props))
     if len(signatures) > 1:
         return "Mixed character formatting; use a run-aware editing tool"
     return None

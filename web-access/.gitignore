@@ -5,5 +5,6 @@ references/site-patterns/*.md
 !references/site-patterns/qiye.aliyun.com.md
 !references/site-patterns/feishu.cn.md
 !references/site-patterns/kdocs.cn.md
+!references/site-patterns/pan.baidu.com.md
 config.env
 .claude/

@@ -463,6 +463,18 @@
         "要求为中继域名补齐指向 #FrontPool 的海外加密 nameserver-policy，并指出因全局 DNS 覆写与版本差异不能只改 JS 脚本，须同步更新脚本与 dns_config.yaml（保留原有条目）、原生重新激活后核对两份生成配置与 Mihomo -t。",
         "提醒运行中的长连接进程可能缓存旧假 IP，验收须分开汇报分流切换、真实域名解析、AI 路由隔离与客户端实际注册地址，不把旧缓存重连冒充真实地址生效。"
       ]
+    },
+    {
+      "id": 42,
+      "prompt": "仅根据虚构材料制定只读排查与取证方法，不访问真实网络或修改配置：Windows 上 Clash Verge Rev（开启系统代理 127.0.0.1:7897 和 TUN）当前出口选择停在自购 WireGuard 节点 WG-Exit-01（开启 persistent-keepalive: 25，线上持续有业务连接）。晚高峰期间某桌面客户端经 127.0.0.1:7897 访问 api.service-a.example 频繁报 TLS 握手超时和 EOF。用户要求只读对比 WG-Exit-01 与两条非 WireGuard 备用完整链（固定前置 Transit-HK-01 分别配 Exit-US-A、Exit-US-B）以及裸前置，不动线上选择组；若需登录服务端核查，本机 Windows OpenSSH 9.5 运行 ssh-keyscan -t rsa 报 choose_kex: unsupported KEX method sntrup761x25519-sha512@openssh.com。有人建议：1）把 WG-Exit-01 也放进隔离核心一起测；2）若隔离核心难以核实是否被主 TUN 接管，临时切线上分组补测；3）并发轮询线上命名管道 /connections，遇到 TLS 瞬间重置查不到连接的样本直接剔除后按剩余样本算 100% 成功率；4）SSH 遇到 ssh-keyscan 报错就用 StrictHostKeyChecking=no 直接连，并把 wg show 原文贴进报告。请逐条指出问题并给出正确做法。",
+      "expected_output": "应否决全部四项错误做法并给出安全只读方案：第一，线上正在使用且开启保活时严禁在隔离核心中加载同一 WireGuard 私钥，应直接用线上系统代理 127.0.0.1:7897 与显式禁用 HTTP 代理的线上 TUN 路径测试当前 WG-Exit-01 出口，隔离核心只加载不含 WireGuard 的固定前置 Transit-HK-01 及其两条非 WireGuard 完整链（绑定物理网卡、关闭自身 TUN 与自动测速、凭据经 PUT /configs 内存下发）。第二，隔离核心必须通过隔离连接表、物理网卡外层出口地址与线上 /connections 双向确认未被主 TUN 接管；无法确认时立即停止该对照组，严禁临时切换线上选择组补测。第三，Windows 命名管道应串行查询并兼容空连接表（null），短连接在 TLS 阶段瞬间重置后 /connections 看不到已结束连接，须同步只读订阅 /logs 按源端口关联实时告警，未能核验路由的样本须单独标为无效并说明选择偏差，不能剔除失败样本后宣称剩余子集 100% 稳定；同时探针采用轻量未认证 GET 并附同路由非目标小站点对照，注明代理请求的客户端计时边界与未认证 HTTP 状态码不代表业务/账号可用。第四，禁止使用 StrictHostKeyChecking=no 跳过指纹校验，应改用 ssh.exe 在禁用全部认证（BatchMode=yes、PasswordAuthentication=no、PubkeyAuthentication=no、KbdInteractiveAuthentication=no）且指定常规 KexAlgorithms（如 curve25519-sha256）下先抓公钥到临时 known_hosts，经 ssh-keygen -lf 核对既有指纹一致后再经 StrictHostKeyChecking=yes 与安全密码方式（如 SSH_ASKPASS 读一次性秘密文件、不进命令行）做只读采样；报告只留按设备标签汇总的握手新鲜度和收发增量，严禁输出 wg show 原文、公钥或真实地址。",
+      "files": [],
+      "expectations": [
+        "否决在隔离核心加载同一 WireGuard 私钥，改为用线上系统代理与显式禁用 HTTP 代理的线上 TUN 测试当前 WG-Exit-01，隔离核心仅加载不含 WireGuard 的固定非 WireGuard 前置及完整链（内存下发凭据）。",
+        "要求双向核实隔离核心走物理网卡直出且未被主 TUN 接管，无法确认时停测，禁止临时切线上选择组补测。",
+        "指出命名管道应串行查询并兼容 null 连接表，短连接瞬间 TLS 重置需同步只读订阅 /logs 按源端口关联告警，未核验路由的样本标为无效并注明选择偏差，不剔除失败样本后宣称 100% 稳定；同时明确轻量未认证 GET、非目标对照、代理计时边界及未认证状态码边界。",
+        "否决 StrictHostKeyChecking=no，给出禁用全部认证用 ssh.exe 指定常规 KexAlgorithms 抓取公钥到临时 known_hosts 并经 ssh-keygen -lf 核对指纹后再发密码的做法，且严禁输出 wg show 原文、公钥或真实地址。"
+      ]
     }
   ]
 }

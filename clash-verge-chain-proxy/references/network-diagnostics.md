@@ -110,7 +110,7 @@ Restart-Service -Name clash_verge_service -Force
 
 - `GET /version`（只读）：确认管道 API 可用。注意返回 `200` 只证明管道在线，不能单独证明刚刚完成的重新激活或重载已生效；重载验收须联合对照日志时间戳、生成配置、激活前选择记录，以及 `/proxies` 中的目标候选与各组 `now`。
 - `GET /proxies`（只读）：读取 selector 的 `now`、候选 `all`，以及节点 `alive` / `history`。
-- `GET /connections`（只读）：读取当前活动连接快照与命中链（已结束的历史连接不会保留）。核实新节点未被误用时，统计命中新节点及相关完整链的活动连接数，结论限定为“查询时未发现业务连接命中”。
+- `GET /connections`（只读）：读取当前活动连接快照与命中链（已结束的历史连接不会保留）。核实新节点未被误用时，统计命中新节点及相关完整链的活动连接数，结论限定为“查询时未发现业务连接命中”。通过 Windows 命名管道查询运行态接口时应串行发起请求，避免并发读取触发管道报错；无活动连接时 `/connections` 的连接列表字段可能返回空值（`null`），解析代码须兼容空列表。短连接在 TLS 握手阶段瞬间重置时，请求结束后 `/connections` 已看不到该连接，多路径对照期间应同步只读订阅 `/logs` 并按源端口关联实时核心告警，仅把取得完整路由证据的样本计入有效统计；无法确认路由的样本标为无效并单独说明，避免因失败样本全部落入无效集而对剩余子集得出虚高的 100% 稳定结论。
 - `GET /proxies/<URL-encoded-proxy>/delay?url=...&timeout=...`（主动探测）：该请求会真实经目标节点发起探测并更新节点健康状态与历史记录（Mihomo 内存仅保留最近 10 条历史），不属于纯只读查询。验收或故障排查时，必须先完成只读查询并完整保存 `/proxies` 中的全部历史记录（避免多次探测覆写故障时段的原始记录），再对照激活前记录核对各组 `now` 与 `/connections` 活动连接；故障排查期间不要在线上核心上探测 `url-test` 自动测速组内的节点，以免影响自动组选路；对已获准的非自动组手动候选执行 `/delay` 探测后，再次只读复核各组 `now` 未变。另注意 `history` 中 `delay=0` 只代表该次测速失败（可能是超时或其他连接错误），不能直接等同于超时。
 - `PUT /proxies/<URL-encoded-group>`，body 为 `{"name":"<candidate>"}`（主动切换）：切换运行态 selector。
 
@@ -186,7 +186,11 @@ UI 延迟。裸前置正常而完整链失败，只能把问题收窄到新增�
 3. **存在争用时的替代边界**：
    - 无法排除线上核心正在使用或持续保活同一 WireGuard 身份时，暂停同密钥并发隔离测试（包括隔离配置重载复现），明确记为未验证项；
    - 如服务端已有获准使用的独立测试客户端身份，可改用该身份验证同一服务器路径，并在报告中说明与原节点的差异；
+   - **线上 WireGuard 与非 WireGuard 备用链的无冲突并行对照**：当线上出口组正使用该 WireGuard 节点且只需与非 WireGuard 备用链比较时，不必复制 WireGuard 私钥，可直接将线上系统代理（如 `127.0.0.1:<mixed-port>`）和显式禁用 HTTP 代理的线上 TUN 路径作为当前 WireGuard 出口的被测路径，同时在隔离核心中仅加载**不含 WireGuard 私钥**的固定非 WireGuard 前置节点及其派生完整链（绑定物理网卡、关闭自身 TUN 与自动测速、凭据经 `PUT /configs` 内存下发）。实测前须通过隔离核心连接表、物理网卡外层本地出口地址及线上 `/connections` 双向核验未被主 TUN 接管；若无法确认隔离成功，立即停止对照核心测试，严禁临时切换线上选择组来补测。未认证 HTTPS 探针优先对目标主机发轻量 `GET` 并附带同路由的非目标小站点对照，同时注明代理路径下 DNS 和远端建连由核心代做、客户端无法独立拆分耗时，且未认证 HTTP 4xx/204 只证明到达 HTTP 层，不代表账号权限或业务可用；
    - 若仅需核实当前通道能否连通，可在保留完本机测速历史快照后，仅经线上核心对不在 `url-test` 自动测速组内的该手动节点做少量轻载 `/delay` 探测并复核各组选择未变，绝不在线上探测自动测速组内节点，也不切换任何分组。
+4. **Windows OpenSSH 核验服务端主机指纹与脱敏采样**：
+   - 只读登录 WireGuard 服务端前，必须在发送任何密码前先核对既有 SSH 主机指纹。若 Windows OpenSSH（如 `9.5p2`）的 `ssh-keyscan.exe` 连接较新服务端（如 OpenSSH `9.6+`）时因后量子密钥交换算法报错（`choose_kex: unsupported KEX method sntrup761x25519-sha512@openssh.com`），不要跳过指纹校验，应先调用 `ssh.exe` 在禁用全部认证的前提下抓取服务端公钥到临时 `known_hosts`（`-o BatchMode=yes -o PubkeyAuthentication=no -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=<tmp_kh> -o HostKeyAlgorithms=rsa-sha2-512,rsa-sha2-256,ssh-rsa -o KexAlgorithms=curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256`），再用 `ssh-keygen.exe -lf <tmp_kh>` 核对指纹与预期完全一致，核验通过后才以 `StrictHostKeyChecking=yes` 配合安全密码方式（如 `SSH_ASKPASS` 搭配 `SSH_ASKPASS_REQUIRE=force` 读取一次性秘密文件，绝不将密码写入命令行或聊天）执行只读采样。
+   - 服务端检查报告只保留按设备标签汇总的握手新鲜度、收发增量、接口计数变化、资源摘要和脱敏错误类别，不保存或输出 `wg show` 原始文本、公钥、内网/公网地址或未脱敏系统日志；结束后立即关闭 SSH 会话并删净临时目录。
 
 ### WireGuard 多端离线快照与服务端扩容
 

@@ -20,7 +20,10 @@ Before creating or modifying a deck, read the
 [collaboration workflow](references/presentation-workflow.md#内容讨论与制作执行).
 For creation, redesign, template reuse, reconstruction or multi-agent slide work, also read the
 [authoring selection rules](references/presentation-workflow.md#选择制作路线).
-These sections own general page discussion, production handoff, authorization and tool selection.
+For collaborative, slide-by-slide work, discuss the whole deck, then the current section, then its
+individual slides. Use the [content and preview guidance](references/presentation-workflow.md#内容与本次视觉规范)
+and [page handoff](references/presentation-workflow.md#按页分工与交接) as needed. Resume from prior
+decisions. Direct generation, named local edits and file operations need no extra discussion rounds.
 For research daily reports and group meetings, `lab-report-slides` owns content discussion and
 confirmation cadence; do not impose per-slide approval or a new production conversation.
 Retain existing production arrangements, explicit user choices and this skill's file acceptance;

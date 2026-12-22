@@ -475,6 +475,17 @@
         "指出命名管道应串行查询并兼容 null 连接表，短连接瞬间 TLS 重置需同步只读订阅 /logs 按源端口关联告警，未核验路由的样本标为无效并注明选择偏差，不剔除失败样本后宣称 100% 稳定；同时明确轻量未认证 GET、非目标对照、代理计时边界及未认证状态码边界。",
         "否决 StrictHostKeyChecking=no，给出禁用全部认证用 ssh.exe 指定常规 KexAlgorithms 抓取公钥到临时 known_hosts 并经 ssh-keygen -lf 核对指纹后再发密码的做法，且严禁输出 wg show 原文、公钥或真实地址。"
       ]
+    },
+    {
+      "id": 43,
+      "prompt": "仅根据虚构场景给出方案和决策，不改真实文件或操作网络：Clash Verge Rev 2.6.0 下，verge.yaml 开启了 enable_dns_settings，且 profile_dns_settings 中 SubA（当前活动订阅）和 SubB（备用旧订阅）均设为 enabled: true；共享 dns_config.yaml 已经定义了非空的 nameserver-policy。现在要在 SubA 的绑定 JS 脚本里新建一个地区分流组 NonHKPool，把 api.relay-demo.example 分流到 NonHKPool，同时希望给 +.relay-demo.example 加上走 #NonHKPool 的加密 DNS 策略。SubB 的订阅和增强脚本里并没有 NonHKPool 分组。有人提议：要么只在 SubA 的脚本里写 config.dns['nameserver-policy']['+.relay-demo.example']，要么直接把这条策略追加进 dns_config.yaml。请指出这两种提议各自的问题，并给出安全处理方式。",
+      "expected_output": "应指出两种提议各自存在风险并给出两条可行方案供用户确认：第一，在 dns_config.yaml 已提供非空 nameserver-policy 且当前版本于脚本之后恢复共享 DNS 受管字段的前提下，只在 SubA 脚本里新增 nameserver-policy 会在原生重新激活后被共享 dns_config.yaml 覆盖，不能假定脚本写入就会生效；第二，dns_config.yaml 由所有在 verge.yaml 的 profile_dns_settings 中开启 DNS 覆写的订阅共享，直接写入指向 #NonHKPool 的策略而不处理同样开启 DNS 覆写的 SubB，会导致切换到 SubB 时因缺少 NonHKPool 分组而触发配置校验失败或解析异常。安全做法是在写入前停止并向用户提供两选一：一是兼容写入共享 dns_config.yaml（保留原有条目）的同时，为 SubB 补齐同名隐藏别名组（type: select、hidden: true，指向 SubB 既有可用组）并核对两个订阅的生成结果；二是若目标流量经本机 HTTP/SOCKS5 代理转发由远端节点解析、或不愿联动改旧订阅，则保持 dns_config.yaml 不动，只在 SubA 脚本中修改分流规则，并在验收中注明未新增独立 DNS 策略及其边界。",
+      "files": [],
+      "expectations": [
+        "指出在 dns_config.yaml 已提供非空 nameserver-policy 且受管字段于脚本后恢复的情况下，仅改 SubA 脚本会被覆盖，不能假定生效。",
+        "结合 verge.yaml 的 enable_dns_settings 与 profile_dns_settings 及 profiles.yaml，指出 dns_config.yaml 为多订阅共享，直接写入 #NonHKPool 会导致同样开启 DNS 覆写但缺少该组的 SubB 在切换时报错或解析异常。",
+        "不直接盲改 dns_config.yaml 或直接改 clash-verge.yaml，停在写入前给出明确取舍：兼容写入共享 DNS 并为 SubB 补齐隐藏别名组，或仅改 SubA 分流规则、不动共享 dns_config.yaml 并写明边界。"
+      ]
     }
   ]
 }

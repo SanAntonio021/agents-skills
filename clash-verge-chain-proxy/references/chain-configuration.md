@@ -322,13 +322,16 @@ Mihomo `v1.19.32` 的相关实现：[Fake-IP 查询处理](https://github.com/Me
 
 ## DNS 持久源与覆盖顺序
 
-以下顺序已在 Clash Verge Rev `v2.5.8` 核对源码；其他版本先核对实际生成顺序与对应源码，不直接套用本节结论。
+以下顺序已在 Clash Verge Rev `v2.5.8` 核对源码（`v2.6.0` 也已观察到同名字段覆盖脚本输出的相同行为）；其他版本先核对实际生成顺序与对应源码，不直接套用本节结论。
 
-1. **先核来源，不先改脚本。** DNS 未生效或需要主动修改 DNS 时，依次读取当前 profile、其绑定的 `script` 输入与输出、应用目录下的 `dns_config.yaml`、最终 `clash-verge.yaml` 和当前运行态。先确认目标字段实际由哪一层提供；未确认覆盖来源前不得只改 `config.dns`。
+1. **先核来源，不先改脚本。** DNS 未生效或需要主动修改 DNS 时，依次读取 `verge.yaml`（`enable_dns_settings` 与 `profile_dns_settings`）、当前 profile、其绑定的 `script` 输入与输出、应用目录下的 `dns_config.yaml`、最终 `clash-verge.yaml` 和当前运行态。先确认目标字段实际由哪一层提供；未确认覆盖来源前不得只改 `config.dns`。
 2. **理解 2.5.8 的顺序与覆盖边界。** 先加载订阅并应用全局 DNS 页面字段，记录 `dns_config.yaml` 实际提供的非空 DNS 字段；再执行全局与 profile 的 merge/script，最后恢复这些受管字段。因此同名字段以 DNS 页面为准，页面未提供的字段仍可来自订阅或脚本。不要把“脚本已执行”当作字段已生效，也不要把“全局 DNS 开关关闭”当作排除其他覆盖源。
-3. **按 profile 判断 DNS 页面开关。** 该开关按 profile 保存，不能只读全局偏好或另一个 profile 的状态。开关关闭时，继续核对 merge、全局 script、profile 绑定和实际生成顺序；仍有差异时追到真实来源，不能把关闭状态直接判为根因。
-4. **修改持久源。** 需要长期保留的 DNS 修改写入 `dns_config.yaml`，保留其现有非空字段、无关配置和其他 DNS 服务器；同一 DNS 键由页面提供时按整键替换，不自动逐项合并列表或策略，修改前须显式保留仍需的条目。不要直接编辑 `clash-verge.yaml` 作为长期修复，也不要用生成文件反向覆盖持久源。订阅自带的 DNS 保护和脚本兼容规则仍按下一节执行。
-5. **核对最终行为。** `respect-rules`、`nameserver-policy` 和 fake-IP 例外以合并后的最终 DNS 配置为准，不能只看源文件或脚本片段判断实际路由。重新生成后核对两份最终配置中目标字段的来源、值和引用，再按需运行 Mihomo 语法检查；涉及实际解析路径时，另按浏览器 DNS 隐私验收取证。
+3. **按 profile 判断 DNS 页面开关。** 该开关按 profile UID 保存在 `verge.yaml` 的 `profile_dns_settings` 中，不能只读全局总开关或另一个 profile 的状态。开关关闭时，继续核对 merge、全局 script、profile 绑定和实际生成顺序；仍有差异时追到真实来源，不能把关闭状态直接判为根因。
+4. **修改共享 `dns_config.yaml` 前核查跨订阅缺组风险。** `dns_config.yaml` 由所有开启 DNS 覆写的订阅共用。为当前订阅新增专用分组（如独立地区池或站点分组）并准备在 `nameserver-policy` 中写成 `https://.../dns-query#<新分组名>` 时，修改前先按 `verge.yaml` 的 `profile_dns_settings` 列出全部开启 DNS 覆写的其他订阅，再经 `profiles.yaml` 核查这些订阅及其增强源是否定义了该分组；若其他订阅缺少该分组，直接写入共享 `dns_config.yaml` 会导致切换到那些订阅时配置校验失败或解析异常。同时也不要只在当前订阅脚本里修改 `config.dns.nameserver-policy` 就假定会生效——当 `dns_config.yaml` 已提供非空 `nameserver-policy` 时，原生重新激活后会用共享文件把脚本里的新增项盖掉。发现跨订阅缺组时，停在写入前并向用户给出两种明确选择：
+   - **兼容写入共享 DNS**：更新 `dns_config.yaml` 的同时，为其他开启 DNS 覆写的订阅补齐同名的隐藏别名组（如 `type: select`、`hidden: true`，指向该订阅已有可用组），并分别核对这些订阅的生成配置或离线预演结果；
+   - **只改当前订阅分流、不动共享 DNS**：若目标流量经本机 HTTP/SOCKS5 代理转发（域名由远端代理节点解析）或用户不愿联动改动其他订阅，则保持 `dns_config.yaml` 原样不变，只在当前订阅增强源修改分流规则，并在验收与记录中注明未新增独立 DNS 策略及其边界。
+5. **修改持久源。** 确认无跨订阅缺组或已选定兼容方案后，需要长期保留的 DNS 修改写入 `dns_config.yaml`，保留其现有非空字段、无关配置和其他 DNS 服务器；同一 DNS 键由页面提供时按整键替换，不自动逐项合并列表或策略，修改前须显式保留仍需的条目。不要直接编辑 `clash-verge.yaml` 作为长期修复，也不要用生成文件反向覆盖持久源。订阅自带的 DNS 保护和脚本兼容规则仍按下一节执行。
+6. **核对最终行为。** `respect-rules`、`nameserver-policy` 和 fake-IP 例外以合并后的最终 DNS 配置为准，不能只看源文件或脚本片段判断实际路由。重新生成后核对两份最终配置中目标字段的来源、值和引用，再按需运行 Mihomo 语法检查；涉及实际解析路径时，另按浏览器 DNS 隐私验收取证。
 
 版本依据：[2.5.8 增强顺序与 DNS 合并](https://github.com/clash-verge-rev/clash-verge-rev/blob/v2.5.8/src-tauri/src/enhance/mod.rs)、
 [2.5.8 DNS 覆写状态](https://github.com/clash-verge-rev/clash-verge-rev/blob/v2.5.8/src-tauri/src/config/dns.rs)。

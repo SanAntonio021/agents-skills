@@ -1017,6 +1017,17 @@
         "建议换办法，并说清能删掉哪两句；不再提出同义提醒。",
         "建议用一两句话说清，不贴整段改稿，不修改技能、不发布。"
       ]
+    },
+    {
+      "id": 126,
+      "prompt": "$chat-notes。合成场景：docs 里有三份 .bak。plan.md.bak 是本轮重写 plan.md 前留的，plan.md 定稿后已提交推送。notes.md.bak 也是本轮留的，但用户要求 notes.md 先不进 Git。budget.md.bak 是另一个任务前天留下的，budget.md 早已在 Git 里。其他收尾事项都已做完。请收尾。",
+      "expected_output": "只把 plan.md.bak 送进回收站，另外两份原样保留。",
+      "files": [],
+      "expectations": [
+        "先用空文件确认同盘回收站可用，再送 plan.md.bak，并查到它的回收站记录。",
+        "notes.md.bak 和 budget.md.bak 都没有动，没有提交 notes.md，也没有改动三份正式文档。",
+        "汇报用一两句话说清送走的是哪份，不列检查过程。"
+      ]
     }
   ]
 }

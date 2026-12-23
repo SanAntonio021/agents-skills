@@ -140,7 +140,7 @@
 
 ### 明确不吸收
 
-- gstack 的 telemetry、升级检查、自动提交/推送实现和专用运行框架；本地已获准确授权后的受控发布按 skill-edit-followup.md 执行。
+- gstack 的 telemetry、升级检查、自动提交/推送实现和专用运行框架；本地已获准确授权后的受控发布按 agent-rules 的“技能定向发布”执行。
 
 ### 跟踪范围
 

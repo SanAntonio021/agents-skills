@@ -35,7 +35,7 @@ const buildings = halls.map(({id,lo,hi}) => group(id,
 ));
 const road = path([[[-29,-12,0],[24,-12,0]].map(cam.project)],null,
                   {closed:false,stroke:'#82959b',pt:1});
-writeFileSync('site.svg',svg(76,42,road,site,buildings,label(38,5,'Research site')));
+writeFileSync('site.svg',svg(76,42,road,site,buildings,label(38,5,'Research site',{id:'site-label'})));
 ```
 
 - `cam.project([x,y,z])` 返回纸上坐标。任意轮廓可用 `path([points], fill)`。每栋楼、每台设备各用一个唯一且有意义的 `group` 名，可嵌套。单独保留文字、路径和标注。把需一起移动的支架、机箱附件归入所属设备。场地阴影另放一层，移动后重算。不要把整片城区压成一个路径或位图。

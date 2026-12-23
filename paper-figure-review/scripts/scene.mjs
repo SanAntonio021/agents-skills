@@ -20,8 +20,10 @@ const vec = v => {
 // With a finite distance (world units), scale is measured at target.
 export function camera({origin=[0,0], target=[0,0,0], scale=1,
                         azimuth=24, elevation=26, distance=Infinity}={}) {
-  if (!(scale>0 && Number.isFinite(scale) && distance>0 && Math.abs(elevation)<90))
-    throw new RangeError('Invalid scale, distance or elevation');
+  if (!Array.isArray(origin) || origin.length!==2 || !Number.isFinite(origin[0]) ||
+      !Number.isFinite(origin[1])) throw new RangeError('Expected two finite origin coordinates');
+  if (![azimuth,elevation,scale].every(Number.isFinite) || scale<=0 || Math.abs(elevation)>=90 ||
+      typeof distance!=='number' || !(distance>0)) throw new RangeError('Invalid camera parameters');
   vec(target);
   const a=azimuth*Math.PI/180, e=elevation*Math.PI/180;
   const c=Math.cos(a), s=Math.sin(a), f=Math.cos(e), t=Math.sin(e);
@@ -50,9 +52,15 @@ export function svg(width,height,...parts) {
     parts.flat(Infinity).join('\n')+'\n</svg>\n';
 }
 
-export function label(x,y,text,{pt=7,font='Arial',anchor='middle',bold=false,ink='#182d40'}={}) {
-  return '<text x="'+fmt(x)+'" y="'+fmt(y)+'" text-anchor="'+esc(anchor)+
-    '" font-family="'+esc(font)+'" font-size="'+fmt(pt*25.4/72)+'" fill="'+esc(ink)+
+function pointSize(pt) {
+  if (!Number.isFinite(pt) || pt<=0) throw new RangeError('Expected a positive size in points');
+  return fmt(pt*25.4/72);
+}
+
+export function label(x,y,text,{id,pt=7,font='Arial',anchor='middle',bold=false,ink='#182d40'}={}) {
+  const attr=id==null?'':' id="'+esc(id)+'"';
+  return '<text'+attr+' x="'+fmt(x)+'" y="'+fmt(y)+'" text-anchor="'+esc(anchor)+
+    '" font-family="'+esc(font)+'" font-size="'+pointSize(pt)+'" fill="'+esc(ink)+
     (bold?'" font-weight="bold':'')+'">'+esc(text)+'</text>';
 }
 
@@ -62,7 +70,7 @@ export function path(rings,fill,{stroke,pt=1,closed=true}={}) {
   const d=rings.filter(r=>r.length>=(closed?3:2)).map(r=>'M'+
     r.map(([x,y])=>fmt(x)+','+fmt(y)).join('L')+(closed?'Z':'')).join('');
   if (!d) return '';
-  const line=stroke?' stroke="'+esc(stroke)+'" stroke-width="'+fmt(pt*25.4/72)+
+  const line=stroke?' stroke="'+esc(stroke)+'" stroke-width="'+pointSize(pt)+
     '" stroke-linejoin="round" stroke-linecap="round"':'';
   return '<path d="'+d+'" fill="'+esc(fill??'none')+'" fill-rule="evenodd"'+line+'/>';
 }

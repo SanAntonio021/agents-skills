@@ -330,7 +330,7 @@ figure_id: Fig. X
 
 ## 总体结论
 - 图件：Fig. X
-- 类型：data_plot / system_diagram / mechanism_diagram / photo_or_screenshot / multi_panel
+- 类型：data_plot / system_diagram / mechanism_diagram / photo_or_screenshot / multi_panel / application_scene
 - 结论：可直接用 / 小修后可用 / 建议重画 / 必须重画
 - 目标尺寸：single-column / double-column / unknown
 

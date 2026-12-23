@@ -46,3 +46,14 @@ test('independent SVG groups, physical units, literal text, no empty geometry',(
   assert.equal(group('empty',path([[]],'#fff')),'');
   assert.doesNotMatch(doc,/<image|<filter|<script/);
 });
+
+test('editable text IDs are optional and escaped; reject unusable geometry and sizes',()=>{
+  assert.match(label(1,2,'Lab',{id:'A&B'}),/^<text id="A&amp;B" x="1"/);
+  assert.match(label(1,2,'Lab'),/^<text x="1"/);
+  for(const origin of [[0],[0,Infinity],null]) assert.throws(()=>camera({origin}),RangeError);
+  assert.throws(()=>camera({azimuth:NaN}),RangeError);
+  for(const pt of [0,-1,NaN,Infinity]){
+    assert.throws(()=>label(1,2,'Lab',{pt}),RangeError);
+    assert.throws(()=>path([[[0,0],[2,2]]],null,{stroke:'black',pt,closed:false}),RangeError);
+  }
+});

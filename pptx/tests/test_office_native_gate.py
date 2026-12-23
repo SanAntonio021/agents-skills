@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 
@@ -65,6 +66,7 @@ class FakePresentation:
         self.app = app
         self.slides = [FakeSlide(export_error=export_error) for _ in range(slide_count)]
         self.Slides = FakeSlides(self)
+        self.PageSetup = SimpleNamespace(SlideWidth=960.0, SlideHeight=540.0)
 
     def Close(self) -> None:
         self.app.Presentations.items.remove(self)

@@ -11,8 +11,9 @@ from unittest.mock import Mock, patch
 
 
 SKILLS_ROOT = Path(__file__).resolve().parents[2]
-GATES = {}
-for skill in ("xlsx", "pdf"):
+
+
+def load_gate(skill):
     spec = importlib.util.spec_from_file_location(
         f"shared_native_safety_{skill}", SKILLS_ROOT / skill / "scripts" / "office_native_gate.py"
     )
@@ -20,7 +21,10 @@ for skill in ("xlsx", "pdf"):
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
-    GATES[skill] = module
+    return module
+
+
+GATES = {skill: load_gate(skill) for skill in ("xlsx", "pdf")}
 
 
 class FakeExcel:
@@ -45,6 +49,27 @@ class FakeExcel:
         self.quit_calls += 1
         if self.quit_fails:
             raise RuntimeError("injected Quit failure")
+
+
+class NativePngSizeTests(unittest.TestCase):
+    def test_png_export_keeps_slide_aspect_ratio(self):
+        cases = (
+            ((960.0, 540.0), (1920, 1080)),   # 16:9
+            ((720.0, 540.0), (1920, 1440)),   # 4:3
+            ((540.0, 780.0), (1329, 1920)),   # portrait
+            ((510.24, 153.07), (1920, 576)),  # 180 mm x 54 mm figure
+        )
+        for skill in ("pptx", "docx", "pdf", "xlsx"):
+            gate = load_gate(skill)
+            for (width, height), expected in cases:
+                with self.subTest(skill=skill, expected=expected), tempfile.TemporaryDirectory() as temp:
+                    export = Mock(side_effect=lambda path, *_: Path(path).write_bytes(b"PNG"))
+                    presentation = SimpleNamespace(
+                        PageSetup=SimpleNamespace(SlideWidth=width, SlideHeight=height),
+                        Slides=lambda _index: SimpleNamespace(Export=export),
+                    )
+                    gate._render_pptx(presentation, Path(temp), 1)
+                    self.assertEqual(export.call_args.args[1:], ("PNG", *expected))
 
 
 class SharedNativeSafetyTests(unittest.TestCase):

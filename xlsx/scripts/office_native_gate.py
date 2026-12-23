@@ -599,11 +599,23 @@ def _close_document(
         raise GateFailure("UNVERIFIED", "cleanup", f"could not close isolated Office document: {_exception_text(exc)}") from exc
 
 
+def _export_size(presentation: Any) -> tuple[int, int]:
+    """PNG size that keeps the slide's aspect ratio, with the long edge at 1920 px."""
+    try:
+        width = float(presentation.PageSetup.SlideWidth)
+        height = float(presentation.PageSetup.SlideHeight)
+        scale = 1920 / max(width, height)
+    except Exception as exc:
+        raise StageFailure("FAIL_RENDER", "render", f"PowerPoint slide size could not be read: {_exception_text(exc)}") from exc
+    return round(width * scale), round(height * scale)
+
+
 def _render_pptx(presentation: Any, export_dir: Path, slide_count: int) -> dict[str, Any]:
+    size = _export_size(presentation)
     for index in range(1, slide_count + 1):
         output = _new_output(export_dir / f"slide-{index:04d}.png")
         try:
-            presentation.Slides(index).Export(str(output), "PNG", 1920, 1080)
+            presentation.Slides(index).Export(str(output), "PNG", *size)
         except Exception as exc:
             raise StageFailure(
                 "FAIL_RENDER",

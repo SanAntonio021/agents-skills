@@ -175,11 +175,13 @@ Discover the actual local installation and verify its Microsoft signature before
 do not hard-code another machine's path or change system registration. The explicit route requires
 matching application path, the task-created process as the sole live PowerPoint process, and an
 initially hidden, empty instance. The gate never saves the source or force-terminates an application.
-It quits only its own empty instance. If document open, requested export and document Close have
-all completed, a disconnected COM object during application cleanup is accepted only when the
-original verified child process exits normally within three seconds. Unknown ownership, a running
-or abnormally exited child, and any earlier failure remain unverified. The receipt records this as
-`application_lifecycle.cleanup=self_exited`; it does not establish that default COM activation is repaired. For a
+It quits only its own empty instance. After open, any requested export and Close all succeed,
+PowerPoint may exit before cleanup. The gate accepts a COM disconnect or the specific
+`AttributeError: <unknown>.Count` from the final `Presentations.Count` check only if the original
+verified child exits with code 0 within three seconds. Unknown ownership, a running or abnormally
+exited child, and any earlier failure remain unverified. The receipt records
+`application_lifecycle.cleanup=self_exited` with the HRESULT or `cleanup_reason=presentation_count_unavailable`.
+This does not establish that default COM activation is repaired. For a
 PowerPoint release, require `STATIC_PASS`, `NATIVE_OPEN_PASS`, `NATIVE_RENDER_PASS`, and inspection
 of the actual exported pages. LibreOffice is not a default additional gate. A blocked native check
 is not a completed delivery: finish independent file checks and state the specific unverified item

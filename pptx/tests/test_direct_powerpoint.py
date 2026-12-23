@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, PropertyMock, patch
 
 from test_office_native_gate import FakeComRuntime, FakePowerPoint, FakePresentation, native_gate as gate
 
@@ -74,6 +74,57 @@ class DirectPowerPointTests(unittest.TestCase):
         self.assertFalse(owner.quit_performed)
         self.assertEqual(app.quit_calls, 0)
 
+    @staticmethod
+    def exit_cases():
+        return (
+            ({}, None, True),
+            ({"completed": False}, None, False),
+            ({"identity": False}, None, False),
+            ({"process": False}, None, False),
+            ({"exit_code": 1}, None, False),
+            ({}, subprocess.TimeoutExpired("POWERPNT.EXE", 3), False),
+            ({}, OSError("process handle unavailable"), False),
+        )
+
+    def test_missing_presentation_count_requires_completed_owned_clean_exit(self):
+        for kwargs, wait_error, accepted in self.exit_cases():
+            with self.subTest(kwargs=kwargs, wait_error=wait_error):
+                owner, child, app = self.owner(**kwargs)
+                child.wait.side_effect = wait_error
+                with patch.object(type(app.Presentations), "Count", new_callable=PropertyMock,
+                                  side_effect=AttributeError("<unknown>.Count")):
+                    if accepted:
+                        gate.quit_owned_application(owner)
+                        child.wait.assert_called_once_with(timeout=3)
+                        self.assertEqual(owner.metadata["cleanup"], "self_exited")
+                        self.assertEqual(owner.metadata["cleanup_exit_code"], 0)
+                        self.assertEqual(owner.metadata["cleanup_reason"], "presentation_count_unavailable")
+                        self.assertNotIn("cleanup_hresult", owner.metadata)
+                        self.assertFalse(owner.created_by_task)
+                    else:
+                        with self.assertRaises(gate.OwnershipFailure):
+                            gate.quit_owned_application(owner)
+                        self.assertNotIn("cleanup", owner.metadata)
+                self.assertEqual(app.quit_calls, 0)
+
+    def test_missing_count_exception_is_specific_to_powerpoint_count_check(self):
+        for target, message in (("Documents", "<unknown>.Count"),
+                                ("Presentations", "<unknown>.Other"),
+                                ("Presentations", "unrelated.Count"),
+                                ("Quit", "<unknown>.Count")):
+            with self.subTest(target=target, message=message):
+                owner, child, app = self.owner()
+                if target == "Quit":
+                    failure = patch.object(app, "Quit", side_effect=AttributeError(message))
+                else:
+                    owner.collection_name = target
+                    app.Documents = app.Presentations
+                    failure = patch.object(type(app.Presentations), "Count", new_callable=PropertyMock,
+                                           side_effect=AttributeError(message))
+                with failure, self.assertRaises(gate.OwnershipFailure):
+                    gate.quit_owned_application(owner)
+                child.wait.assert_not_called()
+
     def test_alive_process_after_disconnect_is_not_success(self):
         owner, child, app = self.owner()
         child.wait.side_effect = subprocess.TimeoutExpired("POWERPNT.EXE", 3)
@@ -85,16 +136,7 @@ class DirectPowerPointTests(unittest.TestCase):
         self.assertEqual(app.quit_calls, 0)
 
     def test_rpc_unavailable_requires_completed_owned_clean_exit(self):
-        cases = (
-            ({}, None, True),
-            ({"completed": False}, None, False),
-            ({"identity": False}, None, False),
-            ({"process": False}, None, False),
-            ({"exit_code": 1}, None, False),
-            ({}, subprocess.TimeoutExpired("POWERPNT.EXE", 3), False),
-            ({}, OSError("process handle unavailable"), False),
-        )
-        for kwargs, wait_error, accepted in cases:
+        for kwargs, wait_error, accepted in self.exit_cases():
             with self.subTest(kwargs=kwargs, wait_error=wait_error):
                 owner, child, app = self.owner(**kwargs)
                 child.wait.side_effect = wait_error

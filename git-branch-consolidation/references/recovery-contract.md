@@ -11,6 +11,13 @@
 - 失败后先检查是否部分完成，再决定恢复；push 返回不明时先查准确远端 ref，避免重复发布。故障只阻塞依赖它的步骤。
 - 多任务共用工作树时，index、HEAD 和提交状态也共用。发现并发写入先协调，必要时使用任务自有的隔离副本；linked worktree 的管理文件仍在原仓库，原管理目录被占用时并非完全隔离。保留用户修改，不以重置、跳过 hooks 或改动无关文件来完成提交。
 
+**同步盘上的索引无法写回。** 提交时报 `unable to write new index file`，先检查 HEAD 和最近一次提交。若提交已生成，直接核验，勿重复提交。以下办法只适用于本任务独占的隔离工作树。先确认 HEAD 未变、只有默认索引无法替换，且没有未知锁或并发写入。
+
+1. 在该工作树内用 `git --no-optional-locks status --short` 和 `git diff --cached` 核对全部改动。暂存内容必须完整且仅含本次批准的修改。若暂存未完成、已设置 `GIT_INDEX_FILE` 或 `git rev-parse --shared-index-path` 返回了共享索引路径，先停下排查。
+2. 用 `git rev-parse --path-format=absolute --git-path index` 取得该工作树的实际索引路径。在系统临时目录下新建子目录，把索引复制进去，保留原件。
+3. 在 PowerShell 的 `try` 中把 `$env:GIT_INDEX_FILE` 设为副本的绝对路径，再核对 `git diff --cached`，运行 `git diff --cached --check`，用 `git write-tree` 记录待提交的树。逐步检查退出码，全部成功且差异一致后才用 `git commit -m "提交说明"` 提交该快照。用 `finally { Remove-Item Env:GIT_INDEX_FILE }` 恢复默认索引。
+4. 无论命令是否报错，都用默认索引复查 HEAD、实际改动和工作树状态。新提交的父节点须为原 HEAD，`git rev-parse 'HEAD^{tree}'` 须与记录的树一致。未核实时保留副本，不推送、不重置。核实无误后清理临时副本。
+
 ## 1. 冻结快照
 
 冻结记录至少包含：

@@ -257,7 +257,7 @@ class ParagraphQualityTests(unittest.TestCase):
             "安全条件、适用范围和证据限制用具体事实表达",
             "首次定义、变量含义和推理必需的前提",
             "真实反例和比较不按句式删除", "新的章节功能",
-            "不顺手修改已确认的旧段", "术语重复不等于论点重复",
+            "不顺手修改已确认旧段里的无关问题", "术语重复不等于论点重复",
             "已经清楚自然的文字保持原样", "用户修改或要求重写后，再检查本批",
             "不要求新建临时文件、运行扫描脚本", "只报告问题",
         ]:
@@ -299,7 +299,7 @@ class ParagraphQualityTests(unittest.TestCase):
         router_text = read_text(ROUTER / "SKILL.md")
         loading = router_text.split("## 最小加载规则", 1)[1].split("\n## ", 1)[0]
         self.assertIn("`style-vocab` 适用词表，逐批检查", loading)
-        self.assertIn("完整正式稿按 `style-vocab` 执行术语与正式词表审计", loading)
+        self.assertIn("术语核对与词表审计按 `style-vocab` 规定的时机执行", loading)
         self.assertIn((SKILLS_ROOT / COMMON).resolve(), linked_paths(ROUTER / "SKILL.md"))
 
     def test_readme_keeps_full_evaluation_and_scopes_new_claims(self):
@@ -364,7 +364,7 @@ class ParagraphQualityTests(unittest.TestCase):
         report = read_text(SKILLS_ROOT / 'research-report/SKILL.md')
         vocab = read_text(SKILLS_ROOT / VOCAB)
         self.assertIn('默认只交付正文或审查意见，不附检查记录和改写理由', router)
-        self.assertIn('完整正式稿才运行词表审计', paper)
+        self.assertIn('本地主稿整章写完或集中改稿后、完整正式稿交付前都运行词表审计', paper)
         self.assertIn('对话中改句只给修改稿', paper)
         self.assertIn('只回复定位链接', paper)
         self.assertIn('不为这些操作启动完整报告审计', report)

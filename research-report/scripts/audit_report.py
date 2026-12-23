@@ -582,7 +582,7 @@ def audit_text(
                 _finding(
                     "INTERNAL_CLASSIFICATION_BODY",
                     "warning",
-                    f"正文中残留工作分类编号（{', '.join(sorted(set(internal_body_labels), key=str.upper))}），应改为自然标题、章节引用或来源标识。",
+                    f"正文中残留工作分类编号（{', '.join(sorted(set(internal_body_labels), key=str.upper))}），应删除编号，改成自然标题、正文直接表述或来源标识。",
                     line=paragraph.line,
                     section=paragraph.section,
                     excerpt=paragraph.text,

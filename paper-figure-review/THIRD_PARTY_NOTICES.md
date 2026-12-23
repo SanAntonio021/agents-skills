@@ -59,3 +59,37 @@ Only the structure of its pre-submission figure checklist was referenced when
 writing `references/nature-figure-spec.md`. No code, templates, palettes or the
 FigureForge editor were copied. All hard requirements in that file are taken
 from the official Nature research figure guide.
+
+## Static vector scenes
+
+- [schematic-figure](https://github.com/lgwrightlab/schematic-figure/tree/09d8b6e98d04b91de6e8b6632b3356b9fc237417/.claude/skills/schematic-figure/foundation/engine) (MIT). Adapted the projection basis and visible faces of `geo.js` for a standalone camera and SVG shapes in `scripts/scene.mjs`. No browser engine or bundled fonts.
+- [Diorama](https://github.com/educlopez/diorama/blob/be15bd8d6b4bc91beda65bd45ca832c1155c4220/skills/diorama/kit/diorama.js) (MIT). Adapted centre depth, separating planes and overlap ordering to z-up object bounds. No animation or interaction code.
+- [Isora city assets](https://github.com/devlos0322/isora/blob/ce6d85498897a5645d3df47411a79fa706ccc3f8/packages/assets/src/city.ts) ([CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/)). The low-rise facade and rooftop layout informed the grouped window paths and example. No Isora runtime code.
+
+Both MIT projects use the terms below.
+
+```text
+MIT License
+
+Copyright (c) 2026 Jinchen Zhao, Logan Wright (LGW Lab, Yale University)
+
+Copyright (c) 2026 Eduardo Calvo
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

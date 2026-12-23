@@ -2,9 +2,14 @@
   "skill_name": "paper-figure-review",
   "evals": [
     {
+      "id": "vector-application-scene",
+      "prompt": "给 Nature Communications 画一幅复杂应用场景图，解释山谷两侧的环境监测站怎样把观测信息送到值守中心。要能单独改字和移动一栋楼。双栏矢量 PDF，另交可编辑源。",
+      "expected_output": "由 paper-figure-review 读取场景画法，用可编辑矢量表现地形、端点与路径，不调用生图。视点、受光、尺度和遮挡合理，单件成组。改字和移动单件后重开重导，检查 180 mm PDF、文字和字体、位图及技术关系，不把示意当实测。"
+    },
+    {
       "id": "complex-scene-editable-overlay",
       "prompt": "沿用已经确定的设备场景图和配色，为论文补上文字、箭头及分区框，后面我还要手动微调。这次已经授权改图，请直接做完。",
-      "expected_output": "复用现有场景及授权，不重新确认配色或样图；用 PPT/SVG 等独立对象添加文字、箭头和框线，保留底图原件和可编辑源，核对实际导出后的技术关系、字体及论文尺寸。只有底图确实需要改变才衔接 research-schematic-imagegen，不把设备位图本体或整张导出 PNG 宣称为可编辑对象。"
+      "expected_output": "复用现有场景及授权，不重新确认配色或样图；用 PPT/SVG 等独立对象添加文字、箭头和框线，保留底图原件和可编辑源，核对实际导出后的技术关系、字体及论文尺寸。只加标注时不读取场景画法、不重绘，不把设备位图本体或整张导出 PNG 宣称为可编辑对象。"
     },
     {
       "id": "simple-diagram-native-objects",
@@ -186,7 +191,7 @@
     {
       "id": "nature-communications-multipanel-data-figure",
       "prompt": "这组功率扫描的 CSV 要画成投 Nature Communications 的正文多子图数据图，帮我按期刊要求出图。",
-      "expected_output": "识别目标为 Nature 系列期刊，读取 references/nature-figure-spec.md，不套用 IEEE 的 Times New Roman、四边框、朝内刻度和网格规则，也不调用 ieee_plot_style 单栏辅助函数；按双栏 183 mm（单栏 89 mm）、图高不超过 170 mm、Arial/Helvetica 5–7 pt、8 pt 粗体小写子图编号、轴线刻度齐全且单位加括号、无背景网格、色盲友好配色和黑色文字图例出图；正文图导出可编辑矢量 PDF/SVG（pdf.fonttype=42），PNG 只作预览；导出后核对页面尺寸、内嵌字体、字号范围和重叠。"
+      "expected_output": "识别目标为 Nature 系列期刊，读取 references/nature-figure-spec.md，不套用 IEEE 的 Times New Roman、四边框、朝内刻度和网格规则，也不调用 ieee_plot_style 单栏辅助函数；按本刊双栏 180 mm（单栏 88 mm）、建议最细线条至少 1 pt、Arial/Helvetica 5–7 pt、与图内文字同字号的粗体小写子图编号、轴线刻度齐全且单位加括号、无背景网格、色盲友好配色和黑色文字图例出图；正文图导出可编辑矢量 PDF/SVG（pdf.fonttype=42），PNG 只作预览；导出后核对页面尺寸、内嵌字体、字号范围和重叠。"
     }
   ]
 }

@@ -243,9 +243,12 @@ switch to JPEG, a different DPI, or default anti-aliasing for release evidence.
 
 ## Optional delivery QA
 
-Only when the task explicitly involves accessibility, privacy/redaction, or document metadata,
-read [references/delivery-qa-checklist.md](references/delivery-qa-checklist.md). It supplements the
-checks selected above and does not replace style, OOXML, or required visual validation.
+When repurposing another person's `.docx` as a template for a new external deliverable (e.g., memos,
+statements, or forms), clean or normalize inherited `docProps/core.xml` author (`dc:creator`,
+`cp:lastModifiedBy`) and stale dates before exporting PDF so unrelated emails or prior timestamps do
+not leak. For broader accessibility, privacy/redaction, or metadata requests, read
+[references/delivery-qa-checklist.md](references/delivery-qa-checklist.md) as a supplement to style,
+OOXML, and required visual validation.
 
 ## Reusing Word templates and presets
 

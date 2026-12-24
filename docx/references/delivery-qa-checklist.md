@@ -1,7 +1,8 @@
 # Word delivery QA checklist
 
-Use this checklist only when the requested deliverable needs accessibility review, privacy or
-redaction, or metadata cleanup. It is an optional final pass, not a second document-generation flow.
+Use this checklist when the deliverable needs accessibility review, privacy/redaction, or metadata
+cleanup (including reusing another person's `.docx` for a new external deliverable). It is an optional
+final pass, not a second document-generation flow.
 
 ## Accessibility
 
@@ -21,8 +22,10 @@ redaction, or metadata cleanup. It is an optional final pass, not a second docum
 
 ## Metadata and handoff
 
-- Remove or normalize author, company, template, revision, and custom properties only when the user
-  requested metadata cleanup or the delivery policy requires it.
+- When creating a new external deliverable from another person's `.docx` template, clean or normalize
+  inherited `docProps/core.xml` author (`dc:creator`, `cp:lastModifiedBy`) and stale dates before PDF
+  export; remove company, template, revision, or custom properties when requested or required by
+  delivery policy.
 - Check comments, tracked changes, hidden text, and unused embedded objects before release.
 - Verify the final filename, requested output format and package after cleanup. Render again only
   when cleanup affects layout or the user requested layout checks; inspect the affected scope and

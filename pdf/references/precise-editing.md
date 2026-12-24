@@ -49,6 +49,7 @@ Use this workflow when a reference PDF already defines how several source pages 
 - Create the destination page with the reference page size and rotation. Use `show_pdf_page(destination_rect, source_doc, page_number, clip=source_clip, keep_proportion=True)` or an equivalent page-placement API.
 - Keep the placement order and spacing explicit. Do not redraw table borders, recreate text, or flatten vector pages into screenshots; those shortcuts can change font metrics, line color, line width, and antialiasing.
 - If a source page is already a scan, preserve its embedded page content through page placement rather than recompressing it as a new image.
+- **Exception for electronic seals and stamp layers**: Page-placement APIs such as `show_pdf_page` copy page content streams but can silently drop electronic seals stored in annotations (`/Annots` stamps or signature widgets), optional content layers, or transparent Form XObjects/SMasks (especially when saving with `clean=True`) without raising an error. Inspect `page.annots()`, `page.widgets()`, and `page.get_xobjects()`, and always visually compare the rendered output against the original source page. If any seal or stamp disappears, switch that page to whole-page `insert_pdf` (when full-page copy fits the layout) or high-DPI raster placement (`get_pixmap(dpi=220-300)` with `insert_image(..., keep_proportion=True)` when sharing a canvas with captions or other slots), and re-verify the rendered result.
 
 ### Append scanned supporting pages
 
@@ -58,7 +59,7 @@ Use this workflow when a reference PDF already defines how several source pages 
 ### Verify the composition
 
 - Parse the final file with `PdfReader(path, strict=True)`. Check page count, page order, `MediaBox`, `CropBox`, rotation, and expected text or source identifiers.
-- Render every composed page at high resolution, normally 180-300 dpi, and inspect placement, clipping, whitespace, border continuity, and readability.
+- Render every composed page at high resolution, normally 180-300 dpi, and inspect placement, clipping, whitespace, border continuity, stamps/electronic seals (compared against the original source page), and readability.
 - For copied scan pages, render the standalone source and appended page with the same renderer, DPI, RGB colorspace, background, and alpha setting at two DPIs. Require equal pixel dimensions and equal raw-pixel hashes; a PDF-file hash is not useful because object numbering and compression may change.
 - Compare the result with the reference layout. Any difference outside expected source-content regions must be zero or explicitly explained.
 - Automated geometry and pixel checks cannot prove that typography looks identical. Inspect the final rendered output yourself; report unresolved font, spacing or layout differences. User sign-off is required only when explicitly requested.

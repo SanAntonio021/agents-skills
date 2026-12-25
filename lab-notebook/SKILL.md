@@ -23,7 +23,7 @@ description: 制定和修改可执行实验方案，整理现场步骤，回填�
 
 测法定好后，先核对已有批次的设置和统计口径。条件一致的结果直接用，只按商定顺序补缺少的组别或次数。获准执行后按计划连续做。要改接线、参数范围、次数、处理方法或顺序时，先说明原因和影响，请用户确认改动。
 
-写方案沿用当前范围和语言，使用 `document_type=technical`、`mode=technical_scheme`。写正文前读[文稿协作](../writing-router/references/collaborative-writing.md)和[共同质量规则](../writing-router/references/common-quality.md)，按要求检查待展示的文字，把实读路径记入 `loaded_refs`。同一任务可复用已读且未变的参考。设计对照或解释结果时按需查[工程科研检查](../technical-writing/references/engineering-validation.md)，判断指标能否达到时查[指标可行性判断](../technical-writing/references/metric-feasibility.md)。
+写方案沿用当前范围和语言，使用 `document_type=technical`、`mode=technical_scheme`。写正文前读[文稿协作](../writing-router/references/collaborative-writing.md)和[共同质量规则](../writing-router/references/common-quality.md)，按要求检查待展示的文字，把实读路径记入 `loaded_refs`。同一任务可复用已读且未变的参考。设计对照或解释结果时按需查[工程科研检查](../technical-writing/references/engineering-validation.md)，判断指标能否达到时查[指标可行性判断](../technical-writing/references/metric-feasibility.md)，涉及台架扫描与保护时查[台架测试执行清单](../link-test/references/bench-checklist.md)。
 
 ## 开始与写入
 

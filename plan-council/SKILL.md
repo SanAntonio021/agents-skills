@@ -1,4 +1,4 @@
-﻿---
+---
 name: plan-council
 description: 仅在用户明确调用 plan-council 或要求多模型会审时使用。用 T3 Code 原生 delegate_task 在高耗时、返工代价高的任务开工前组织独立评审，核对假设、实现、最小试跑和运行安全，并由主模型核实后给出计划或问题清单。
 ---
@@ -18,7 +18,7 @@ description: 仅在用户明确调用 plan-council 或要求多模型会审时�
 
 首次派发前调用一次 `orchestrator_capabilities`，据当前能力列表选择可用的最新正式版席位。默认阵容包含 GPT astra、Claude Opus、Gemini Neon、Gemini Carbon 和 DeepSeek。主模型属于其中一个席位时承担该席，只派发其他席位。同一型号不重复派发。
 
-GPT 使用 `xhigh`，Claude 使用 `high`，Gemini 和 DeepSeek 使用其可用的最高思考挡位。用户指定的席位、型号或挡位优先。Neon 与 Carbon 要分别指定目标。缺少某个席位时保留缺席原因，不用同一模型补数。
+GPT 使用 `high`，Claude 使用 `high`，Gemini 和 DeepSeek 使用其可用的最高思考挡位。用户指定的席位、型号或挡位优先。Neon 与 Carbon 要分别指定目标。缺少某个席位时保留缺席原因，不用同一模型补数。
 
 每个外部席位使用独立的 `delegate_task`，设置 `role: "review"` 和 `mode: "async"`，显式传入供应商实例、模型标识和思考挡位。任务书只包含用户原始需求、已确认约束、验收标准和必要的目标文件路径，不附主模型草稿、推断、倾向或敏感信息。
 

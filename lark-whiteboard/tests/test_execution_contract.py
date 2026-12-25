@@ -712,6 +712,66 @@ class ExecutionContract(unittest.TestCase):
                 self.assertEqual(response.read_calls, 1 if late else 3)
                 self.assertEqual(socket_timeouts, [(0, 5)] if late else [(0, 5), (1, 4), (3, 2)])
 
+    def test_preflight_reenters_when_fullscreen_exits_before_write_except_undo(self):
+        for drop_stage in ('before_settle', 'during_settle'):
+            with self.subTest(drop_stage=drop_stage):
+                runner = self.runner([dict(kind='text', id='b', text='new')])
+                original = runner.editor
+                entered = True
+                dropped = False
+
+                def editor(op, expected=None):
+                    nonlocal entered, dropped
+                    if op['kind'] == 'enter':
+                        entered = True
+                        return dict(original({'kind': 'enter'}), entered=True)
+                    if op['kind'] == 'inspect':
+                        if runner.report['steps'] and not dropped:
+                            inspect_calls = sum(1 for e in runner.events if e == ('editor', 'task-1', 'inspect'))
+                            if (drop_stage == 'before_settle') or (drop_stage == 'during_settle' and inspect_calls >= 3):
+                                entered = False
+                                dropped = True
+                        return dict(original(op, expected), entered=entered)
+                    if not entered:
+                        error = VerificationError('Editor: EDITOR_NOT_ENTERED')
+                        error.content_write_started = False
+                        raise error
+                    return original(op, expected)
+
+                runner.editor = editor
+                runner.run()
+                self.assertTrue(dropped)
+                self.assertEqual(runner.report['status'], 'verified')
+                self.assertEqual(runner.report['steps'][0]['save_status'], 'confirmed')
+                enter_calls = [e for e in runner.events if e == ('editor', 'task-1', 'enter')]
+                self.assertGreaterEqual(len(enter_calls), 1)
+
+        delete = dict(kind='delete', ids=['other-line'], delete_ids=['other-line'])
+        runner = self.runner([delete, dict(kind='undo')])
+        original = runner.editor
+        entered = True
+
+        def undo_editor(op, expected=None):
+            nonlocal entered
+            if op['kind'] == 'enter':
+                entered = True
+                return dict(original({'kind': 'enter'}), entered=True)
+            if op['kind'] == 'inspect':
+                if len(runner.report['steps']) == 2:
+                    entered = False
+                return dict(original(op, expected), entered=entered)
+            if not entered:
+                error = VerificationError('Editor: EDITOR_NOT_ENTERED')
+                error.content_write_started = False
+                raise error
+            return original(op, expected)
+
+        runner.editor = undo_editor
+        with self.assertRaisesRegex(VerificationError, 'EDITOR_NOT_ENTERED'):
+            runner.run()
+        self.assertEqual(runner.report['steps'][1]['save_status'], 'not_written')
+        self.assertEqual([e for e in runner.events if e == ('editor', 'task-1', 'enter')], [])
+
     def test_expired_budget_starts_no_http_request_or_cli_process(self):
         with tempfile.TemporaryDirectory() as directory:
             runner, clock = self.bare_runner(directory), lifecycle.Clock()

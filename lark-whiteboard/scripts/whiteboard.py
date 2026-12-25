@@ -2003,6 +2003,9 @@ class Runner:
     def _capture_preview(self):
         """Observe the owned page without replaying edits or discarding undo."""
         baseline = self.editor({'kind':'inspect'})
+        if baseline.get('entered') is False:
+            self.enter_editor(baseline)
+            baseline = self.editor({'kind':'inspect'})
         baseline_save = baseline.get('native_save')
         if baseline_save is not None and not self.native_save_ready(baseline):
             raise VerificationError('Board is not saved while establishing the preview baseline')
@@ -3070,7 +3073,14 @@ class Runner:
             phase = 'preflight'
             try:
                 state = self.editor({'kind': 'inspect'})
+                if state.get('entered') is False and op['kind'] != 'undo':
+                    self.enter_editor(state)
+                    state = self.editor({'kind': 'inspect'})
                 raw, name = self.settle(state['nodes'], state['render_alpha'])
+                if getattr(self, 'last_saved_state', state).get('entered') is False and op['kind'] != 'undo':
+                    self.enter_editor(self.last_saved_state)
+                    state = self.editor({'kind': 'inspect'})
+                    raw, name = self.settle(state['nodes'], state['render_alpha'])
                 step['before_raw'] = name
                 actual = dict(op)
                 reject_nested_groups(state['nodes'], op)
@@ -3308,6 +3318,9 @@ class Runner:
         self.open_page()
         self.load_editor(latest, enter=True)
         loaded = self.hydrate(latest)
+        if loaded.get('entered') is False:
+            self.enter_editor(loaded)
+            loaded = self.hydrate(latest)
         self.uncertain = True
         record['save_status'] = 'unknown'
         try:

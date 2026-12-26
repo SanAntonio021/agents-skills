@@ -303,7 +303,7 @@
 - 技能入口：`plugins/brand-landingpage/skills/brand-landingpage/SKILL.md`
 - 已接受提交：`c4b82b0ad771190355eb8e204b1329732a18449a`
 - 基线类型：`exact`
-- 更新策略：`review`
+- 更新策略：`provenance_only`
 - 许可证：`MIT`
 - 镜像登记：`wshobson-agents`
 

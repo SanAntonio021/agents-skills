@@ -84,6 +84,8 @@
 
 ### wshobson: brand-landingpage
 
+上游已在提交 40d8d5db 删除这个插件。仅保留历史来源和已采用的提问方法，停止跟踪更新。
+
 - 仓库：https://github.com/wshobson/agents
 - 路径：`plugins/brand-landingpage/skills/brand-landingpage`
 - 许可证：MIT

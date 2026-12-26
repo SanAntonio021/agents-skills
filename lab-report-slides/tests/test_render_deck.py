@@ -905,6 +905,84 @@ class RenderDeckTests(unittest.TestCase):
             self.assertLessEqual(cell_em, usable_em)
         self.assertLessEqual(sum(row_heights), area[3] + 1e-6)
 
+    def test_table_rebalance_borrows_from_two_line_columns_and_keeps_units_intact(self) -> None:
+        # All three wide columns wrap onto 2 lines (no 1-line donor exists); Col 0 needs width to avoid 1-char orphan wraps.
+        four_col = {
+            "headers": ["处理模块", "主要瓶颈问题", "核心改进做法", "离线核验结果"],
+            "rows": [
+                ["信号预处理模块", "高码率连续采集下缓存易满且组合路径偏长", "将数据缓存迁入独立时钟域并拆分为多级流水处理与停流清零", "连续两千帧离线回放无溢出，多级流水输出逐点一致"],
+                ["参数校准模块", "单步串行访存难以满足双工读写吞吐需求", "改为多笔并行长突发访存并补齐结束阶段的尾数据排空逻辑", "高延迟仿真条件下双工通道有效利用率稳定达标"],
+                ["接口调度模块", "跨模块组合路径偏长且停机状态恢复存在异常", "在关键边界插入寄存器切片、按整帧停机并补齐状态查询命令", "顶层综合检查与全部基础行为仿真用例均已通过"],
+            ],
+        }
+        area = [0.24, 2.3, 12.85, 4.8]
+        size, col_widths, row_heights = render_deck.plan_table(four_col, area, 15, strict_density=True)
+        self.assertGreaterEqual(size, 14.0)
+        self.assertAlmostEqual(sum(col_widths), area[2], places=6)
+        self.assertGreater(col_widths[0], 0.12 * area[2])
+        self.assertLessEqual(sum(row_heights), area[3] + 1e-6)
+        fits, _, orphans, wrapped_headers, wrapped_short = render_deck._analyze_table_layout(
+            [four_col["headers"], *four_col["rows"]], col_widths, size, 0.08, 0.05, set(), allow_short_wrap=True
+        )
+        self.assertTrue(fits)
+        self.assertEqual(orphans, [])
+        self.assertEqual(wrapped_headers, 0)
+        self.assertEqual(wrapped_short, 0)
+
+        # Decimal numbers never split at '.' and common engineering units stay glued to their numbers.
+        tokens = [tok for tok, _ in render_deck._tokenize_for_wrap("100/200 MS/s，12.5/25.0 s，10.50 Gb/s")]
+        self.assertIn("100/200\u00a0MS/s，", tokens)
+        self.assertIn("12.5/25.0", tokens)
+        self.assertIn("10.50\u00a0Gb/s", tokens)
+
+    def test_strict_validation_blocks_unavoidable_table_orphan_wrap(self) -> None:
+        import contextlib
+        import io
+
+        # 5 symmetric columns hitting orphan lengths across 16/15/14 pt even after column-width nudging.
+        symmetric_orphan_table = {
+            "type": "table",
+            "headers": ["指标一", "指标二", "指标三", "指标四", "指标五"],
+            "rows": [
+                ["测" * 11] * 5,
+                ["测" * 12] * 5,
+                ["测" * 13] * 5,
+                ["测" * 14] * 5,
+            ],
+        }
+        # Single-column table hitting orphan lengths at 16 pt (56), 15 pt (60), and 14 pt (64) with no neighbor column.
+        one_col_orphan_table = {
+            "type": "table",
+            "headers": ["说明"],
+            "rows": [["测" * 56], ["测" * 60], ["测" * 64]],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for idx, tbl in enumerate((symmetric_orphan_table, one_col_orphan_table)):
+                deck_path = root / f"orphan_{idx}.json"
+                deck_path.write_text(json.dumps({
+                    "slides": [{
+                        "project": "示例项目",
+                        "title": "表格孤立单字拦截测试",
+                        "summary": "校验阶段应直接拦截无法消除的孤立单字换行。",
+                        "type": "result",
+                        "archetype": "table",
+                        "blocks": [tbl],
+                    }]
+                }, ensure_ascii=False), encoding="utf-8")
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    code = render_deck.main(["--deck", str(deck_path), "--validate-only", "--daily-report"])
+                self.assertEqual(code, 1)
+                report = json.loads(buf.getvalue())
+                self.assertFalse(report["ok"])
+                self.assertEqual(report["errors"][0]["rule"], "table_orphan_wrap")
+                self.assertIn("orphan wrap", report["errors"][0]["message"])
+
+        # Legacy non-strict mode keeps compatibility instead of raising on unavoidable orphan wraps.
+        legacy_size, _, _ = render_deck.plan_table(one_col_orphan_table, [0.24, 1.58, 12.85, 5.60], 16, strict_density=False)
+        self.assertLessEqual(legacy_size, 16.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -58,6 +58,10 @@ class DeckValidationError(ValueError):
         self.rule = rule
 
 
+class TableOrphanWrapError(ValueError):
+    """Raised under strict table planning when a cell still ends with an orphan wrap."""
+
+
 def display_width(text: str) -> int:
     return sum(2 if unicodedata.east_asian_width(c) in {"W", "F"} else 1 for c in str(text))
 
@@ -496,6 +500,18 @@ def proportional_column_shares(rows: list[list[Any]]) -> list[float]:
     return quantized
 
 
+_TABLE_NBSP_RE = re.compile(
+    r"(?<=\d) (?=(?:GHz|MHz|kHz|Hz|dBm|dBc|dBi|dB|km|cm|mm|ms|us|μs|ns|Gbit/s|Gbps|Gb/s|Mbps|Mb/s|MS/s|GS/s|kS/s|GB|MB|KB)\b)"
+)
+_NO_LINE_END = frozenset("（【《「『〈〔([")
+_CJK_NO_LINE_START = frozenset("）】》」』〉〕，。、；：！？～")
+_ASCII_NO_LINE_START = frozenset(".,;:!?)]}%‰")
+
+
+def _normalize_table_cell_text(value: Any) -> str:
+    return _TABLE_NBSP_RE.sub("\u00a0", str(value))
+
+
 def _visual_em_width(text: str) -> float:
     """Estimate rendered width in em units for Microsoft YaHei / mixed CJK-ASCII text."""
     total = 0.0
@@ -515,68 +531,386 @@ def _visual_em_width(text: str) -> float:
     return total
 
 
+def _tokenize_for_wrap(text: str) -> list[tuple[str, bool]]:
+    """Split normalized cell text into breakable East Asian / ASCII tokens with leading-space flags."""
+    tokens: list[tuple[str, bool]] = []
+    ascii_buf: list[str] = []
+    pending_prefix = ""
+    pending_space = False
+
+    def flush_ascii() -> None:
+        nonlocal pending_prefix, pending_space
+        if ascii_buf:
+            tokens.append((pending_prefix + "".join(ascii_buf), pending_space))
+            ascii_buf.clear()
+            pending_prefix = ""
+            pending_space = False
+
+    for ch in _normalize_table_cell_text(text):
+        if ch == " ":
+            flush_ascii()
+            if tokens or pending_prefix:
+                pending_space = True
+            continue
+        if ch in _NO_LINE_END:
+            flush_ascii()
+            pending_prefix += ch
+            continue
+        if ch in _CJK_NO_LINE_START:
+            if ascii_buf:
+                ascii_buf.append(ch)
+                flush_ascii()
+            elif tokens and not pending_space and not pending_prefix:
+                prev_tok, prev_sp = tokens[-1]
+                tokens[-1] = (prev_tok + ch, prev_sp)
+            else:
+                tokens.append((pending_prefix + ch, pending_space))
+                pending_prefix = ""
+                pending_space = False
+            continue
+        if ch in _ASCII_NO_LINE_START:
+            if ascii_buf:
+                ascii_buf.append(ch)
+            elif tokens and not pending_space and not pending_prefix:
+                prev_tok, prev_sp = tokens[-1]
+                tokens[-1] = (prev_tok + ch, prev_sp)
+            else:
+                ascii_buf.append(ch)
+            continue
+        if unicodedata.east_asian_width(ch) in {"W", "F"}:
+            flush_ascii()
+            tokens.append((pending_prefix + ch, pending_space))
+            pending_prefix = ""
+            pending_space = False
+        else:
+            ascii_buf.append(ch)
+    flush_ascii()
+    if pending_prefix:
+        tokens.append((pending_prefix, pending_space))
+    return tokens
+
+
+def _wrap_table_cell(text: str, usable_em: float, bold_mult: float) -> list[tuple[str, float]]:
+    """Simulate greedy East Asian + ASCII line wrapping for a table cell."""
+    tokens = _tokenize_for_wrap(text)
+    if not tokens:
+        return [("", 0.0)]
+    cap = max(1.0, usable_em)
+    space_em = 0.28 * bold_mult
+    lines: list[tuple[str, float]] = []
+    cur_text = ""
+    cur_em = 0.0
+    for tok, has_space in tokens:
+        tok_em = _visual_em_width(tok) * bold_mult
+        if not cur_text:
+            if tok_em <= cap + 1e-9:
+                cur_text, cur_em = tok, tok_em
+            else:
+                # Hard-break an overlong unbreakable token across lines.
+                rem_text, rem_em = tok, tok_em
+                while rem_em > cap + 1e-9:
+                    lines.append((rem_text, cap))
+                    rem_em -= cap
+                cur_text, cur_em = rem_text, rem_em
+            continue
+        add_em = (space_em if has_space else 0.0) + tok_em
+        if cur_em + add_em <= cap + 1e-9:
+            cur_text += (" " if has_space else "") + tok
+            cur_em += add_em
+        else:
+            lines.append((cur_text, cur_em))
+            if tok_em <= cap + 1e-9:
+                cur_text, cur_em = tok, tok_em
+            else:
+                rem_text, rem_em = tok, tok_em
+                while rem_em > cap + 1e-9:
+                    lines.append((rem_text, cap))
+                    rem_em -= cap
+                cur_text, cur_em = rem_text, rem_em
+    if cur_text or not lines:
+        lines.append((cur_text, cur_em))
+    return lines
+
+
+def _is_orphan_tail(last_text: str, last_em: float) -> bool:
+    """True when the final wrapped line holds only a lone character, lone punctuation, or tiny unit."""
+    cleaned = last_text.strip()
+    if not cleaned:
+        return False
+    core = "".join(
+        ch for ch in cleaned
+        if not ch.isspace() and not unicodedata.category(ch).startswith("P")
+    )
+    return len(core) <= 1 or last_em <= 1.35
+
+
+def _analyze_table_layout(
+    all_rows: list[list[Any]],
+    col_widths: list[float],
+    size: float,
+    padding_x: float,
+    padding_y: float,
+    highlight_set: set[int],
+    *,
+    allow_short_wrap: bool,
+) -> tuple[bool, list[float], list[tuple[int, int, str, str]], int, int]:
+    """Evaluate fit, row heights, orphan wraps, and wrapped headers/short cells for candidate widths."""
+    row_heights: list[float] = []
+    orphans: list[tuple[int, int, str, str]] = []
+    wrapped_headers = 0
+    wrapped_short = 0
+    for row_idx, values in enumerate(all_rows):
+        max_lines = 1
+        is_bold = row_idx == 0 or (row_idx - 1) in highlight_set
+        bold_factor = 0.90 if is_bold else 1.0
+        bold_mult = 1.06 if is_bold else 1.02
+        for col_idx, value in enumerate(values):
+            text = _normalize_table_cell_text(value)
+            dw = display_width(text)
+            usable_w = max(0.15, col_widths[col_idx] - 2 * padding_x)
+            cap = max(1.0, usable_w * 72.0 / size * 1.65 * 0.9 * bold_factor)
+            lines = max(1, math.ceil(dw / cap))
+            usable_em = max(1.0, (usable_w - 0.04) * 72.0 / size)
+            wrapped = _wrap_table_cell(text, usable_em, bold_mult)
+            wrap_lines = len(wrapped)
+            eff_lines = max(lines, wrap_lines) if not allow_short_wrap else max(lines, min(wrap_lines, 3))
+            limit = 2 if (allow_short_wrap or (row_idx > 0 and dw > 30)) else 1
+            if eff_lines > limit:
+                return False, [], [], wrapped_headers, wrapped_short
+            if wrap_lines > 1:
+                if row_idx == 0:
+                    wrapped_headers += 1
+                elif dw <= 24:
+                    wrapped_short += 1
+                last_text, last_em = wrapped[-1]
+                if _is_orphan_tail(last_text, last_em):
+                    orphans.append((row_idx, col_idx, text, last_text.strip()))
+            max_lines = max(max_lines, max(lines, wrap_lines))
+        min_h = 0.42 if row_idx == 0 else 0.38
+        needed_h = max(min_h, (max_lines * size * 1.28) / 72.0 + 2 * padding_y + 0.04)
+        row_heights.append(needed_h)
+    return True, row_heights, orphans, wrapped_headers, wrapped_short
+
+
+def _column_safe_floor(
+    all_rows: list[list[Any]],
+    col_idx: int,
+    cur_w: float,
+    size: float,
+    padding_x: float,
+    highlight_set: set[int],
+    low_w: float,
+    min_single_w: float,
+) -> float:
+    """Smallest width for col_idx that keeps all 1-line cells on 1 line and all 2-line cells within 2 lines."""
+    all_single = True
+    floor = min_single_w
+    for r_idx, values in enumerate(all_rows):
+        text = _normalize_table_cell_text(values[col_idx])
+        is_bold = r_idx == 0 or (r_idx - 1) in highlight_set
+        bold_factor = 0.90 if is_bold else 1.0
+        bold_mult = 1.06 if is_bold else 1.02
+        cell_em = _visual_em_width(text) * bold_mult
+        need_1line = (cell_em * size) / 72.0 + 2 * padding_x + 0.06
+        if need_1line <= cur_w + 1e-9:
+            floor = max(floor, need_1line)
+        else:
+            all_single = False
+            em_2line = (cell_em / 1.80) * size / 72.0 + 2 * padding_x + 0.06
+            cap_2line = (display_width(text) / (2.0 * 1.65 * 0.9 * bold_factor)) * size / 72.0 + 2 * padding_x + 0.04
+            floor = max(floor, low_w, em_2line, cap_2line)
+    if all_single:
+        return min(cur_w, floor)
+    floor = min(cur_w, max(low_w, floor))
+
+    def fits_two_lines(test_w: float) -> bool:
+        usable_w = max(0.15, test_w - 2 * padding_x)
+        usable_em = max(1.0, (usable_w - 0.04) * 72.0 / size)
+        for r_idx, values in enumerate(all_rows):
+            text = _normalize_table_cell_text(values[col_idx])
+            is_bold = r_idx == 0 or (r_idx - 1) in highlight_set
+            bold_mult = 1.06 if is_bold else 1.02
+            if len(_wrap_table_cell(text, usable_em, bold_mult)) > 2:
+                return False
+        return True
+
+    if not fits_two_lines(floor):
+        lo, hi = floor, cur_w
+        if not fits_two_lines(hi):
+            return cur_w
+        for _ in range(12):
+            mid = (lo + hi) / 2.0
+            if fits_two_lines(mid):
+                hi = mid
+            else:
+                lo = mid
+        floor = hi
+    return min(cur_w, floor)
+
+
+def _conserve_widths(widths: list[float], total_w: float) -> list[float]:
+    drift = total_w - sum(widths)
+    if abs(drift) > 0.0:
+        anchor = max(range(len(widths)), key=lambda idx: widths[idx])
+        widths[anchor] += drift
+    return widths
+
+
 def _rebalance_table_widths(
     all_rows: list[list[Any]],
     base_widths: list[float],
     size: float,
     padding_x: float,
+    padding_y: float,
     highlight_set: set[int],
     low_w: float,
     high_w: float,
+    *,
+    allow_short_wrap: bool = True,
 ) -> list[float]:
-    """Transfer surplus width from slack single-line columns to tight single-line columns."""
+    """Rebalance column widths using both 1-line and 2-line budget slack to eliminate orphan wraps."""
     n = len(base_widths)
     if n <= 1:
         return list(base_widths)
     total_w = sum(base_widths)
-    short_need = [0.0] * n
-    all_need = [0.0] * n
-    for r_idx, values in enumerate(all_rows):
-        bold_mult = 1.06 if (r_idx == 0 or (r_idx - 1) in highlight_set) else 1.02
-        for c_idx, val in enumerate(values):
-            text = str(val)
-            need_w = (_visual_em_width(text) * bold_mult * size) / 72.0 + 2 * padding_x + 0.06
-            all_need[c_idx] = max(all_need[c_idx], need_w)
-            if r_idx == 0 or display_width(text) <= 34:
-                short_need[c_idx] = max(short_need[c_idx], need_w)
+    min_single_w = min(low_w, 0.085 * total_w) if n >= 4 else low_w
 
     widths = list(base_widths)
-    donors: list[tuple[int, float]] = []
     receivers: list[tuple[int, float]] = []
+    receiver_cols: set[int] = set()
     for c_idx in range(n):
-        if all_need[c_idx] < widths[c_idx] - 0.02:
-            spare = widths[c_idx] - max(low_w, all_need[c_idx])
-            if spare > 0.02:
-                donors.append((c_idx, spare))
-        elif short_need[c_idx] > widths[c_idx] and widths[c_idx] < high_w - 1e-6:
-            deficit = min(high_w - widths[c_idx], short_need[c_idx] - widths[c_idx])
-            if 0.0 < deficit <= 0.90:
+        usable_w = max(0.15, widths[c_idx] - 2 * padding_x)
+        usable_em = max(1.0, (usable_w - 0.04) * 72.0 / size)
+        target_1line = 0.0
+        for r_idx, values in enumerate(all_rows):
+            text = _normalize_table_cell_text(values[c_idx])
+            is_bold = r_idx == 0 or (r_idx - 1) in highlight_set
+            bold_mult = 1.06 if is_bold else 1.02
+            wrapped = _wrap_table_cell(text, usable_em, bold_mult)
+            if len(wrapped) <= 1:
+                continue
+            need_1line = (_visual_em_width(text) * bold_mult * size) / 72.0 + 2 * padding_x + 0.06
+            is_short = (r_idx == 0) or (display_width(text) <= 24)
+            is_orphan_2line = len(wrapped) == 2 and _is_orphan_tail(wrapped[-1][0], wrapped[-1][1])
+            if is_short or (is_orphan_2line and (need_1line - widths[c_idx]) <= 1.25):
+                target_1line = max(target_1line, need_1line)
+        if target_1line > widths[c_idx] and widths[c_idx] < high_w - 1e-6:
+            deficit = min(high_w - widths[c_idx], target_1line - widths[c_idx])
+            if 0.0 < deficit <= 1.40:
                 receivers.append((c_idx, deficit))
+                receiver_cols.add(c_idx)
 
-    if not donors or not receivers:
-        return widths
+    # Pass 1: transfer width from single-line slack first, then 2-line safe-budget slack.
+    if receivers:
+        tier1_donors: list[tuple[int, float]] = []
+        tier2_donors: list[tuple[int, float]] = []
+        for c_idx in range(n):
+            if c_idx in receiver_cols:
+                continue
+            all_single = True
+            for r_idx, values in enumerate(all_rows):
+                text = _normalize_table_cell_text(values[c_idx])
+                bold_mult = 1.06 if (r_idx == 0 or (r_idx - 1) in highlight_set) else 1.02
+                need_1line = (_visual_em_width(text) * bold_mult * size) / 72.0 + 2 * padding_x + 0.06
+                if need_1line > widths[c_idx] + 1e-9:
+                    all_single = False
+                    break
+            floor = _column_safe_floor(
+                all_rows, c_idx, widths[c_idx], size, padding_x, highlight_set, low_w, min_single_w
+            )
+            spare = widths[c_idx] - floor
+            if spare > 0.02:
+                (tier1_donors if all_single else tier2_donors).append((c_idx, spare))
 
-    # Satisfy smaller single-line deficits first so more columns avoid orphan wraps.
-    receivers.sort(key=lambda item: item[1])
-    total_spare = sum(spare for _, spare in donors)
-    grants: dict[int, float] = {}
-    used = 0.0
-    for c_idx, deficit in receivers:
-        if used + deficit <= total_spare + 1e-9:
-            grants[c_idx] = deficit
-            used += deficit
-    if used <= 1e-9:
-        return widths
+        total_t1 = sum(sp for _, sp in tier1_donors)
+        total_t2 = sum(sp for _, sp in tier2_donors)
+        total_spare = total_t1 + total_t2
+        if total_spare > 1e-9:
+            receivers.sort(key=lambda item: item[1])
+            grants: dict[int, float] = {}
+            used = 0.0
+            for c_idx, deficit in receivers:
+                if used + deficit <= total_spare + 1e-9:
+                    grants[c_idx] = deficit
+                    used += deficit
+            if used > 1e-9:
+                candidate = list(widths)
+                for c_idx, grant in grants.items():
+                    candidate[c_idx] += grant
+                use_t1 = min(used, total_t1)
+                use_t2 = max(0.0, used - use_t1)
+                if use_t1 > 1e-9 and total_t1 > 1e-9:
+                    for c_idx, spare in tier1_donors:
+                        candidate[c_idx] -= use_t1 * (spare / total_t1)
+                if use_t2 > 1e-9 and total_t2 > 1e-9:
+                    for c_idx, spare in tier2_donors:
+                        candidate[c_idx] -= use_t2 * (spare / total_t2)
+                candidate = _conserve_widths(candidate, total_w)
+                base_eval = _analyze_table_layout(
+                    all_rows, widths, size, padding_x, padding_y, highlight_set, allow_short_wrap=allow_short_wrap
+                )
+                cand_eval = _analyze_table_layout(
+                    all_rows, candidate, size, padding_x, padding_y, highlight_set, allow_short_wrap=allow_short_wrap
+                )
+                if cand_eval[0] and (
+                    not base_eval[0]
+                    or (len(cand_eval[2]), cand_eval[3], cand_eval[4])
+                    <= (len(base_eval[2]), base_eval[3], base_eval[4])
+                ):
+                    widths = candidate
 
-    for c_idx, grant in grants.items():
-        widths[c_idx] += grant
-    for c_idx, spare in donors:
-        widths[c_idx] -= used * (spare / total_spare)
-    # Conserve total width exactly.
-    drift = total_w - sum(widths)
-    if abs(drift) > 0.0:
-        anchor = max(range(n), key=lambda idx: widths[idx])
-        widths[anchor] += drift
+    # Pass 2: nudge any remaining 2-line orphan column (shrink within 2-line budget or slightly widen).
+    for _ in range(n):
+        cur_eval = _analyze_table_layout(
+            all_rows, widths, size, padding_x, padding_y, highlight_set, allow_short_wrap=allow_short_wrap
+        )
+        if not cur_eval[0] or not cur_eval[2]:
+            break
+        cur_score = (len(cur_eval[2]), cur_eval[3], cur_eval[4])
+        orphan_cols = sorted({c_idx for _, c_idx, _, _ in cur_eval[2]})
+        floors = [
+            _column_safe_floor(all_rows, c, widths[c], size, padding_x, highlight_set, low_w, min_single_w)
+            for c in range(n)
+        ]
+        best_widths = None
+        best_score = cur_score
+        for c_idx in orphan_cols:
+            for delta in (0.15, 0.25, 0.35, 0.50):
+                # Narrow c_idx within its 2-line floor so more characters move onto line 2.
+                if widths[c_idx] - delta >= floors[c_idx] - 1e-9:
+                    for other in range(n):
+                        if other == c_idx or widths[other] + delta > high_w + 1e-9:
+                            continue
+                        trial = list(widths)
+                        trial[c_idx] -= delta
+                        trial[other] += delta
+                        trial = _conserve_widths(trial, total_w)
+                        ev = _analyze_table_layout(
+                            all_rows, trial, size, padding_x, padding_y, highlight_set, allow_short_wrap=allow_short_wrap
+                        )
+                        if ev[0]:
+                            sc = (len(ev[2]), ev[3], ev[4])
+                            if sc < best_score:
+                                best_score, best_widths = sc, trial
+                # Widen c_idx slightly using another column's safe slack.
+                if widths[c_idx] + delta <= high_w + 1e-9:
+                    for other in range(n):
+                        if other == c_idx or widths[other] - delta < floors[other] - 1e-9:
+                            continue
+                        trial = list(widths)
+                        trial[c_idx] += delta
+                        trial[other] -= delta
+                        trial = _conserve_widths(trial, total_w)
+                        ev = _analyze_table_layout(
+                            all_rows, trial, size, padding_x, padding_y, highlight_set, allow_short_wrap=allow_short_wrap
+                        )
+                        if ev[0]:
+                            sc = (len(ev[2]), ev[3], ev[4])
+                            if sc < best_score:
+                                best_score, best_widths = sc, trial
+        if best_widths is None:
+            break
+        widths = best_widths
     return widths
 
 
@@ -599,57 +933,69 @@ def plan_table(block: dict[str, Any], area: list[float] | tuple[float, ...], req
     padding_x, padding_y = 0.08, 0.05
     highlight_set = set(block.get("highlight_rows") or [])
     candidates = sorted({req, *(s for s in (18.0, 16.0, 15.0, 14.0, 13.0, 12.0) if min_size <= s <= req)}, reverse=True)
+    best_overall: tuple[
+        tuple[int, int, int, float],
+        float,
+        list[float],
+        list[float],
+        list[tuple[int, int, str, str]],
+    ] | None = None
     for allow_short_wrap in (False, True):
-        best: tuple[tuple[int, float], float, list[float], list[float]] | None = None
+        best_pass: tuple[
+            tuple[int, int, int, float],
+            float,
+            list[float],
+            list[float],
+            list[tuple[int, int, str, str]],
+        ] | None = None
         for size in candidates:
             if size < min_size:
                 continue
-            col_widths = _rebalance_table_widths(all_rows, base_widths, size, padding_x, highlight_set, low_w, high_w)
-            row_heights: list[float] = []
-            fits = True
-            orphan_wraps = 0
-            for row_idx, values in enumerate(all_rows):
-                max_lines = 1
-                is_bold = row_idx == 0 or (row_idx - 1) in highlight_set
-                bold_factor = 0.90 if is_bold else 1.0
-                bold_mult = 1.06 if is_bold else 1.02
-                for col_idx, value in enumerate(values):
-                    text = str(value)
-                    dw = display_width(text)
-                    usable_w = max(0.15, col_widths[col_idx] - 2 * padding_x)
-                    cap = max(1.0, usable_w * 72.0 / size * 1.65 * 0.9 * bold_factor)
-                    lines = max(1, math.ceil(dw / cap))
-                    usable_em = max(1.0, (usable_w - 0.04) * 72.0 / size)
-                    cell_em = _visual_em_width(text) * bold_mult
-                    em_lines = max(1, math.ceil(cell_em / usable_em))
-                    eff_lines = max(lines, em_lines) if not allow_short_wrap else lines
-                    limit = 2 if (allow_short_wrap or (row_idx > 0 and dw > 30)) else 1
-                    if eff_lines > limit:
-                        fits = False
-                        break
-                    if em_lines > 1:
-                        spill_em = cell_em - (em_lines - 1) * usable_em
-                        if 0.0 < spill_em <= 2.2:
-                            orphan_wraps += 1
-                    max_lines = max(max_lines, max(lines, em_lines))
-                if not fits:
-                    break
-                min_h = 0.42 if row_idx == 0 else 0.38
-                needed_h = max(min_h, (max_lines * size * 1.28) / 72.0 + 2 * padding_y + 0.04)
-                row_heights.append(needed_h)
+            col_widths = _rebalance_table_widths(
+                all_rows,
+                base_widths,
+                size,
+                padding_x,
+                padding_y,
+                highlight_set,
+                low_w,
+                high_w,
+                allow_short_wrap=allow_short_wrap,
+            )
+            fits, row_heights, orphans, wrapped_headers, wrapped_short = _analyze_table_layout(
+                all_rows,
+                col_widths,
+                size,
+                padding_x,
+                padding_y,
+                highlight_set,
+                allow_short_wrap=allow_short_wrap,
+            )
             if fits and sum(row_heights) <= height + 1e-6:
                 spare = max(0.0, height - sum(row_heights))
                 bonus = min(0.10, spare / len(row_heights))
                 final_heights = [max(h, min(0.76, h + bonus)) for h in row_heights]
-                if not allow_short_wrap:
+                score = (len(orphans), wrapped_headers, wrapped_short, -size)
+                if best_pass is None or score < best_pass[0]:
+                    best_pass = (score, size, col_widths, final_heights, orphans)
+                if best_overall is None or score < best_overall[0]:
+                    best_overall = (score, size, col_widths, final_heights, orphans)
+                if len(orphans) == 0 and wrapped_headers == 0 and wrapped_short == 0:
                     return size, col_widths, final_heights
-                score = (orphan_wraps, -size)
-                if best is None or score < best[0]:
-                    best = (score, size, col_widths, final_heights)
-                if orphan_wraps == 0:
-                    break
-        if best is not None:
-            return best[1], best[2], best[3]
+        if best_pass is not None and len(best_pass[4]) == 0:
+            return best_pass[1], best_pass[2], best_pass[3]
+    if best_overall is not None:
+        _, size, col_widths, final_heights, orphans = best_overall
+        if strict_density and orphans:
+            details = "; ".join(
+                f"{'header col ' + str(c + 1) if r == 0 else f'row {r}, col {c + 1}'} '{txt}' -> '{tail}'"
+                for r, c, txt, tail in orphans[:3]
+            )
+            raise TableOrphanWrapError(
+                f"Table cell has an orphan wrap at >= {min_size:g} pt ({details}); "
+                "shorten the cell, split the table, or move secondary details to speaker_notes"
+            )
+        return size, col_widths, final_heights
     raise ValueError(
         f"Table text does not fit within 2 lines per cell at >= {min_size:g} pt; "
         "shorten cells, move secondary columns to speaker_notes, or split the table"
@@ -724,7 +1070,7 @@ def add_table(slide, block, area, font, size=16, *, strict_density=False, planne
             paragraph.space_before = paragraph.space_after = Pt(0)
             paragraph.line_spacing = 1.12
             run = paragraph.add_run()
-            run.text = re.sub(r"(?<=\d) (?=(?:GHz|MHz|kHz|Hz|dBm|dB|km|mm|ms|ns|Gbit/s|Gbps)\b)", "\u00a0", str(value))
+            run.text = _normalize_table_cell_text(value)
             run.font.name = font
             run.font.size = Pt(final_size)
             run.font.bold = header or highlighted
@@ -1271,6 +1617,8 @@ def plan_slide_geometry(
                 req_tbl_sz = float(fonts.get("table", 15))
                 try:
                     tbl_plan = plan_table(table, (cx, cy, cw, 2.70), req_tbl_sz, strict_density=True)
+                except TableOrphanWrapError as exc:
+                    raise DeckValidationError(f"Slide {slide_no}: {exc}", slide=slide_no, rule="table_orphan_wrap") from exc
                 except ValueError as exc:
                     raise DeckValidationError(f"Slide {slide_no}: {exc}", slide=slide_no, rule="table_overflow") from exc
                 tbl_h = sum(tbl_plan[2])
@@ -1325,6 +1673,8 @@ def plan_slide_geometry(
                 table_box = (cx, cy + 0.04, cw, ch - 0.08)
             try:
                 tbl_plan = plan_table(table, table_box, req_tbl_sz, strict_density=True)
+            except TableOrphanWrapError as exc:
+                raise DeckValidationError(f"Slide {slide_no}: {exc}", slide=slide_no, rule="table_orphan_wrap") from exc
             except ValueError as exc:
                 raise DeckValidationError(f"Slide {slide_no}: {exc}", slide=slide_no, rule="table_overflow") from exc
             planned_table = (table, table_box, tbl_plan)
@@ -1376,6 +1726,8 @@ def plan_slide_geometry(
             table_area[2] -= image_area[2] + 0.2
         try:
             tbl_plan = plan_table(table, table_area, fonts.get("table", 16), strict_density=slide_strict)
+        except TableOrphanWrapError as exc:
+            raise DeckValidationError(str(exc), slide=slide_no, rule="table_orphan_wrap") from exc
         except ValueError as exc:
             raise DeckValidationError(str(exc), slide=slide_no, rule="table_overflow") from exc
         planned_table = (table, tuple(table_area), tbl_plan)

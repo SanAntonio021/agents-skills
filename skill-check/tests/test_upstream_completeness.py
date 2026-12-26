@@ -73,6 +73,32 @@ def test_old_remote_metadata_is_unknown_and_later_failure_survives_local_report(
     assert failed["remote_checked"] is False and failed["checks_complete"] is False
 
 
+def test_source_diagnostic_targets_affected_skill_through_batch(tmp_path):
+    row = {"skill": "ask-first", "source": "removed-source", "status": "source_validation_failed"}
+    [finding] = REVIEW.extract_upstream_observations({"sources": [row]}, "summary.json", tmp_path)
+    [item] = REVIEW.build_batch_items([finding])
+    assert item["targets"] == item["skills"] == ["ask-first"]
+    assert item["source_fingerprint"] == REVIEW.source_fingerprint(tmp_path, ["ask-first"])
+    assert item["requires_runtime_sync"] and not finding["needs_facts"]
+    assert "批准" in REVIEW.question_payload(finding)["choices"]
+
+
+def test_unassigned_diagnostic_asks_for_facts_without_targeting_a_skill(tmp_path):
+    summary = {
+        "sources": [{"source": "broken", "status": "source_validation_failed"},
+                    {"skill": "../other", "status": "source_check_failed"}],
+        "unreferenced_mirror_failures": [{"mirror": "alpha", "status": "mirror_blocked"}],
+    }
+    findings = REVIEW.extract_upstream_observations(summary, "summary.json", tmp_path)
+    assert len(findings) == 3
+    for finding in findings:
+        assert finding["queueable"] and finding["needs_facts"] and finding["fact_questions"]
+        assert finding["proposal"] is None and finding["proposal_fingerprint"] is None
+        question = REVIEW.question_payload(dict(finding, status="facts"))
+        assert "批准" not in question["choices"]
+        assert "“批准”" not in REVIEW.render_plain(question)
+
+
 @pytest.mark.parametrize("reuse", [False, True])
 def test_failed_source_never_counts_as_complete_week_but_healthy_source_continues(tmp_path, monkeypatch, reuse):
     skills, reports = tmp_path / "skills", tmp_path / "reports"
@@ -119,6 +145,8 @@ def test_failed_source_never_counts_as_complete_week_but_healthy_source_continue
     assert saved["runs"][-1]["successful_usage_window"] == usage["window"]
     assert saved["unseen_streaks"]["alpha"]["count"] == 0
     assert saved["findings"][previous["id"]]["status"] == "awaiting_decision"
+    [diagnostic] = [row for row in saved["findings"].values() if row["kind"] == "upstream_diagnostic"]
+    assert diagnostic["proposal"]["targets"] == diagnostic["proposal"]["skills"] == ["alpha"]
     assert any(row["subject"] == "beta:healthy" for row in saved["findings"].values())
     assert paths["upstream"].read_bytes() == before_upstream
     report = json.loads((reports / "2026-09-08/weekly-review.json").read_text(encoding="utf-8"))

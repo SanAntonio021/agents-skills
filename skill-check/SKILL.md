@@ -241,6 +241,7 @@ python scripts/run_weekly_skill_review.py approve-batch --selections <JSON> --js
 ```
 
 周检覆盖公开、私有维护源码，以 `public:<name>` / `private:<name>` 隔离同名身份。
+上游检查异常时，按报告中的 `skill` 指定修复对象。缺少有效技能名时只列出待核实的问题，不用镜像名代替。
 明确用户反馈、评测缺口或来源待查可用 `scan --discovery-input <JSON>` 纳入定向研究：
 每周最多三个技能，每技能最多两个候选，未入选持久顺延；零收益或受阻结论保留到出现新证据。
 本地内容变化后，对登记的已吸收能力只生成待人工复核项，不用字符匹配断言行为退化；已处理过的复核保留为历史，

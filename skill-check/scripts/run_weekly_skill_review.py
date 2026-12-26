@@ -1496,6 +1496,9 @@ def extract_upstream_observations(
 
         diagnostic = row.get("error") or row.get("original_error") or row.get("mirror_details") or row
         approval_scope = row.get("approval_scope") or row.get("approval_required")
+        # The display label may be a mirror ID. Only an explicit skill can be a repair target.
+        target = row.get("skill")
+        has_target = isinstance(target, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", target) is not None
         observations.append(
             make_observation(
                 kind="upstream_diagnostic",
@@ -1521,10 +1524,11 @@ def extract_upstream_observations(
                         or f"按报告中的隔离边界修复 {subject}，随后重跑周检。",
                         1000,
                     ),
-                    ["agent-rules"],
-                    skills=["agent-rules"],
-                    requires_runtime_sync=True,
-                ),
+                    [target],
+                    skills=[target],
+                ) if has_target else None,
+                needs_facts=not has_target,
+                fact_questions=[] if has_target else ["请核对该来源是否影响本地技能，还是只需修复镜像或来源登记。"],
                 report_refs=[report_ref],
                 skills_root=skills_root,
             )
@@ -3024,7 +3028,9 @@ def question_payload(finding: dict[str, Any]) -> dict[str, Any]:
         "evidence_items": finding.get("evidence_items", []),
         "proposal": finding.get("pending_revision") or finding.get("proposal"),
         "question": question,
-        "choices": ["批准", "不批准", "解释一下"],
+        "choices": (["不批准", "解释一下"]
+                    if question_type == "fact" and finding.get("proposal_fingerprint") is None
+                    else ["批准", "不批准", "解释一下"]),
         "expected_evidence_fingerprint": finding["evidence_fingerprint"],
         "expected_proposal_fingerprint": finding.get("proposal_fingerprint"),
     }
@@ -4491,7 +4497,7 @@ def render_plain(payload: dict[str, Any]) -> str:
         lines.extend(
             [
                 str(payload.get("question") or ""),
-                "可回复：批准 / 不批准 / 解释一下；也可以直接说明事实或调整意见。",
+                "可直接说明事实或调整意见，也可回复“" + "”或“".join(payload["choices"]) + "”。",
             ]
         )
         return "\n".join(lines)

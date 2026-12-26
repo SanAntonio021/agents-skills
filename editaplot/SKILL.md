@@ -157,7 +157,8 @@ rendering, exporting, and readback.
     Do not redirect ordinary runs to the repository, Skill directory, current working directory, or
     a shared global output folder. Use `--output-dir` for an established task output folder or a
     location explicitly requested by the user.
-16. Run `editaplot.cmd verify <output-directory>` against the selected output folder and perform
+16. Check reported legend bounds against the page. Missing geometry still requires visual review.
+    Run `editaplot.cmd verify <output-directory>` against the selected output folder and perform
     agent visual QA. If smoke or render fails, a Python preview or standalone PNG/PDF/SVG is only
     a preview and must not be presented as completed Origin work. Formal success requires the
     editable OPJU, PNG, PDF, TIF, object readback, and agent visual QA together.

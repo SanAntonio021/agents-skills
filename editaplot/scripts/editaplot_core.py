@@ -4023,6 +4023,30 @@ def _font_readback_audit(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _legend_bounds(report: dict[str, Any]) -> dict[str, Any]:
+    """Check reported Origin page coordinates without assuming all plot types have legends."""
+    text = report.get("origin_text_state")
+    keys = ("legend.left", "legend.top", "legend.width", "legend.height")
+    checked = []
+    if isinstance(text, dict):
+        for name, state in (("legend", text), ("external_legend", text.get("external_legend"))):
+            if not isinstance(state, dict) or not any(key in state for key in keys):
+                continue
+            width = state.get("page_width", state.get("page.width", report.get("page_width_dots")))
+            height = state.get("page_height", state.get("page.height", report.get("page_height_dots")))
+            if width is None and height is None:
+                continue
+            box = [state.get(key) for key in keys]
+            if not all(type(v) in (int, float) and (type(v) is int or math.isfinite(v))
+                       for v in [width, height, *box]):
+                return {"ok": False, "reason": "invalid_legend_geometry", "source": name}
+            x, y, w, h = box
+            if min(x, y) < 0 or min(w, h) <= 0 or x + w > width or y + h > height:
+                return {"ok": False, "reason": "legend_out_of_bounds", "source": name}
+            checked.append(name)
+    return {"ok": True, "checked": checked, "reason": "in_bounds" if checked else "not_recorded"}
+
+
 def verify_output(path: str | Path) -> dict[str, Any]:
     output = Path(path).resolve()
     if not output.is_dir():
@@ -4070,6 +4094,7 @@ def verify_output(path: str | Path) -> dict[str, Any]:
                     and all(bool(exports.get(name)) for name in ("png", "pdf", "tif")),
                     "source_data_not_modified": report.get("source_data_modified") is False,
                     "font_readback": _font_readback_audit(report),
+                    "legend_bounds": _legend_bounds(report),
                 }
         except (OSError, json.JSONDecodeError):
             readback_valid = False
@@ -4080,6 +4105,7 @@ def verify_output(path: str | Path) -> dict[str, Any]:
         and semantic_checks["exports_confirmed"]
         and semantic_checks["source_data_not_modified"]
         and bool(semantic_checks["font_readback"].get("ok"))
+        and semantic_checks["legend_bounds"]["ok"]
     )
     programmatic_pass = all_nonempty and readback_valid and semantic_pass
     return {
@@ -4095,7 +4121,7 @@ def verify_output(path: str | Path) -> dict[str, Any]:
             "status": "pending",
             "required_checks": [
                 "axis direction and ticks",
-                "title and label clipping",
+                "title, legend and label clipping",
                 "font and line-weight readability",
                 "color semantics",
                 "unexpected Origin objects",

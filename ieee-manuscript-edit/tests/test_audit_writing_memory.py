@@ -216,6 +216,26 @@ def test_default_vocab_root_reports_bundled_location_when_none_exists(
     ) == bundled_default
 
 
+def test_default_vocab_root_supports_renamed_standalone_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    home = tmp_path / "user"
+    (home / "agents-config" / "vocab").mkdir(parents=True)
+    monkeypatch.setattr(audit, "LEGACY_VOCAB_ROOT", tmp_path / "missing-old-location")
+
+    pkg_root = tmp_path / "custom-vocab-package"
+    script = pkg_root / "scripts" / "audit_writing_memory.py"
+    missing_home = tmp_path / "empty-user"
+    assert audit.resolve_default_vocab_root(
+        missing_home, tmp_path / "missing-legacy", script
+    ) == (pkg_root / "vocab")
+
+    (pkg_root / "vocab").mkdir(parents=True)
+    assert audit.resolve_default_vocab_root(
+        home, tmp_path / "missing-legacy", script
+    ) == (pkg_root / "vocab")
+
+
 def test_complete_language_and_document_kind_routing(tmp_path: Path) -> None:
     root = make_vocab_root(tmp_path)
     for kind in audit.DOCUMENT_KINDS:

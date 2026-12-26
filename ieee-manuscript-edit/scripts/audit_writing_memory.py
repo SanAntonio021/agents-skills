@@ -28,12 +28,17 @@ def resolve_default_vocab_root(
 ) -> Path:
     """Prefer the skill-bundled data, then consult transitional layouts."""
     source_file = (Path(__file__) if script_path is None else script_path).resolve()
-    bundled_default: Path | None = None
+    own_package_vocab = (
+        source_file.parent.parent / "vocab"
+        if source_file.parent.name.casefold() == "scripts"
+        else None
+    )
+    if own_package_vocab is not None and own_package_vocab.is_dir():
+        return own_package_vocab
 
+    bundled_default: Path | None = None
     for parent in source_file.parents:
-        if parent.name.casefold() == "style-vocab":
-            bundled = parent / "vocab"
-        elif parent.name.casefold() == "skills":
+        if parent.name.casefold() == "skills":
             bundled = parent / "style-vocab" / "vocab"
         else:
             continue
@@ -63,7 +68,7 @@ def resolve_default_vocab_root(
         if candidate.is_dir():
             return candidate
 
-    return bundled_default or source_file.parent / "vocab"
+    return bundled_default or own_package_vocab or source_file.parent / "vocab"
 
 
 DOCUMENT_KINDS = (

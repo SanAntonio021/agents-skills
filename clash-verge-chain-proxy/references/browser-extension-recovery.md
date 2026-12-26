@@ -43,7 +43,7 @@ rules:
 按以下顺序验收：
 
 1. 增强文件包含新增域名规则。
-2. `clash-verge-check.yaml` 和 `clash-verge.yaml` 已重新生成并包含规则。
+2. `clash-verge.yaml`（`clash-verge-check.yaml` 存在时一并核对）已重新生成并包含规则。
 3. `verge-mihomo.exe -t -f <generated-config>` 通过语法检查。
 4. 服务日志显示目标域名和浏览器进程命中预期分组及代理链。
 5. 按已授权范围触发目标扩展更新，确认目标扩展启用、`disable_reasons` 不再包含 `1024`，且 `corrupted_disable_count` 不再增加；不默认关闭或重启浏览器。

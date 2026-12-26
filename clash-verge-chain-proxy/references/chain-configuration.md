@@ -152,7 +152,7 @@ proxy-groups:
   域名请求和同一时段日志验收。
 
 增强文件改完后，必须检查当前 profile 绑定的 `script`。后处理脚本可能用 `upsertGroup` 重建同名组，
-把 `fallback` 覆盖回 `select`。最终生成的 `clash-verge.yaml` 和 `clash-verge-check.yaml` 才是验收对象，
+把 `fallback` 覆盖回 `select`。最终生成的 `clash-verge.yaml`（`clash-verge-check.yaml` 存在时一并核对）才是验收对象，
 不直接编辑它们作为长期修复。
 
 ### 延迟优先且减少切换
@@ -216,10 +216,13 @@ Windows 上如果用户说“所有 Claude App 都算 AI”，可用 `PROCESS-NA
 
 ```powershell
 $base = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
-rg -n -S "Nov|Flower前置|良心云前置|AI网站|PROCESS-NAME,claude" `
-  (Join-Path $base 'clash-verge.yaml') `
-  (Join-Path $base 'clash-verge-check.yaml')
+$files = @('clash-verge.yaml', 'clash-verge-check.yaml') |
+  ForEach-Object { Join-Path $base $_ } |
+  Where-Object { Test-Path -LiteralPath $_ }
+rg -n -S "Nov|Flower前置|良心云前置|AI网站|PROCESS-NAME,claude" $files
 ```
+
+`clash-verge-check.yaml` 是原生重新激活时的校验临时文件，激活成功后可能已被 Clash Verge 自动清理，脚本读取前先判存在即可，不把缺该文件当成激活失败。
 
 用 Mihomo 检查最终配置：
 
@@ -227,7 +230,7 @@ rg -n -S "Nov|Flower前置|良心云前置|AI网站|PROCESS-NAME,claude" `
 & '<Clash Verge install dir>\verge-mihomo.exe' -t -f "$env:APPDATA\io.github.clash-verge-rev.clash-verge-rev\clash-verge.yaml"
 ```
 
-看日志是否命中预期：
+看日志是否命中预期（若 `service_latest.log` 停留在旧日期未随本次请求滚动，改在目标连接保持期间通过 PID 核验后的命名管道查询 `/connections` 或订阅 `/logs`，核实 `rule`、`rulePayload` 与 `chains`）：
 
 ```powershell
 $base = Join-Path $env:APPDATA 'io.github.clash-verge-rev.clash-verge-rev'
@@ -331,7 +334,7 @@ Mihomo `v1.19.32` 的相关实现：[Fake-IP 查询处理](https://github.com/Me
    - **兼容写入共享 DNS**：更新 `dns_config.yaml` 的同时，为其他开启 DNS 覆写的订阅补齐同名的隐藏别名组（如 `type: select`、`hidden: true`，指向该订阅已有可用组），并分别核对这些订阅的生成配置或离线预演结果；
    - **只改当前订阅分流、不动共享 DNS**：若目标流量经本机 HTTP/SOCKS5 代理转发（域名由远端代理节点解析）或用户不愿联动改动其他订阅，则保持 `dns_config.yaml` 原样不变，只在当前订阅增强源修改分流规则，并在验收与记录中注明未新增独立 DNS 策略及其边界。
 5. **修改持久源。** 确认无跨订阅缺组或已选定兼容方案后，需要长期保留的 DNS 修改写入 `dns_config.yaml`，保留其现有非空字段、无关配置和其他 DNS 服务器；同一 DNS 键由页面提供时按整键替换，不自动逐项合并列表或策略，修改前须显式保留仍需的条目。不要直接编辑 `clash-verge.yaml` 作为长期修复，也不要用生成文件反向覆盖持久源。订阅自带的 DNS 保护和脚本兼容规则仍按下一节执行。
-6. **核对最终行为。** `respect-rules`、`nameserver-policy` 和 fake-IP 例外以合并后的最终 DNS 配置为准，不能只看源文件或脚本片段判断实际路由。重新生成后核对两份最终配置中目标字段的来源、值和引用，再按需运行 Mihomo 语法检查；涉及实际解析路径时，另按浏览器 DNS 隐私验收取证。
+6. **核对最终行为。** `respect-rules`、`nameserver-policy` 和 fake-IP 例外以合并后的最终 DNS 配置为准，不能只看源文件或脚本片段判断实际路由。重新生成后核对最终配置（`clash-verge-check.yaml` 存在时一并核对）中目标字段的来源、值和引用，再按需运行 Mihomo 语法检查；涉及实际解析路径时，另按浏览器 DNS 隐私验收取证。
 
 版本依据：[2.5.8 增强顺序与 DNS 合并](https://github.com/clash-verge-rev/clash-verge-rev/blob/v2.5.8/src-tauri/src/enhance/mod.rs)、
 [2.5.8 DNS 覆写状态](https://github.com/clash-verge-rev/clash-verge-rev/blob/v2.5.8/src-tauri/src/config/dns.rs)。
@@ -343,7 +346,7 @@ Mihomo `v1.19.32` 的相关实现：[Fake-IP 查询处理](https://github.com/Me
 1. **多级子域必须使用 `+.` 前缀**：在 `fake-ip-filter` 中写成 `+.example.com` 才能匹配 `a.b.example.com` 等多级子域；`*.example.com` 在 Mihomo 中只匹配一级子域，会导致多级子域继续返回假 IP。
 2. **同步配置目标分组的加密 DNS 策略**：在 `nameserver-policy` 中为该域名及关联中继域名显式指定海外加密 DNS 与目标代理组（如 `https://.../dns-query#<目标组>`），避免放开假 IP 后落回默认或国内解析器，也避免与 AI 专属 `#<出口组>` 策略互相覆盖。
 3. **未开启流量嗅探（`sniffer`）时必须补进程加目标端口规则**：配置未开启 `sniffer` 且进程识别可用时，客户端拿到真实 IP 后直接按 IP 建连，Mihomo 看不到域名，纯 `DOMAIN-SUFFIX` 规则会漏匹配。应在本地回环/私网直连规则和 AI 专属规则之后、普通订阅规则与 `MATCH` 之前，使用 `AND,((PROCESS-NAME,<proc>),(DST-PORT,<port>))` 精确匹配该客户端及附带边缘探测进程的目标端口，再保留 `DOMAIN-SUFFIX` 作为兜底；不要把同时访问其他高风控接口的整进程直接划入新分组。
-4. **核对多版本持久源差异与进程内存缓存**：不同版本 Clash Verge Rev 的 DNS 覆写细节可能存在差异（例如 `dns_config.yaml` 与生成配置的过滤项和解析策略一致，但 `respect-rules` 等单项值不同），须按上节同步更新有效持久源（如绑定脚本与 `dns_config.yaml`，保留原有列表项不整段覆盖），原生重新激活后同时核对两份生成配置并通过 `verge-mihomo -t` 校验。运行中的长连接客户端可能在进程内存中缓存旧假 IP，单次平滑重连未必立即刷新其内存地址池；验收时应分开说明“连接已改走新分组”“域名可解析出多个真实地址”和“客户端是否实际已用真实地址完成注册”，不把旧缓存重连写成真实地址已生效。
+4. **核对多版本持久源差异与进程内存缓存**：不同版本 Clash Verge Rev 的 DNS 覆写细节可能存在差异（例如 `dns_config.yaml` 与生成配置的过滤项和解析策略一致，但 `respect-rules` 等单项值不同），须按上节同步更新有效持久源（如绑定脚本与 `dns_config.yaml`，保留原有列表项不整段覆盖），原生重新激活后核对最终生成配置（`clash-verge-check.yaml` 存在时一并核对）并通过 `verge-mihomo -t` 校验。运行中的长连接客户端可能在进程内存中缓存旧假 IP，单次平滑重连未必立即刷新其内存地址池；验收时应分开说明“连接已改走新分组”“域名可解析出多个真实地址”和“客户端是否实际已用真实地址完成注册”，不把旧缓存重连写成真实地址已生效。
 
 ## 订阅 DNS、脚本异常与应用受管字段
 

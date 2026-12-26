@@ -22,7 +22,7 @@ TUN `auto-route` 或接口绑定 DNS 时，使用本检查表。目标是让门�
    profile UID，以及它绑定的 `merge`、`rules` 和 `script`。
 2. 读取自动登录程序当前配置，取得真实门户域名；用当前校内网络确认其地址、所需 CIDR、校内 DNS
    和物理接口名称。
-3. 备份 `profiles.yaml`、三个目标增强文件和两份生成 YAML，逐文件记录 SHA-256。备份和正式修改都
+3. 备份 `profiles.yaml`、三个目标增强文件和现有生成 YAML（`clash-verge-check.yaml` 存在时一并备份），逐文件记录 SHA-256。备份和正式修改都
    不得输出订阅 URL、代理凭据或 controller secret。
 4. 记录 Clash 服务状态、核心 PID、系统代理开关、目标任务状态和当前门户诊断结果，作为前后对照。
 
@@ -41,16 +41,16 @@ TUN `auto-route` 或接口绑定 DNS 时，使用本检查表。目标是让门�
 
 重新生成后验证：
 
-- 两份生成 YAML 都包含同一组门户声明，目标条目唯一；
+- 生成的 `clash-verge.yaml`（`clash-verge-check.yaml` 存在时一并核对）包含同一组门户声明，目标条目唯一；
 - 除获批声明外没有结构漂移；
-- 两份 `verge-mihomo.exe -t` 均通过；
+- 对存在的生成配置运行 `verge-mihomo.exe -t` 均通过；
 - 当前核心 `/configs` 中能看到的 TUN 排除项正确。该接口可能省略完整 DNS 段，缺少 `dns` 键时回到
   最终 YAML 和真实抓包，不把缺失字段当成未加载，也不直接索引空值。
 
 ### 生成配置缺少门户 DNS 项时
 
 不要只看 Clash Verge 的全局 DNS 覆写开关。按当前 profile UID 核对该 profile 的覆写状态、
-`dns_config.yaml`、订阅原始 `dns`、绑定 `script` 的实际输入和两份生成 YAML。技能已核实的 Clash Verge
+`dns_config.yaml`、订阅原始 `dns`、绑定 `script` 的实际输入和最终生成 YAML（`clash-verge-check.yaml` 存在时一并核对）。技能已核实的 Clash Verge
 Rev `v2.5.8` 会先加载订阅并应用 DNS 设置页提供的非空字段，再执行全局与 profile merge/script，最后恢复
 这些受管字段；同一 DNS 键最终以设置页为准。门户项缺失时应沿实际生成顺序追到缺项层，不能从全局偏好
 或脚本片段推断。其他版本按对应源码确认。
@@ -62,7 +62,7 @@ Rev `v2.5.8` 会先加载订阅并应用 DNS 设置页提供的非空字段，�
 将覆盖订阅 DNS，先说明受影响策略并按本次授权处理，不绕过保护提示。在现有 `fake-ip-filter` 中精确
 加入 `<portal-host>`，并在现有 `nameserver-policy` 中加入按上文格式绑定物理接口的校内 DNS 策略。
 保留这两个键的全部既有条目；设置页按 DNS 键覆写，不会自动把列表或策略逐项合并。遇到同域名冲突时
-先核实并失败关闭，不静默覆盖。重新生成后按上文检查两份最终 YAML、条目唯一性和 Mihomo 语法。
+先核实并失败关闭，不静默覆盖。重新生成后按上文检查最终生成 YAML（`clash-verge-check.yaml` 存在时一并检查）、条目唯一性和 Mihomo 语法。
 生成配置存在或解析通过都不能证明 DNS 请求实际走到指定上游；没有符合下文要求的抓包证据时，不报告
 上游已验证。
 
@@ -108,7 +108,7 @@ component 名称猜，也不写死某个 ID。若候选 component 只看到应�
 
 ## 完成状态
 
-- **持久配置通过**：增强源、两份生成 YAML 和 Mihomo 语法检查一致。
+- **持久配置通过**：增强源、最终生成 YAML（`clash-verge-check.yaml` 存在时一并核对）和 Mihomo 语法检查一致。
 - **当前运行态通过**：门户 DNS 请求与应答、真实地址、物理路由、自动登录状态和任务状态均通过。
 - **真实冷启动通过**：实际重启后没有手动启动客户端或任务，以上运行态证据仍成立。
 

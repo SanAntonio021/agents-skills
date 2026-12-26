@@ -114,9 +114,9 @@ proxy-groups:
 
 ### 静态与生成配置
 
-1. 修改前备份 `profiles.yaml`、当前 profile 绑定的增强源、两份生成配置，并记录 SHA-256。
+1. 修改前备份 `profiles.yaml`、当前 profile 绑定的增强源和现有生成配置（`clash-verge-check.yaml` 存在时一并备份），并记录 SHA-256。
 2. 检查增强脚本语法，按 [入口的刷新与重启规则](../SKILL.md#刷新与重启) 使用当前版本经核实可用的方式重新生成配置；不默认操作 GUI 或重启，也不把核心重载当作 Verge 增强配置已生成。
-3. 对 `clash-verge-check.yaml` 和 `clash-verge.yaml` 分别运行 Mihomo 配置检查。
+3. 对 `clash-verge.yaml`（`clash-verge-check.yaml` 存在时一并检查）运行 Mihomo 配置检查。
 4. 用 YAML 解析器确认每个新组只出现一次、`type: url-test`、参数精确，候选集合与当前订阅解析结果
    双向相等且顺序稳定；运行态 `/proxies` 中对应类型应为 `URLTest`。
 5. 扫描旧组名引用，并核对外层优先级、AI 分流、国内直连、局域网和认证门户规则没有改变。

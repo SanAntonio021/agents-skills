@@ -41,8 +41,8 @@ description: >
 1. 先明确用户要查询、诊断、修改还是完整验收。只读请求交付问题和建议；已授权修复则完成相关修改及验证，不重复确认同一范围。
 2. 读取启动环境已展开的 `APPDATA` 下 `io.github.clash-verge-rev.clash-verge-rev/profiles.yaml`，核对 `current`、目标 `uid / name / file / option`。
 3. 按问题读取当前 profile 绑定的 `merge / proxies / groups / rules / script`。节点看 proxies、组结构看 groups、分流看 rules/script；保留订阅更新后仍需存在的改动应写入对应持久增强源。
-4. 对照 `clash-verge-check.yaml`、`clash-verge.yaml` 和 `logs/service/service_latest.log`，核对本次目标的实际运行路径。只读诊断不连接写入接口、不改节点、文件或系统配置。
-5. 涉及 DNS 未生效或主动修改 DNS 时，先按[链路配置](references/chain-configuration.md#dns-持久源与覆盖顺序)确认覆盖来源：读取 `verge.yaml`（`enable_dns_settings` 与 `profile_dns_settings`）、当前 profile 及其绑定 script 的输入与输出、`dns_config.yaml`、两份生成配置和运行态。未确认来源前不得只改 script；全局 DNS 开关按 profile 保存，关闭也不排除 merge、全局脚本、profile 绑定或实际生成顺序中的其他覆盖源。准备向共享的 `dns_config.yaml` 写入引用新分组（`#<分组名>`）的 `nameserver-policy` 时，必须先核查其他同样开启 DNS 覆写的订阅是否缺少该分组；若有缺失，不得直接写入后忽略其他订阅，须先与用户确定：为这些订阅补齐兼容别名组，或本次只改当前订阅分流规则、保持 `dns_config.yaml` 不动。
+4. 对照 `clash-verge.yaml`（`clash-verge-check.yaml` 仍存在时一并核对）与 `logs/service/service_latest.log` 或命名管道运行态，核对本次目标的实际运行路径。只读诊断不连接写入接口、不改节点、文件或系统配置。
+5. 涉及 DNS 未生效或主动修改 DNS 时，先按[链路配置](references/chain-configuration.md#dns-持久源与覆盖顺序)确认覆盖来源：读取 `verge.yaml`（`enable_dns_settings` 与 `profile_dns_settings`）、当前 profile 及其绑定 script 的输入与输出、`dns_config.yaml`、最终生成配置（`clash-verge-check.yaml` 存在时一并核对）和运行态。未确认来源前不得只改 script；全局 DNS 开关按 profile 保存，关闭也不排除 merge、全局脚本、profile 绑定或实际生成顺序中的其他覆盖源。准备向共享的 `dns_config.yaml` 写入引用新分组（`#<分组名>`）的 `nameserver-policy` 时，必须先核查其他同样开启 DNS 覆写的订阅是否缺少该分组；若有缺失，不得直接写入后忽略其他订阅，须先与用户确定：为这些订阅补齐兼容别名组，或本次只改当前订阅分流规则、保持 `dns_config.yaml` 不动。
 6. 写前重新读取相关文件并保存必要备份，保留用户新修改、当前选择和无关订阅。修改 `proxies` / `groups` / `rules` 增强 YAML 时，必须保留 `prepend`、`append`、`delete` 三个键（空列表写成 `[]`）和既有同步注释标记，并检查无重复键及重名节点或组；同时修改增强 YAML 与后处理脚本时，按“先写脚本、后写 YAML，回滚反序”操作，写前离线核对原状态、中间态和新状态，避免新节点被旧脚本归入自动测速池。能从当前文件和日志查明的差异自行处理；无法查明且会改变网络范围或出口要求时才询问。
 7. 按下面规则刷新并验证受影响部分，交付实际结果和必要文件位置。仅阻塞依赖缺失权限、接口或未决事项的步骤，继续独立工作。
 
@@ -57,7 +57,7 @@ description: >
 ## 验证与完成
 
 - 查询或局部诊断：回答当前问题，给出相应文件、日志和事实范围即可结束，不等待最终签字。
-- 配置修改：核对受影响的持久源与两份生成配置；适用时运行 `verge-mihomo.exe -t -f <generated-config>`，再检查目标请求和同一时段 `using <group>[<proxy>]` 日志。通过命名管道核对运行态时，先枚举活动管道、打开目标管道句柄并核实该句柄的服务端属于当前运行的核心进程，确认后再发送带认证的请求（实际管道名可能与生成文件里的 `external-controller-pipe` 不同）；需要确认新节点未被当前业务误用时，先记录激活前选择并只读查询 `/proxies` 与 `/connections`（核对查询时无活动业务连接命中新节点及相关链），再执行获准的主动 `/delay` 探测并复核各组选择未变。发起任何线上 `/delay` 探测前，先完整保存 `/proxies` 内存中的测速历史（Mihomo 仅保留最近 10 条，主动探测会覆写旧记录，可能抹掉故障时段的原始证据）；故障排查期间不在运行中的核心上直接探测 `url-test` 自动测速组内节点，避免影响自动选路。
+- 配置修改：核对受影响的持久源与最终生成配置（`clash-verge-check.yaml` 属于激活前校验临时文件，原生激活成功后可能已被自动清理，核对脚本须先判断其是否存在）；适用时运行 `verge-mihomo.exe -t -f <generated-config>`，再检查目标请求和同一时段 `using <group>[<proxy>]` 日志；若 `logs/service/service_latest.log` 停留在旧日期未随本次请求更新，改在目标请求保持连接期间经 PID 核验后的命名管道查询 `/connections`（或只读订阅 `/logs`）确认实际命中规则与完整链路，不误判未生效。通过命名管道核对运行态时，先枚举活动管道、打开目标管道句柄并核实该句柄的服务端属于当前运行的核心进程，确认后再发送带认证的请求（实际管道名可能与生成文件里的 `external-controller-pipe` 不同）；需要确认新节点未被当前业务误用时，先记录激活前选择并只读查询 `/proxies` 与 `/connections`（核对查询时无活动业务连接命中新节点及相关链），再执行获准的主动 `/delay` 探测并复核各组选择未变。发起任何线上 `/delay` 探测前，先完整保存 `/proxies` 内存中的测速历史（Mihomo 仅保留最近 10 条，主动探测会覆写旧记录，可能抹掉故障时段的原始证据）；故障排查期间不在运行中的核心上直接探测 `url-test` 自动测速组内节点，避免影响自动选路。
 - 单域名下载：区分入口、重定向、TLS、HTTP 和正文传输，验证所需文件完整性。不自动扫描全部节点、测试 AI 服务或执行故障转移。
 - 完整链路、出口一致性、自动故障转移、自然周期和持续连接测试，只在对应任务中执行。周期和协议结果不能由一次手动测速代替，也不从单次成功推广为所有应用稳定。
 - 分开报告持久配置、当前运行态和任务要求的重启/冷启动验证；已完成的部分照常交付，未验证项明确说明。

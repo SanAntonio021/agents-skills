@@ -65,9 +65,44 @@ def test_local_review_marks_changes_in_the_file_and_tracks_reading_order():
         "取消该位置之前、本轮没有再提异议", "保留后文标记", "重叠的加粗合并，不嵌套",
         "只加粗新增、改写的文字和改动的标点", "保留原有强调", "单元格内",
         "公式及其定界符、缩写定义", "中文图表题的行首编号", "中英文分开判断",
-        "来源不明的加粗先保留", "文件行号链接、取消旧加粗的位置", "纯删除", "不重贴正文",
+        "来源不明的加粗先保留", "只给一句带定位的", "纯删除", "不重贴正文",
     ]:
         assert fragment in local
+
+
+def test_local_markdown_auto_scan_and_reading_pointer_rules_are_explicit():
+    common = COMMON.read_text(encoding="utf-8")
+    local = common.split("### 本地通读", 1)[1].split("\n### ", 1)[0]
+    for fragment in [
+        "通读改稿中，用户指出一类写法毛病时",
+        "自动请另一家厂商的首选模型只读查一次全文同类问题",
+        "严格只读、只查找用户指出的这一类写法问题、不得修改文件、不得继续委派其他模型",
+        "触发句位置",
+        "未公开专利", "不外发外部模型",
+        "<主稿名>_来回修改.md", "实际冲突时才新建或更新",
+        "待拍板", "已定", "用户点名重改仍照改",
+        "请继续从第 X 节（第 Y 行）往下看", "不列后文改动行号",
+        "单处反馈（含扩展改完全文同类）指向用户指出的那处",
+        "顺手改到起点之前的已读前文",
+    ]:
+        assert fragment in local
+
+    delivery = common.split("## 主稿与交付", 1)[1]
+    assert "<主稿名>_来回修改.md" in delivery and "该记录不进入交付稿" in delivery
+
+    ieee = (SKILLS_ROOT / "ieee-manuscript-edit" / "SKILL.md").read_text(encoding="utf-8")
+    assert "只回复定位链接" in ieee
+    assert "不列后文全部改动行号" in ieee
+
+
+def test_shared_rules_scope_the_exception_to_local_markdown():
+    shared = SKILLS_ROOT.parent / "global-rules" / "shared-rules.md"
+    if not shared.exists():
+        pytest.skip("Host shared-rule file is not part of the standalone skills repository")
+    text = shared.read_text(encoding="utf-8")
+    assert "本地 Markdown 长文稿通读中，用户指出一类写法毛病时" in text
+    assert "只改当前处" in text
+    assert "每次新指出一类问题单独查一次，改完不自动复查" in text
 
 
 def test_batch_confirmation_is_scoped_to_online_and_chat_drafts():

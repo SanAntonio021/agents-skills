@@ -116,6 +116,7 @@ def test_failed_source_never_counts_as_complete_week_but_healthy_source_continue
     payload, code = REVIEW.scan_command(REVIEW.parse_args(argv))
     assert code == 2 and not payload["complete"] and payload["dashboard"]["valid"]
     saved, _ = REVIEW.load_state(state_path)
+    assert saved["runs"][-1]["successful_usage_window"] == usage["window"]
     assert saved["unseen_streaks"]["alpha"]["count"] == 0
     assert saved["findings"][previous["id"]]["status"] == "awaiting_decision"
     assert any(row["subject"] == "beta:healthy" for row in saved["findings"].values())

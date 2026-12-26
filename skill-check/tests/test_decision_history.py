@@ -250,3 +250,19 @@ def test_scan_window_continues_from_success_and_freezes_failed_attempt(tmp_path)
                           'successful_usage_window': {'start': start, 'end': end}})
     args.date = '2026-02-22'
     assert REVIEW.scan_usage_window(args, state, tmp_path)[0] == end
+
+
+def test_legacy_usage_window_uses_only_successful_usage(tmp_path):
+    from types import SimpleNamespace
+    import json
+
+    args = SimpleNamespace(date="2026-02-22", usage_timezone="Asia/Taipei",
+                           reuse_reports=True, usage_window_end=None)
+    runs = []
+    for day, success in [("2026-02-08", True), ("2026-02-15", False)]:
+        manifest = tmp_path / "usage/manifests" / day / "summary.json"
+        manifest.parent.mkdir(parents=True)
+        window = {"start": "2026-02-01T10:00:00+08:00", "end": day + "T10:00:00+08:00"}
+        manifest.write_text(json.dumps({"window": window}), encoding="utf-8")
+        runs.append({"date": day, "complete": False, "components": {"usage": {"complete": success}}})
+    assert REVIEW.scan_usage_window(args, {"runs": runs}, tmp_path)[0] == "2026-02-08T10:00:00+08:00"

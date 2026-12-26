@@ -1064,6 +1064,43 @@ def codex_command_reads_skill(item: dict[str, Any]) -> bool:
     return status in {"completed", "success"} and exit_code in {0, "0", None}
 
 
+def codex_exec_read_keys(command: str, output: Any, inventory: dict[str, SkillInfo]) -> set[str]:
+    """Match successful functions.exec reads to the returned skill header, not just a path."""
+    text = (codex_message_text({"content": output}) or "").replace("\r", "")
+    if not text.startswith("Script completed\n") or "\nOutput:\n" not in text:
+        return set()
+    body = text.split("\nOutput:\n", 1)[1]
+    # text(result) serializes exec_command; text(result.output) returns plain text.
+    parts = []
+    for line in body.splitlines():
+        if line.lstrip().startswith("{"):
+            try:
+                result = json.loads(line)
+            except json.JSONDecodeError:
+                pass
+            else:
+                if isinstance(result, dict) and "output" in result:
+                    if result.get("exit_code") == 0 and isinstance(result["output"], str):
+                        parts.append(result["output"].replace("\r", ""))
+                    continue
+        parts.append(line)
+    body = "\n".join(parts)
+    names = set()
+    # Mixed command output may contain several skill files or unrelated text.
+    sections = re.split(r"(?m)^---[ \t]*$", body)
+    for header, content in zip(sections[1:], sections[2:]):
+        name = re.search(r"(?m)^name:[ \t]*(.+)$", header)
+        if name and content.strip() and re.search(r"(?m)^description:", header):
+            names.add(name[1].strip().strip("'\"").lower())
+    if not names:
+        return set()
+    matched = set()
+    for line in command.splitlines():
+        if "skill.md" in line.lower() and any(m in line.lower() for m in READ_COMMAND_MARKERS):
+            matched.update(command_skill_keys(line.replace("\\\\", "\\"), inventory))
+    return {key for key in matched if inventory[key].name.lower() in names}
+
+
 def command_skill_keys(command: str, inventory: dict[str, SkillInfo]) -> set[str]:
     normalized_command = os.path.normcase(command).replace("\\", "/").lower()
     matched: set[str] = set()
@@ -1671,6 +1708,7 @@ def scan_codex_history(
             priorities: dict[tuple[str, str], int] = {}
             command_events: list[tuple[str, str, str, dict[str, Any], dict[str, Any], set[str]]] = []
             current_turn_id = ""
+            exec_calls: dict[str, tuple[str, str]] = {}
             for line_number, row in iter_json_lines(path, root, warnings):
                 row_type = row.get("type")
                 payload = row.get("payload")
@@ -1681,6 +1719,27 @@ def scan_codex_history(
                 payload_turn_id = str(payload.get("turn_id") or "")
                 if payload_turn_id:
                     current_turn_id = payload_turn_id
+
+                if row_type == "response_item" and payload.get("call_id"):
+                    call_id = str(payload["call_id"])
+                    if (payload.get("type") == "custom_tool_call"
+                            and payload.get("name") in {"exec", "functions.exec"}
+                            and payload.get("status") in {None, "completed", "success"}):
+                        command = str(payload.get("input") or "")
+                        if current_turn_id and "skill.md" in command.lower():
+                            exec_calls[call_id] = (current_turn_id, command)
+                    elif payload.get("type") == "custom_tool_call_output" and call_id in exec_calls:
+                        request_id, command = exec_calls.pop(call_id)
+                        if request_id != current_turn_id:
+                            continue
+                        keys = codex_exec_read_keys(command, payload.get("output"), inventory)
+                        if keys and timestamp_in_window(
+                            timestamp, window, warnings, source, target="Codex skill read"
+                        ):
+                            command_events.append(
+                                (request_id, timestamp, command, source, {"id": call_id}, keys)
+                            )
+                        continue
 
                 item = payload.get("item")
                 if (

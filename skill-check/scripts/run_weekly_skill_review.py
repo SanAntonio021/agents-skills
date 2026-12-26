@@ -2636,7 +2636,9 @@ def scan_usage_window(args, state, reports_root):
         if day > args.date:
             continue
         window = run.get("successful_usage_window")
-        if not window and (run.get("complete") or day == args.date):
+        # Older runs only saved the window when every component succeeded.
+        usage_ok = run.get("components", {}).get("usage", {}).get("complete", run.get("complete"))
+        if not window and (usage_ok or day == args.date):
             manifest = reports_root / "usage" / "manifests" / day / "summary.json"
             if manifest.exists():
                 window = json.loads(manifest.read_text(encoding="utf-8")).get("window")
@@ -2850,7 +2852,7 @@ def scan_command(args: argparse.Namespace) -> tuple[dict[str, Any], int]:
                     name: result.get("exit_code") for name, result in command_results.items()
                 },
             }
-            if complete and summaries["usage"].get("window"):
+            if components["usage"]["complete"] and summaries["usage"].get("window"):
                 run_record["successful_usage_window"] = summaries["usage"]["window"]
             existing_run = next(
                 (item for item in state["runs"] if item.get("date") == args.date), None

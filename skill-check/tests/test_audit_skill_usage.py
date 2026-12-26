@@ -309,6 +309,34 @@ class AuditSkillUsageTests(unittest.TestCase):
         self.assertEqual(beta["claude_requests"], 1)
         self.assertEqual(summary["claude_startup_candidate_loads"], {"alpha-skill": 1})
 
+    def test_exec_reads_need_matching_successful_output(self) -> None:
+        rows = [{"type": "session_meta", "payload": {"id": "nested"}}]
+        header = "---\r\r\nname: alpha-skill\r\r\ndescription: read test\r\r\n---\n# Alpha"
+        for i, (status, output, result_id) in enumerate([
+            ("completed", header, "0"), ("completed", "", "1"),
+            ("completed", header.replace("alpha-skill", "other"), "2"),
+            ("failed", header, "3"), ("completed", header, "missing"),
+            ("completed", header.split("#")[0], "5"),
+            ("completed", json.dumps({"exit_code": 0, "output": header}), "6"),
+            ("completed", json.dumps({"exit_code": 1, "output": header}), "7"),
+        ]):
+            for payload in [
+                {"type": "custom_tool_call", "name": "exec", "call_id": str(i),
+                 "turn_id": str(i), "status": "completed",
+                 "input": "Get-Content skills-a/alpha-skill/SKILL.md"},
+                {"type": "custom_tool_call_output", "call_id": result_id, "output": [
+                    {"type": "input_text", "text": f"Script {status}\nWall time 1s\nOutput:\n"},
+                    {"type": "input_text", "text": output}]}]:
+                rows.append({"type": "response_item", "timestamp": "2026-01-01T00:01:00Z",
+                             "payload": payload})
+        self.write_jsonl(self.codex / "sample.jsonl", rows)
+        self.write_jsonl(self.claude / "sample.jsonl", [])
+        self.write_jsonl(self.telemetry / "sample.jsonl", [])
+        events = self.run_audit()["usage_evidence"]["alpha-skill"]
+        self.assertEqual(len(events), 2)
+        self.assertEqual({e["source"]["line"] for e in events}, {3, 15})
+        self.assertTrue(all(e["evidence_kinds"] == ["observed_skill_read"] for e in events))
+
     def test_codex_deduplicates_explicit_and_observed_read_within_turn(self) -> None:
         self.write_jsonl(
             self.codex / "sample.jsonl",

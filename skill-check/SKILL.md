@@ -132,7 +132,7 @@ python scripts/audit_skill_usage.py --reports-root <reports-root> --date <YYYY-M
   `parentUuid` 关联到用户请求的事件计为实际调用；无法关联的事件只报警，不计数。
 - Claude `tengu_skill_loaded` 只是启动时候选加载，绝不计为使用。
 - Codex 统计真实用户记录里的 `$skill-name`、`/skill-name`、技能 `SKILL.md` 链接，以及能映射到
-  `turn_id`、执行成功且读取已知 `SKILL.md` 的命令；显式点名和读取证据在同一请求内合并。
+  `turn_id`、执行成功且读取已知 `SKILL.md` 的命令。`functions.exec` 还要按调用编号匹配成功回执，核对返回的技能入口与读取路径。显式点名和读取证据在同一请求内合并。
 - Antigravity（`host="agy"`）优先读取完整日志 `transcript_full.jsonl`，缺失时回退读 `transcript.jsonl` 并解码二次 JSON 字符串化的工具参数；剥离 `<t3_code_instructions>` 等宿主包装，仅配对 `status == "DONE"` 的 `PLANNER_RESPONSE` 与紧随其后且非报错的 `GENERIC` 回执，统计显式点名与成功读取已知 `SKILL.md` 的工具调用。缺失完整日志且 `USER_INPUT.content` 被截断时记入 `warnings.truncated_user_record_count` 并阻断完整周次；无 `USER_EXPLICIT` 的子代理会话不生成漏用候选但保留真实技能读取证据。默认扫描同时按 `agy 1.5.20` 约 `33.4 KB` 预算输出脱敏的估算截断风险名单（明确标为估算值）。
 - Codex 的附件/批注宿主包装只扫描 `My request` 中的实际请求文本；子代理生成的任务提示不生成漏用候选，
   但子代理实际读取到的技能仍保留为使用证据。

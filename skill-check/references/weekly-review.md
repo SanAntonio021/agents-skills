@@ -58,7 +58,7 @@ python scripts/run_weekly_skill_review.py scan `
 `$skill-name`、`/skill-name` 或 Skill 链接文本。技能调用或读取证据无法关联到用户请求时也会让本周
 证据不完整，避免把不可去重的事件冒充请求次数。
 
-每次 `scan` 从上次成功统计的截止时刻（含）数到本轮采集时刻（不含）。同一报告日期重跑沿用首次区间，失败后下轮从上次成功处接续。首次没有历史记录时回看七天。使用计数
+每次 `scan` 从上次成功统计的截止时刻（含）数到本轮采集时刻（不含）。同一报告日期重跑沿用首次区间。使用统计成功就保存截止时间，其他检查失败不影响下次统计起点。使用统计失败不推进截止时间，连续未使用周数仍只计完整周。首次没有历史记录时回看七天。使用计数
 按 `(host, request_id, skill)` 去重，Codex、Claude、Antigravity 分列并提供合计。稳定离线页面写入
 `<reports-root>/usage/dashboard/index.html`，每周聚合快照写入
 `<reports-root>/usage/dashboard/data/<date>.json`；页面内嵌最近 12 周快照，不启动服务、不访问网络，

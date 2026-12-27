@@ -15,6 +15,8 @@ from institutional_access.cli import (
     reconcile_created_tab,
     session_summary,
     continue_browser_access,
+    handoff,
+    build_parser,
 )
 from institutional_access.providers import IEEE
 from institutional_access.session_store import FileSessionStore
@@ -262,7 +264,7 @@ class CliStateTests(unittest.TestCase):
             self.assertEqual(result["stage"], "user_login_required")
             self.assertEqual(client.handoff_calls, [])
 
-    def test_only_strong_authentication_enters_real_handoff(self):
+    def test_strong_authentication_enters_real_handoff_automatically(self):
         with tempfile.TemporaryDirectory() as root:
             store = FileSessionStore(Path(root))
             session = self.session()
@@ -295,6 +297,62 @@ class CliStateTests(unittest.TestCase):
             self.assertTrue(result["browser_interaction_required"])
             self.assertEqual(client.handoff_calls, [])
             self.assertEqual(client._task, "active")
+
+    def test_explicit_ordinary_login_handoff_preserves_session_and_failure(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as root:
+            store = FileSessionStore(Path(root))
+            session = self.session()
+            session['failure_code'] = 'auth_required'
+            store.write('test', session)
+            client = _FakeClient(url='https://idp.example.edu/login')
+            with patch('institutional_access.cli.get_session_store', return_value=store), patch(
+                'institutional_access.cli.browser_for_session', return_value=client
+            ):
+                first = handoff(SimpleNamespace(session='test'))
+                second = handoff(SimpleNamespace(session='test'))
+            self.assertEqual(client.handoff_calls, ['target'])
+            self.assertEqual(client.page_reads, 0)
+            self.assertEqual(client._task, 'handoff')
+            self.assertTrue(first['user_action_required'])
+            self.assertFalse(first['browser_interaction_required'])
+            self.assertEqual(first['failure_code'], 'auth_required')
+            self.assertEqual(second['stage'], 'user_login_required')
+            self.assertEqual(store.read('test')['taskToken'], session['taskToken'])
+            self.assertNotIn(session['taskToken'], json.dumps(first))
+            self.assertIs(build_parser().parse_args(['handoff', '--session', 'test']).handler, handoff)
+
+    def test_explicit_handoff_unknown_result_checks_task_without_reading_page(self):
+        from types import SimpleNamespace
+        class UnknownClient(_FakeClient):
+            def handoff(self, target_id):
+                super().handoff(target_id)
+                raise BrowserError('UNKNOWN_RESULT', 'activation timed out')
+        with tempfile.TemporaryDirectory() as root:
+            store = FileSessionStore(Path(root))
+            store.write('test', self.session())
+            client = UnknownClient()
+            with patch('institutional_access.cli.get_session_store', return_value=store), patch(
+                'institutional_access.cli.browser_for_session', return_value=client
+            ):
+                result = handoff(SimpleNamespace(session='test'))
+            self.assertTrue(result['user_action_required'])
+            self.assertEqual(client.page_reads, 0)
+            self.assertTrue(result['activation_unknown'])
+
+    def test_explicit_handoff_can_select_the_verified_login_popup(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as root:
+            store = FileSessionStore(Path(root))
+            store.write('test', self.session())
+            client = _FakeClient()
+            with patch('institutional_access.cli.get_session_store', return_value=store), patch(
+                'institutional_access.cli.browser_for_session', return_value=client
+            ):
+                handoff(SimpleNamespace(session='test', target_id='verified-login-popup'))
+            self.assertEqual(client.handoff_calls, ['verified-login-popup'])
+            self.assertEqual(store.read('test')['targetId'], 'verified-login-popup')
+            self.assertEqual(client.page_reads, 0)
 
     def test_status_summary_excludes_task_secrets_and_query_parameters(self):
         session = self.session()

@@ -93,13 +93,13 @@ Body 为 `{}`。只有 `handoff` task 可以恢复，且至少一个自建或已
 
 `complete` 只允许在 `active` 状态调用。处于 `handoff` 时必须先 `resume`；不能用 `complete` 绕过 handoff 的页面禁读屏障。
 
-没有常驻进程或 REPL 内存的终端调用方跨命令或跨轮执行 `handoff -> resume` 时，可将 `{taskId, taskToken, targetId}` 暂存在系统 `TEMP` 下本任务独立、仅当前用户可读写的临时 JSON 文件中，并在后续调用时读取。该文件不得放入仓库或共享目录，令牌不得出现在 stdout、stderr、URL、日志、错误信息或交付文字中。任务 `complete` 或终止后立即删除文件并确认文件已消失，详见[登录与用户接管](cdp-lifecycle.md#登录与用户接管)。
+没有常驻进程或 REPL 内存的终端调用方跨命令或跨轮执行 `handoff -> resume` 时，可将 `{taskId, taskToken, targetId}` 暂存在系统 `TEMP` 下本任务独立、仅当前用户可读写的临时 JSON 文件中，并在后续调用时读取。该文件不得放入仓库或共享目录，令牌不得出现在 stdout、stderr、URL、日志、错误信息或交付文字中。任务确认 `complete`、取消或过期且旧状态不再需要后删除文件并确认文件已消失；等待用户或子任务本轮结束不算业务终止，详见[登录与用户接管](cdp-lifecycle.md#登录与用户接管)。
 
 如果关闭或释放 tab 的 CDP 命令超时，task 仍进入终态 `completed`，请求返回 `504 UNKNOWN_RESULT`，同一幂等 key 重放仍返回同一结果。Proxy 会移除所有剩余归属；对应 tab 可能因晚到关闭结果而关闭，也可能作为用户 tab 保留，调用方不得假设其最终开关状态。
 
 `DELETE /v2/tasks/{taskId}` 等价于 `complete` 的 `keep:false`。
 
-状态机为 `active -> handoff -> active -> completed`，另有终态 `expired`。active 30 分钟无操作、handoff 30 分钟未恢复都会过期并把尚存 tab 释放给用户。终态幂等记录默认保留 5 分钟。
+状态机为 `active -> handoff -> active -> completed`，另有终态 `expired`。active 30 分钟无操作、handoff 30 分钟未恢复都会过期并把尚存 tab 释放给用户。终态幂等记录默认保留 5 分钟。30 分钟是控制权时限，页面不会因此关闭；稍后回复仍可用同一 Edge 的新任务页复用登录态。原 task 已过期或记录已回收时不反复 `resume`，按[登录与用户接管](cdp-lifecycle.md#登录与用户接管)恢复业务进度，不认领遗留用户页。
 
 ## Tab
 
@@ -210,7 +210,7 @@ Body 为 `{}`。只有 `handoff` task 可以恢复，且至少一个自建或已
 
 - 常规登录自动填充与提交归 Broker；业务客户端只消费状态，不另写登录脚本。
 - `interactionRequired:true` 不等于人工接管：图形/滑块验证由 `web-access` 页面动作、邮箱验证码由获授权邮件工具按实际能力处理，不承诺全部自动成功。
-- 真正短信、动态口令、刷脸或系统级验证才进入 `handoffRequired` 流程；工具限制、账号歧义或能力缺口另行说明，不伪报强验证。handoff 期间禁读、禁截图、禁修改，resume 后回读。
+- `handoffRequired` 是 Broker 对短信、动态口令、刷脸或系统级验证等页面的判断，不是调用 `/handoff` 的唯一条件。常规登录经允许的自动尝试和安全录入仍失败时，调用方也应主动交接实际登录页并等待用户；保留原 failureCode，不伪报强验证。宿主明确拒绝或站点权限拒绝另行处理，不绕过。handoff 期间禁读、禁截图、禁修改，resume 后回读。
 - 发送消息、提交申请、扩大权限或付款不是常规登录，须核对明确目标与授权。
 
 此处规定接口行为；源码存在、能力声明、独立行为验收和真实站点验收应分别核对，不能互相替代。

@@ -12,7 +12,7 @@ const PUBLIC_STATUSES = new Set(['not_configured', 'account_not_configured', 'ac
 
 export function credentialStoreInfo() {
   return { store: process.platform === 'win32' ? 'windows-credential-manager' : 'unavailable',
-    key: 'origin+account', enrollment: 'scripts/login-credential.ps1 -Action Add' };
+    key: 'origin+account', enrollment: 'scripts/login-credential.ps1 -Action Prompt' };
 }
 
 export async function readLoginCredential(origin, account = null) {

@@ -8,6 +8,8 @@
 
   User actions (run in your own PowerShell window):
     Add     -Origin https://idp.example.edu -Account <id>  # password typed in a secure prompt
+    Prompt  -Origin <origin> [-Account <id>]              # assistant opens a native local dialog
+    Import  -Origin <origin> -AccountFile <file> -PasswordFile <file> # private one-use input
     Check   -Origin <origin> [-Account <id>]               # reports presence only
     List    [-Origin <origin>]                             # masked accounts only
     Remove  -Origin <origin> -Account <id>
@@ -20,10 +22,12 @@
 [CmdletBinding()]
 param(
   [Parameter(Mandatory = $true)]
-  [ValidateSet('Add', 'Check', 'List', 'Remove', 'SelfTest', 'BrokerRead')]
+  [ValidateSet('Add', 'Prompt', 'Import', 'Check', 'List', 'Remove', 'SelfTest', 'BrokerRead')]
   [string]$Action,
   [string]$Origin,
-  [string]$Account
+  [string]$Account,
+  [string]$AccountFile,
+  [string]$PasswordFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -34,8 +38,54 @@ if (-not ('WebAccessCredentialStore' -as [type])) {
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Security;
+using System.Text;
 
 public static class WebAccessCredentialStore {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+  private struct CREDUI_INFO {
+    public int cbSize;
+    public IntPtr hwndParent;
+    public string pszMessageText;
+    public string pszCaptionText;
+    public IntPtr hbmBanner;
+  }
+
+  [DllImport("credui.dll", EntryPoint = "CredUIPromptForCredentialsW", CharSet = CharSet.Unicode)]
+  private static extern int PromptForCredentials(ref CREDUI_INFO info, string target,
+    IntPtr reserved, int error, StringBuilder user, int userMax,
+    StringBuilder password, int passwordMax, [MarshalAs(UnmanagedType.Bool)] ref bool save,
+    UInt32 flags);
+
+  public static SecureString Prompt(string origin, ref string user) {
+    CREDUI_INFO info = new CREDUI_INFO();
+    info.cbSize = Marshal.SizeOf(typeof(CREDUI_INFO));
+    info.pszCaptionText = "web-access";
+    info.pszMessageText = "Save the login for " + origin +
+      " in Windows Credential Manager on this computer only.";
+    StringBuilder name = new StringBuilder(user ?? "", 514);
+    StringBuilder password = new StringBuilder(256);
+    bool save = false;
+    try {
+      // GENERIC_CREDENTIALS | ALWAYS_SHOW_UI | DO_NOT_PERSIST.
+      // Persistence happens only after the caller validates the returned account.
+      int result = PromptForCredentials(ref info, origin, IntPtr.Zero, 0,
+        name, name.Capacity, password, password.Capacity, ref save, 0x40082);
+      if (result == 1223) return null;
+      if (result != 0) throw new System.ComponentModel.Win32Exception(result);
+      user = name.ToString();
+      SecureString secret = new SecureString();
+      for (int i = 0; i < password.Length; i++) secret.AppendChar(password[i]);
+      secret.MakeReadOnly();
+      return secret;
+    } finally {
+      for (int i = 0; i < password.Length; i++) password[i] = '\0';
+      password.Clear();
+      for (int i = 0; i < name.Length; i++) name[i] = '\0';
+      name.Clear();
+    }
+  }
+
   [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
   private struct CREDENTIAL {
     public UInt32 Flags;
@@ -213,6 +263,54 @@ function Write-BrokerResult($Value) {  [Console]::Out.WriteLine(($Value | Conver
 }
 
 switch ($Action) {
+  'Prompt' {
+    $normalized = ConvertTo-LoginOrigin $Origin
+    $user = if ($Account) { Assert-Account $Account } else { '' }
+    $secret = [WebAccessCredentialStore]::Prompt($normalized, [ref]$user)
+    if ($null -eq $secret) { Write-Output 'Cancelled; nothing was saved.'; exit 2 }
+    try {
+      $user = Assert-Account $user
+      if ($Account -and $user -ne $Account.Trim()) { throw 'The selected account changed; nothing was saved.' }
+      Write-SecureStringCredential $normalized $user $secret
+    } finally { $secret.Dispose() }
+    Write-Output ("Saved: {0} account {1}. The password is not displayed." -f $normalized, (Format-MaskedAccount $user))
+  }
+  'Import' {
+    $normalized = ConvertTo-LoginOrigin $Origin
+    if (-not $AccountFile -or -not $PasswordFile) { throw 'Both private input files are required.' }
+    $files = @($AccountFile, $PasswordFile)
+    foreach ($file in $files) {
+      $item = Get-Item -LiteralPath $file -ErrorAction Stop
+      if ($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Private input must be a regular file.'
+      }
+    }
+    if ([IO.Path]::GetFullPath($AccountFile) -eq [IO.Path]::GetFullPath($PasswordFile)) {
+      throw 'Account and password must use separate private files.'
+    }
+    $secret = New-Object Security.SecureString
+    $chars = $null
+    try {
+      $user = Assert-Account ([IO.File]::ReadAllText($AccountFile, [Text.Encoding]::UTF8))
+      # Read chars directly, preserving whitespace in passwords and avoiding output.
+      $reader = New-Object IO.StreamReader($PasswordFile, [Text.Encoding]::UTF8, $true)
+      try {
+        $chars = New-Object char[] 1024
+        while (($count = $reader.Read($chars, 0, $chars.Length)) -gt 0) {
+          for ($i = 0; $i -lt $count; $i++) { $secret.AppendChar($chars[$i]) }
+          [Array]::Clear($chars, 0, $chars.Length)
+        }
+      } finally { $reader.Dispose() }
+      Write-SecureStringCredential $normalized $user $secret
+    } catch {
+      throw 'Private input could not be saved; no secret details are displayed.'
+    } finally {
+      if ($chars) { [Array]::Clear($chars, 0, $chars.Length) }
+      $secret.Dispose()
+      foreach ($file in $files) { Remove-Item -LiteralPath $file -ErrorAction Stop }
+    }
+    Write-Output ("Saved: {0} account {1}. Private input files were removed." -f $normalized, (Format-MaskedAccount $user))
+  }
   'Add' {
     $normalized = ConvertTo-LoginOrigin $Origin
     $user = Assert-Account $Account

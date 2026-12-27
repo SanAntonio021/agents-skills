@@ -58,6 +58,8 @@ $skillRoot = '<已解析的 paper-download 技能目录>'
 $ia = Join-Path $skillRoot 'scripts/institutional_access/run.ps1'
 & $ia acquire --session <唯一任务名> --url <文章页> --doi <DOI> --output <新PDF路径>
 & $ia status --session <唯一任务名>
+# 自动登录走不通且已核实实际登录页时，交给用户并等待回复
+& $ia handoff --session <唯一任务名>
 & $ia resume --session <唯一任务名> --doi <DOI> --output <新PDF路径>
 & $ia finalize --session <唯一任务名> --request <已核实归档请求.json>
 # 助手交接 key 时附 --parent-key-source assistant；版本明确时附 --required-version official 等
@@ -69,10 +71,11 @@ python (Join-Path $skillRoot 'scripts/zotero_archive.py') --request <已核实�
 - 前检要求 `ready:true`、请求的模式与 Edge 身份一致、控制探针通过；`proxy_version_mismatch`、`control_probe_failed`、`task_capacity_reached` 等保留原状态，不改写成学校未登录或无订阅。
 - 访问状态通过 `POST /v2/tabs/{targetId}/access` 取得脱敏 `state`、`failureCode`、`handoffRequired`、`interactionRequired`。先核对 Broker 能力；缺接口是环境/版本缺口，不在本模块重建登录、验证码或 CDP 执行路径。
 - 常规登录由 Broker 完成：浏览器已自动填充时直接提交；同站点保存多个账号、只弹原生下拉框时，用用户录入的本机凭据在后台标签提交。`credentialStatus` 为 `not_configured`、`account_ambiguous` 时，请用户按 `web-access` 说明一次性录入或指定账号，不等于学校无订阅。机构模块调用 `/access` 时带 `maxSteps`，由 Broker 一次走完 CARSI/Shibboleth 使用条款声明页、属性释放同意页和密码页；同意页只请求身份类别、所属机构或匿名标识且服务方在名单内时后台同意，返回 `attribute_consent_required`（个人属性、名单外服务方或解析不出属性）时交给用户在页面上决定。图形/滑块验证由 `web-access` 页面动作、邮箱验证码由获授权邮件工具按实际能力处理。`interactionRequired` 或兼容状态 `user_login_required`、`publisher_verification` 不自动等于人工接管，也不保证脚本能解决所有验证。
-- 真正短信、动态口令、刷脸或系统级验证才根据 `handoffRequired` 保留现场交还用户。handoff 期间禁读、禁截图、禁修改；用户完成后调用 `resume` 回读同一任务，不能把回复当作登录、权限或 PDF 成功证据。工具限制、账号歧义或能力不足单独报告，不冒充强验证；发送消息、申请权限或付款不属于常规登录授权。
+- 先沿出版社正常机构入口进入真正登录页，由 `web-access` 复用 Edge 自动填充、本机凭据或安全录入完成登录。普通机构登录经自动尝试仍失败或需用户验证时，即使 `handoffRequired:false` 也按 `web-access` 主动交接准确登录页，保留在日常 Edge 并说明要做什么，等待回复。handoff 期间禁读、禁截图、禁修改、禁关闭；不调用 `complete` 或删除会话。用户完成后调用 `resume` 核实实际状态，不能把回复当作登录、权限或 PDF 成功证据。工具限制、账号歧义或能力不足单独报告，不冒充强验证；发送消息、申请权限或付款不属于常规登录授权。
 - PDF 统一调用 `POST /v2/tabs/{targetId}/download`，提供准确 `url`、有限 `timeoutMs` 和 `maxBytes`，仅允许同源或已确认的出版社 PDF 主机。复核完整二进制、解码后的最终 URL、长度与 SHA-256，再进行身份/版本检查；不保留页内 fetch/Base64 分块或另一套 CDP 下载实现。
 - `access_unavailable` 需结合实际页面判断；只有确认当前机构登录有效且存在相应权限拒绝证据，才报告订阅不足。401/403/429/418、挑战和控制失败分别记录，不靠重复登录、改代理、Cookie 或端点绕过。返回 `institutional_access` 但无 PDF 时保留同一任务，报告入口缺口。
 - 下载成功仍需按本技能主流程核对文件、DOI、版本、Zotero 附件和回读。正常下载到归档使用 `finalize`，其内部在 Zotero 保存验收后调用 `complete`；会话处于 handoff 时不能直接关闭。
+- “需要登录时停下”默认是保留登录页等待用户，不算取消或下载失败；只有明确禁止登录时不发起登录。超过 30 分钟按 `web-access` 新建任务页复用登录态，沿用原 DOI、文章地址、目标版本、输出位置和已核实进度，不重新检索或查重。机构 CLI 先用原会话 `status/resume`；确认过期或会话已回收后，用新会话名重新 `acquire` 同一文章，保留旧页，不打开凭据会话文件。子任务先报告“等待用户登录”及非秘密会话名，由主对话通知用户、收到回复后续做原子任务，不以本轮结束清理现场。
 - 已确认本次不再重试的活动任务也应在用户结束该分支后调用 `complete`。handoff 中的任务不能绕过恢复屏障强制关闭；若用户明确取消，保留给用户关闭，或等待任务到期释放。
 
 ## PDF 身份与版本核验

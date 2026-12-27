@@ -223,14 +223,17 @@ def set_handoff(
     instruction: str,
 ) -> dict[str, Any]:
     state = task_state(client)
+    activation_unknown = bool(session.get("activation_unknown"))
     if state == "active":
         try:
             client.handoff(session["targetId"])
+            activation_unknown = False
         except BrowserError as error:
             if error.code != "UNKNOWN_RESULT":
                 raise
             if task_state(client) != "handoff":
                 raise
+            activation_unknown = True
     elif state == "handoff":
         pass
     elif state in {"completed", "expired"}:
@@ -242,6 +245,7 @@ def set_handoff(
         stage,
         reason=reason,
         instruction=instruction,
+        activation_unknown=activation_unknown,
     )
 
 
@@ -689,6 +693,26 @@ def status(args: argparse.Namespace) -> dict[str, Any]:
     return result
 
 
+def handoff(args: argparse.Namespace) -> dict[str, Any]:
+    """Hand the existing task to the user after automatic login is exhausted."""
+    store = get_session_store()
+    session = load_session(store, args.session)
+    client = browser_for_session(session)
+    target_id = getattr(args, "target_id", None)
+    if target_id:
+        # The Broker validates ownership before handing off this exact login tab.
+        session["targetId"] = target_id
+    # The caller has already verified the real login page through web-access.
+    # No page read or secret leaves this command, including repeated handoffs.
+    session["userHandoffRequired"] = True
+    session["browserInteraction"] = False
+    return set_handoff(
+        store, session, client, stage="user_login_required",
+        reason="automatic_login_unresolved",
+        instruction="请在保留的登录页面完成登录，随后回复以继续原下载任务。",
+    )
+
+
 def complete(args: argparse.Namespace, *, retain_session: bool = False) -> dict[str, Any]:
     store = get_session_store()
     session = load_session(store, args.session)
@@ -748,6 +772,11 @@ def build_parser() -> argparse.ArgumentParser:
     status_parser = subparsers.add_parser("status")
     status_parser.add_argument("--session", required=True)
     status_parser.set_defaults(handler=status)
+
+    handoff_parser = subparsers.add_parser("handoff")
+    handoff_parser.add_argument("--session", required=True)
+    handoff_parser.add_argument("--target-id", help="verified login tab in this session's Broker task")
+    handoff_parser.set_defaults(handler=handoff)
     complete_parser = subparsers.add_parser("complete")
     complete_parser.add_argument("--session", required=True)
     complete_parser.set_defaults(handler=complete)

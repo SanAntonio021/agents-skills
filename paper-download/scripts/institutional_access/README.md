@@ -3,7 +3,8 @@
 This optional module supports IEEE Xplore and Optica Publishing Group article
 pages on Windows. `web-access` is the only browser execution layer; this module
 handles publication identification, PDF identity/version validation and the
-compatible `acquire`, `status`, `resume` and `complete` CLI workflow. `finalize`
+compatible `acquire`, `status`, `resume` and `complete` CLI workflow, plus an
+explicit `handoff --session` command for an unresolved ordinary login. `finalize`
 archives through the sibling `zotero-workspace-library` and closes the task only after
 library readback passes.
 
@@ -120,11 +121,19 @@ with a consent-specific instruction.
 `web-access` handles graphical/slider challenges through page actions and email
 codes through an authorized mail tool; availability and success must be checked,
 not promised. `interactionRequired` does not by itself require user handoff.
+After the permitted automatic login attempt, unresolved ordinary institutional
+login also requires preserving and handing off the real login page, even when
+`handoffRequired` is false. Do not complete or clear the session while waiting.
 Actual SMS, dynamic-token, face or system-level verification requires handoff;
 a tool restriction or unresolved capability gap must be reported separately.
 While handed off, do not read or modify the page. After the user completes the
 required step, `resume` re-observes the same task and verifies actual access;
-the user's statement alone is not evidence of a valid PDF.
+the user's statement alone is not evidence of a valid PDF. After the 30-minute
+control timeout, pages remain open. Check the old task first. If expiry or task
+collection is confirmed, acquire the same article with a new session name in the
+same Edge mode, preserving the original DOI, version and completed checks.
+Never reclaim the released login tab. For delegated work, notify the parent
+that user login is pending and let it resume the original child after a reply.
 
 Preserve existing CLI statuses and add a specific failure code without replacing
 them. Browser/control failure, site authentication or challenge, institutional

@@ -171,19 +171,109 @@ def _require_unique_powerpoint_process(process: Any) -> None:
         raise OwnershipFailure("task-created PowerPoint is not the sole live PowerPoint process")
 
 
+def _is_microsoft_office_binary(executable: Path) -> bool:
+    import win32api
+
+    translations = win32api.GetFileVersionInfo(str(executable), r"\VarFileInfo\Translation")
+    companies = [
+        win32api.GetFileVersionInfo(
+            str(executable),
+            rf"\StringFileInfo\{lang:04x}{page:04x}\CompanyName",
+        )
+        for lang, page in translations
+    ]
+    return "Microsoft Corporation" in companies
+
+
+def _optional_str_attr(application: Any, name: str) -> str | None:
+    try:
+        value = getattr(application, name, None)
+    except Exception:
+        return None
+    if isinstance(value, str):
+        stripped = value.strip()
+        return stripped or None
+    return None
+
+
+_NON_MICROSOFT_SERVER_MARKERS = ("wps", "kingsoft", "libreoffice", "openoffice")
+
+
+def _verify_powerpoint_identity(
+    application: Any,
+    metadata: dict[str, Any],
+    *,
+    require_installed_binary: bool,
+) -> None:
+    """Refuse to treat WPS/Kingsoft or other third-party COM servers as PowerPoint."""
+
+    app_name = _optional_str_attr(application, "Name")
+    app_path = _optional_str_attr(application, "Path")
+    if app_name:
+        metadata["application_name"] = app_name
+    if app_path:
+        metadata["application_path"] = app_path
+
+    name_lower = (app_name or "").lower()
+    path_lower = (app_path or "").replace("\\", "/").lower()
+    hijack_hint = (
+        "Re-run with --powerpoint-exe pointing to a verified Microsoft POWERPNT.EXE."
+    )
+    if any(marker in name_lower for marker in _NON_MICROSOFT_SERVER_MARKERS) or any(
+        marker in path_lower for marker in _NON_MICROSOFT_SERVER_MARKERS
+    ):
+        raise OwnershipFailure(
+            "PowerPoint.Application resolved to a non-Microsoft Office server "
+            f"(name={app_name!r}, path={app_path!r}); refusing to accept it as "
+            f"Microsoft PowerPoint. {hijack_hint}"
+        )
+    if app_name and "microsoft" not in name_lower and "powerpoint" not in name_lower:
+        raise OwnershipFailure(
+            f"PowerPoint.Application resolved to unexpected server {app_name!r}; "
+            f"cannot verify Microsoft PowerPoint identity. {hijack_hint}"
+        )
+
+    if require_installed_binary:
+        if not app_path:
+            raise OwnershipFailure(
+                "PowerPoint.Application did not report application.Path; cannot verify "
+                f"Microsoft PowerPoint identity. {hijack_hint}"
+            )
+        candidate = Path(app_path) / "POWERPNT.EXE"
+        if not candidate.is_file():
+            raise OwnershipFailure(
+                f"PowerPoint.Application Path ({app_path}) does not contain POWERPNT.EXE "
+                f"(possible third-party COM hijacking). {hijack_hint}"
+            )
+        try:
+            is_microsoft = _is_microsoft_office_binary(candidate)
+        except Exception as exc:
+            raise OwnershipFailure(
+                f"unable to verify Microsoft version metadata for {candidate}: "
+                f"{_exception_text(exc)}. {hijack_hint}"
+            ) from exc
+        if not is_microsoft:
+            raise OwnershipFailure(
+                f"PowerPoint.Application executable ({candidate}) does not identify "
+                f"Microsoft Office. {hijack_hint}"
+            )
+    elif app_path and Path(app_path).is_dir():
+        candidate = Path(app_path) / "POWERPNT.EXE"
+        if not candidate.is_file():
+            raise OwnershipFailure(
+                f"PowerPoint.Application Path ({app_path}) does not contain POWERPNT.EXE "
+                f"(possible third-party COM hijacking). {hijack_hint}"
+            )
+
+
 def launch_microsoft_powerpoint(executable: Path) -> tuple[Any, Any]:
     """Explicitly launch Microsoft Office and bind its COM object to that PID."""
-    import win32api
     from win32com.client import GetActiveObject
 
     executable = executable.resolve(strict=True)
     if executable.name.lower() != "powerpnt.exe":
         raise OwnershipFailure("expected an explicit POWERPNT.EXE path")
-    translations = win32api.GetFileVersionInfo(str(executable), r"\VarFileInfo\Translation")
-    companies = [win32api.GetFileVersionInfo(str(executable),
-                 rf"\StringFileInfo\{lang:04x}{page:04x}\CompanyName")
-                 for lang, page in translations]
-    if "Microsoft Corporation" not in companies:
+    if not _is_microsoft_office_binary(executable):
         raise OwnershipFailure("explicit executable does not identify Microsoft Office")
     if process_present("POWERPNT.EXE"):
         raise OwnershipFailure("PowerPoint appeared before explicit launch")
@@ -192,7 +282,7 @@ def launch_microsoft_powerpoint(executable: Path) -> tuple[Any, Any]:
     startup.wShowWindow = 0
     process = subprocess.Popen([str(executable), "/AUTOMATION"], startupinfo=startup,
                                creationflags=subprocess.CREATE_NO_WINDOW)
-    deadline = time.monotonic() + 15
+    deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         if process.poll() is not None:
             raise OwnershipFailure(f"task-created PowerPoint {process.pid} exited before binding")
@@ -361,6 +451,7 @@ def owned_application(
     dispatch_ex: Callable[[str], Any] | None = None,
     com_runtime: Any | None = None,
     powerpoint_executable: Path | None = None,
+    lifecycle_out: dict[str, Any] | None = None,
 ) -> Iterator[tuple[Any, OwnedApplication]]:
     """Create one isolated COM instance and fail closed on cleanup ambiguity."""
 
@@ -391,6 +482,12 @@ def owned_application(
         owner.exclusive_at_start = True
 
         if spec["progid"] == "PowerPoint.Application":
+            if powerpoint_executable is None:
+                _verify_powerpoint_identity(
+                    application,
+                    owner.metadata,
+                    require_installed_binary=(dispatch_ex is None),
+                )
             # A new PowerPoint DispatchEx instance is already hidden.  Native
             # PowerPoint rejects assigning Visible=False even in that state.
             _require_hidden(application)
@@ -418,6 +515,9 @@ def owned_application(
                         raise
                     _add_note(operation_error, f"Office COM cleanup also failed: {_exception_text(cleanup_error)}")
         finally:
+            if lifecycle_out is not None and owner is not None:
+                lifecycle_out.clear()
+                lifecycle_out.update(owner.metadata)
             try:
                 runtime.CoUninitialize()
             except Exception as cleanup_error:
@@ -456,11 +556,23 @@ def _verify_files(directory: Path, pattern: str, expected: int) -> list[Path]:
     return files
 
 
-def _open_pptx(application: Any, path: Path) -> Any:
+def _open_pptx(application: Any, path: Path) -> tuple[Any, str]:
+    presentations = application.Presentations
+    open_no_repair = getattr(presentations, "Open2007", None)
     try:
-        return application.Presentations.Open(str(path), True, False, False)
+        if callable(open_no_repair):
+            # Open2007(FileName, ReadOnly=msoTrue, Untitled=msoFalse,
+            #          WithWindow=msoFalse, OpenAndRepair=msoFalse)
+            presentation = open_no_repair(str(path), -1, 0, 0, 0)
+            open_method = "Open2007(OpenAndRepair=False)"
+        else:
+            presentation = presentations.Open(str(path), True, False, False)
+            open_method = "Open"
     except Exception as exc:
         raise StageFailure("FAIL_OPEN", "open", f"PowerPoint could not open isolated copy: {_exception_text(exc)}") from exc
+    if presentation is None:
+        raise StageFailure("FAIL_OPEN", "open", "PowerPoint returned no presentation for isolated copy")
+    return presentation, open_method
 
 
 def _open_docx(application: Any, path: Path) -> Any:
@@ -610,7 +722,7 @@ def _check_pptx(
     require_render: bool,
     render_slides: Sequence[int] | None = None,
 ) -> dict[str, Any]:
-    presentation = _open_pptx(application, isolated)
+    presentation, open_method = _open_pptx(application, isolated)
     primary_error: BaseException | None = None
     try:
         try:
@@ -619,7 +731,11 @@ def _check_pptx(
             raise StageFailure("FAIL_OPEN", "open", f"PowerPoint slide collection could not be read: {_exception_text(exc)}") from exc
         if slide_count < 1:
             raise StageFailure("FAIL_OPEN", "open", "PowerPoint opened the file but reported no slides")
-        result: dict[str, Any] = {"slides": slide_count, "native_open": True}
+        result: dict[str, Any] = {
+            "slides": slide_count,
+            "native_open": True,
+            "open_method": open_method,
+        }
         if require_render:
             selected: Sequence[int] | None = render_slides
             if selected is not None:
@@ -832,6 +948,7 @@ def check_file(
 
     workspace: Path | None = None
     _owner: OwnedApplication | None = None
+    lifecycle: dict[str, Any] = {}
     try:
         workspace = Path(tempfile.mkdtemp(prefix="office-native-gate-"))
         isolated = workspace / source.name
@@ -849,6 +966,7 @@ def check_file(
             dispatch_ex=dispatch_ex,
             com_runtime=com_runtime,
             powerpoint_executable=Path(powerpoint_executable) if powerpoint_executable is not None else None,
+            lifecycle_out=lifecycle,
         ) as (application, _owner):
             if format_name == "pptx":
                 details = _check_pptx(application, isolated, exports, require_render, render_slides)
@@ -885,6 +1003,8 @@ def check_file(
     finally:
         if _owner is not None:
             result["details"]["application_lifecycle"] = dict(_owner.metadata)
+        elif lifecycle:
+            result["details"]["application_lifecycle"] = dict(lifecycle)
         try:
             result["source_sha256_after"] = sha256(source)
         except OSError as exc:

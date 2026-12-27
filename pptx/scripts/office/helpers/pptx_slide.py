@@ -43,6 +43,12 @@ FATAL_SLIDE_ERRORS: tuple[tuple[re.Pattern[str], str], ...] = (
         re.compile(r"\}nvGrpSpPr': Missing child element"),
         "a <p:nvGrpSpPr> with no children",
     ),
+    (
+        re.compile(
+            r"\}(?:noFill|solidFill|gradFill|blipFill|pattFill|grpFill)': This element is not expected"
+        ),
+        "duplicate or out-of-order fill element in DrawingML properties",
+    ),
 )
 
 

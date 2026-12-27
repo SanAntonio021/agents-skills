@@ -134,6 +134,8 @@ class BaseSchemaValidator:
                 pending = []  
 
                 for elem in dom.getElementsByTagName("*"):
+                    if elem.namespaceURI == "http://schemas.openxmlformats.org/drawingml/2006/main":
+                        continue
                     local_name = elem.tagName.rsplit(":", 1)[-1]
                     if local_name in ("t", "delText", "instrText", "delInstrText"):
                         text = "".join(
@@ -714,10 +716,11 @@ class BaseSchemaValidator:
         if xml_file.suffix == ".rels":
             return self.schemas_dir / self.SCHEMA_MAPPINGS[".rels"]
 
-        if "charts/" in str(xml_file) and xml_file.name.startswith("chart"):
+        xml_posix = xml_file.as_posix()
+        if "charts/" in xml_posix and xml_file.name.startswith("chart"):
             return self.schemas_dir / self.SCHEMA_MAPPINGS["chart"]
 
-        if "theme/" in str(xml_file) and xml_file.name.startswith("theme"):
+        if "theme/" in xml_posix and xml_file.name.startswith("theme"):
             return self.schemas_dir / self.SCHEMA_MAPPINGS["theme"]
 
         if xml_file.parent.name in self.MAIN_CONTENT_FOLDERS:

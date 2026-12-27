@@ -159,9 +159,12 @@ The gate returns `PASS`, `FAIL_OPEN`, `FAIL_RENDER`, `APP_UNAVAILABLE`, `UNVERIF
 `UNSAFE_PROCESS`, and records the actual phase and exception. It refuses to run without
 `--allow-office-com`. If `POWERPNT.EXE` already exists, the PPTX gate does not call COM, returns
 `UNVERIFIED` in `preflight` with reason `powerpoint_already_running`, and its non-JSON output is
-exactly `请关闭 PowerPoint 后重试。` It never attaches to, closes, or kills that process. Otherwise
-it defaults to `DispatchEx` plus an isolated copy and checks the source SHA-256 before and after.
-When WPS or another installation interferes with that activation route, use the installed Microsoft
+exactly `请关闭 PowerPoint 后重试。` It never attaches to, closes, or kills that process. Otherwise it defaults to `DispatchEx` plus an isolated copy, verifies that `PowerPoint.Application`
+actually resolves to Microsoft PowerPoint (refusing WPS/Kingsoft or other third-party COM servers
+with `UNVERIFIED` instead of trusting their output), opens PPTX via `Presentations.Open2007(...,
+OpenAndRepair=False)` whenever available so corrupt OOXML fails closed as `FAIL_OPEN` instead of
+silently repairing, and checks the source SHA-256 before and after.
+When WPS or another installation hijacks default activation, use the installed Microsoft
 PowerPoint executable explicitly for the current PPTX check:
 
 ```powershell
@@ -306,7 +309,7 @@ When filling in a template:
 - **Template slots ≠ source items.** If the template shows 4 team members and you have 3, delete the 4th member's entire group (image + text boxes), not just its text — then check for orphaned visuals in QA.
 - One `<a:p>` per list item — never concatenate items into a single paragraph. Copy the sibling `<a:pPr>` to preserve spacing, and put `b="1"` on the `<a:rPr>` of titles, section headers, and inline labels (`Status:`, `Owner:`).
 - Let bullets inherit from the layout; only add `<a:buChar>`, `<a:buAutoNum>` (numbered), or `<a:buNone>` to override — never a literal `•` in the text.
-- Text with leading or trailing spaces needs `xml:space="preserve"` on its `<a:t>`.
+- Do **not** add `xml:space="preserve"` on DrawingML `<a:t>` (unlike Word `<w:t>`, ISO-29500 `dml-main.xsd` forbids it and PowerPoint preserves spaces in `<a:t>` natively).
 
 When copying slides between decks:
 
@@ -329,9 +332,11 @@ paragraph), replacing mixed runs and fields intentionally. Use it only when this
 matches the edit; for mixed-style local changes, retain the existing runs. Malformed duplicate
 format nodes raise `UnsafeTextStructureError` without changing the target.
 
-The PPTX validator checks duplicate DrawingML text-format properties separately from XSD and
-original-template comparisons. A duplicate-format failure must identify the part and node and
-must block delivery even when `--original` is supplied or compatibility rendering succeeds.
+The PPTX validator checks duplicate DrawingML text-format properties (`a:pPr`/`a:rPr`/`a:endParaRPr`/`a:defRPr`)
+and `CT_TextCharacterProperties` slot uniqueness and ISO-29500 child order (such as duplicate
+`a:gradFill`+`a:solidFill` or `a:solidFill` placed after `a:effectLst`/`a:uLnTx`/`a:latin`)
+separately from XSD and original-template comparisons. Any failure identifies the part and XPath
+and blocks delivery even when `--original` is supplied or another renderer opens the deck.
 
 ## Formal release and revision workflow
 

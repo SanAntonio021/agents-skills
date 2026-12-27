@@ -383,6 +383,151 @@ class DirectPowerPointTests(unittest.TestCase):
             self.assertEqual(completed, [False])
             self.assertEqual(app.quit_calls, 0)
 
+    def test_wps_hijacked_powerpoint_com_is_rejected_and_empty_instance_quit(self):
+        cases = (
+            {"Path": r"C:\Users\demo\AppData\Local\Kingsoft\WPS Office\12.1\office6"},
+            {"Name": "WPS Presentation"},
+            {"Name": "ThirdParty Slides", "Path": r"C:\Program Files\ThirdParty\bin"},
+        )
+        for attrs in cases:
+            with self.subTest(attrs=attrs), tempfile.TemporaryDirectory() as directory:
+                source = Path(directory) / "sample.pptx"
+                source.write_bytes(b"unchanged original")
+                app = FakePowerPoint()
+                for key, value in attrs.items():
+                    setattr(app, key, value)
+                runtime = FakeComRuntime()
+                result = gate.check_file(
+                    source, "pptx", allow_office_com=True,
+                    process_probe=lambda _: False, dispatch_ex=lambda _: app,
+                    com_runtime=runtime,
+                )
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["status"], "UNVERIFIED")
+                self.assertEqual(result["phase"], "ownership")
+                self.assertIn("--powerpoint-exe", result["error"])
+                self.assertEqual(app.quit_calls, 1)
+                self.assertEqual(runtime.uninitialize_calls, 1)
+                if "Path" in attrs:
+                    self.assertEqual(
+                        result["details"]["application_lifecycle"]["application_path"],
+                        attrs["Path"],
+                    )
+
+    def test_default_com_dispatch_verifies_microsoft_powerpnt_binary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "sample.pptx"
+            source.write_bytes(b"unchanged original")
+            office_dir = root / "Office16"
+            office_dir.mkdir()
+            fake_exe = office_dir / "POWERPNT.EXE"
+
+            # Missing POWERPNT.EXE in application.Path fails closed.
+            app_missing_exe = FakePowerPoint()
+            app_missing_exe.Name = "Microsoft PowerPoint"
+            app_missing_exe.Path = str(office_dir)
+            with patch.object(gate, "default_dispatch_ex", return_value=app_missing_exe):
+                result = gate.check_file(
+                    source, "pptx", allow_office_com=True,
+                    process_probe=lambda _: False, com_runtime=FakeComRuntime(),
+                )
+            self.assertEqual(result["status"], "UNVERIFIED")
+            self.assertEqual(result["phase"], "ownership")
+            self.assertIn("does not contain POWERPNT.EXE", result["error"])
+            self.assertEqual(app_missing_exe.quit_calls, 1)
+
+            # Non-Microsoft POWERPNT.EXE fails closed.
+            fake_exe.write_bytes(b"stub")
+            app_non_ms = FakePowerPoint()
+            app_non_ms.Name = "Microsoft PowerPoint"
+            app_non_ms.Path = str(office_dir)
+            with (
+                patch.object(gate, "default_dispatch_ex", return_value=app_non_ms),
+                patch.object(gate, "_is_microsoft_office_binary", return_value=False),
+            ):
+                result = gate.check_file(
+                    source, "pptx", allow_office_com=True,
+                    process_probe=lambda _: False, com_runtime=FakeComRuntime(),
+                )
+            self.assertEqual(result["status"], "UNVERIFIED")
+            self.assertEqual(result["phase"], "ownership")
+            self.assertIn("does not identify Microsoft Office", result["error"])
+            self.assertEqual(app_non_ms.quit_calls, 1)
+
+            # Verified Microsoft POWERPNT.EXE passes.
+            app_ms = FakePowerPoint(slide_count=2)
+            app_ms.Name = "Microsoft PowerPoint"
+            app_ms.Path = str(office_dir)
+            with (
+                patch.object(gate, "default_dispatch_ex", return_value=app_ms),
+                patch.object(gate, "_is_microsoft_office_binary", return_value=True),
+            ):
+                result = gate.check_file(
+                    source, "pptx", allow_office_com=True,
+                    process_probe=lambda _: False, com_runtime=FakeComRuntime(),
+                )
+            self.assertEqual(result["status"], "PASS")
+            self.assertEqual(app_ms.quit_calls, 1)
+
+    def test_open2007_no_repair_is_preferred_and_fails_closed_without_fallback(self):
+        class Open2007Presentations:
+            def __init__(self, app, *, open_error=None):
+                self.app = app
+                self.items = []
+                self.open_error = open_error
+                self.open2007_calls = []
+                self.open_calls = []
+
+            @property
+            def Count(self):
+                return len(self.items)
+
+            def Open2007(self, path, read_only, untitled, with_window, open_and_repair):
+                self.open2007_calls.append((path, read_only, untitled, with_window, open_and_repair))
+                if self.open_error is not None:
+                    raise self.open_error
+                pres = FakePresentation(self.app, slide_count=2)
+                self.items.append(pres)
+                return pres
+
+            def Open(self, *args):
+                self.open_calls.append(args)
+                raise AssertionError("Open must not be called when Open2007 is present")
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "sample.pptx"
+            source.write_bytes(b"unchanged original")
+
+            # Clean open uses Open2007 with OpenAndRepair=0.
+            app = FakePowerPoint()
+            app.Presentations = Open2007Presentations(app)
+            result = gate.check_file(
+                source, "pptx", allow_office_com=True,
+                process_probe=lambda _: False, dispatch_ex=lambda _: app,
+                com_runtime=FakeComRuntime(),
+            )
+            self.assertEqual(result["status"], "PASS")
+            self.assertEqual(result["details"]["open_method"], "Open2007(OpenAndRepair=False)")
+            self.assertEqual(len(app.Presentations.open2007_calls), 1)
+            self.assertEqual(app.Presentations.open2007_calls[0][1:], (-1, 0, 0, 0))
+            self.assertEqual(app.Presentations.open_calls, [])
+
+            # Corrupt open raises FAIL_OPEN immediately without calling Open.
+            app_bad = FakePowerPoint()
+            app_bad.Presentations = Open2007Presentations(
+                app_bad, open_error=RuntimeError("PowerPoint could not open the file.")
+            )
+            result_bad = gate.check_file(
+                source, "pptx", allow_office_com=True,
+                process_probe=lambda _: False, dispatch_ex=lambda _: app_bad,
+                com_runtime=FakeComRuntime(),
+            )
+            self.assertEqual(result_bad["status"], "FAIL_OPEN")
+            self.assertEqual(result_bad["phase"], "open")
+            self.assertEqual(len(app_bad.Presentations.open2007_calls), 1)
+            self.assertEqual(app_bad.Presentations.open_calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()

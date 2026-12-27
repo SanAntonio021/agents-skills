@@ -52,6 +52,9 @@ class PPTXSchemaValidator(BaseSchemaValidator):
         if not self.validate_text_format_singletons():
             all_valid = False
 
+        if not self.validate_text_run_properties():
+            all_valid = False
+
         if not self.validate_non_negative_extents():
             all_valid = False
 
@@ -140,6 +143,108 @@ class PPTXSchemaValidator(BaseSchemaValidator):
             return False
         if self.verbose:
             print("PASSED - Text-format singleton children are unique")
+        return True
+
+    # ISO/IEC 29500 CT_TextCharacterProperties child sequence (each slot maxOccurs=1).
+    TEXT_CHAR_PROP_SLOTS = {
+        "ln": (0, "line"),
+        "noFill": (1, "fill"),
+        "solidFill": (1, "fill"),
+        "gradFill": (1, "fill"),
+        "blipFill": (1, "fill"),
+        "pattFill": (1, "fill"),
+        "grpFill": (1, "fill"),
+        "effectLst": (2, "effect"),
+        "effectDag": (2, "effect"),
+        "highlight": (3, "highlight"),
+        "uLnTx": (4, "underline-line"),
+        "uLn": (4, "underline-line"),
+        "uFillTx": (5, "underline-fill"),
+        "uFill": (5, "underline-fill"),
+        "latin": (6, "latin"),
+        "ea": (7, "ea"),
+        "cs": (8, "cs"),
+        "sym": (9, "sym"),
+        "hlinkClick": (10, "hlinkClick"),
+        "hlinkMouseOver": (11, "hlinkMouseOver"),
+        "rtl": (12, "rtl"),
+        "extLst": (13, "extLst"),
+    }
+
+    def validate_text_run_properties(self):
+        """Enforce CT_TextCharacterProperties slot uniqueness and child order.
+
+        PowerPoint Desktop triggers repair/data loss when a:rPr, a:endParaRPr, or
+        a:defRPr holds duplicate fills (e.g. a:gradFill + a:solidFill) or places
+        DrawingML children out of ISO-29500 sequence (e.g. a:solidFill after
+        a:effectLst, a:uLnTx, or a:latin). Checked unconditionally on raw XML.
+        """
+        import lxml.etree
+
+        ns = f"{{{self.DRAWINGML_NAMESPACE}}}"
+        targets = {ns + "rPr", ns + "endParaRPr", ns + "defRPr"}
+        problems = []
+        for part in sorted((self.unpacked_dir / "ppt").rglob("*.xml")):
+            relative = part.relative_to(self.unpacked_dir).as_posix()
+            try:
+                tree = lxml.etree.parse(str(part))
+            except (lxml.etree.XMLSyntaxError, OSError) as exc:
+                problems.append(f"{relative}: could not inspect run properties: {exc}")
+                continue
+            for parent in tree.iter():
+                if parent.tag not in targets:
+                    continue
+                parent_local = parent.tag[len(ns):]
+                seen_slots = {}
+                max_slot = -1
+                max_entry = None
+                for child in parent:
+                    if not isinstance(child.tag, str) or not child.tag.startswith(ns):
+                        continue
+                    local = child.tag[len(ns):]
+                    child_path = tree.getpath(child)
+                    entry = self.TEXT_CHAR_PROP_SLOTS.get(local)
+                    if entry is None:
+                        problems.append(
+                            f"{relative}: unexpected a:{local} inside a:{parent_local}; "
+                            f"XPath: {child_path}"
+                        )
+                        continue
+                    slot, group = entry
+                    if slot in seen_slots:
+                        prev_local, prev_path = seen_slots[slot]
+                        problems.append(
+                            f"{relative}: duplicate {group} child in a:{parent_local} "
+                            f"(a:{prev_local} and a:{local}; maximum 1); "
+                            f"XPath: {prev_path}, {child_path}"
+                        )
+                        continue
+                    if slot < max_slot and max_entry is not None:
+                        prev_local, _ = max_entry
+                        problems.append(
+                            f"{relative}: out-of-order child in a:{parent_local} "
+                            f"(a:{local} must precede a:{prev_local}); "
+                            f"XPath: {child_path}"
+                        )
+                    seen_slots[slot] = (local, child_path)
+                    if slot > max_slot:
+                        max_slot = slot
+                        max_entry = (local, child_path)
+        if problems:
+            print(
+                f"FAILED - Found {len(problems)} invalid text-run property problem(s) "
+                "PowerPoint rejects:"
+            )
+            for problem in problems:
+                print(f"  {problem}")
+            print(
+                "  Fix: keep at most one fill/effect/underline/font child per a:rPr, "
+                "a:endParaRPr, or a:defRPr and place children in ISO-29500 order "
+                "(ln, fill, effect, highlight, underline, latin/ea/cs/sym, hlink, rtl, extLst)."
+            )
+            return False
+        if self.verbose:
+            print("PASSED - Text-run properties satisfy slot uniqueness and schema order")
         return True
 
     def _slide_object_type(self, non_visual_property) -> str:

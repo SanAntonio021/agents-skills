@@ -535,6 +535,13 @@ def observe_and_continue(
     if state != "active":
         store.delete(session["sessionId"])
         raise OperationError("session_ended", f"browser task is {state}")
+    if after_user_login:
+        # Control has resumed. Recompute login requirements from the current page.
+        session["userHandoffRequired"] = False
+        session["browserInteraction"] = False
+        for key in ("failure_code", "reason", "instruction", "activation_unknown", "browser_interaction"):
+            session.pop(key, None)
+        store.write(session["sessionId"], session)
     tab = client.tab(session["targetId"])
     tab_url = str(tab.get("url") or "")
     parsed = urlsplit(tab_url)

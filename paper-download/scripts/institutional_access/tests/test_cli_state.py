@@ -16,6 +16,7 @@ from institutional_access.cli import (
     session_summary,
     continue_browser_access,
     handoff,
+    resume,
     build_parser,
 )
 from institutional_access.providers import IEEE
@@ -353,6 +354,47 @@ class CliStateTests(unittest.TestCase):
             self.assertEqual(client.handoff_calls, ['verified-login-popup'])
             self.assertEqual(store.read('test')['targetId'], 'verified-login-popup')
             self.assertEqual(client.page_reads, 0)
+
+    def test_resume_refreshes_handoff_status_from_current_page(self):
+        from types import SimpleNamespace
+
+        class ResumeClient(_FakeClient):
+            def resume(self):
+                self._task = "active"
+
+        for strong_auth in (False, True):
+            with self.subTest(strong_auth=strong_auth), tempfile.TemporaryDirectory() as root:
+                store = FileSessionStore(Path(root))
+                session = self.session()
+                session.update(userHandoffRequired=True, browserInteraction=True,
+                               failure_code="stale_login_failure", instruction="stale instruction",
+                               activation_unknown=True, reason="stale reason")
+                store.write("test", session)
+                state = {"readyState": "complete", "host": IEEE.host,
+                         "meta": {"citation_doi": session["doi"]},
+                         "accessSignals": ["Access provided by Test Institution"]}
+                url = session["requestedArticle"]
+                if strong_auth:
+                    state = {"strong_auth": True}
+                    url = "https://idp.example.edu/login"
+                client = ResumeClient(task="handoff", url=url, state=state)
+                args = SimpleNamespace(session="test", doi=session["doi"], output=str(Path(root) / "paper.pdf"))
+                with patch("institutional_access.cli.get_session_store", return_value=store), patch(
+                    "institutional_access.cli.browser_for_session", return_value=client
+                ):
+                    result = resume(args)
+                saved = store.read("test")
+                self.assertEqual(result["user_action_required"], strong_auth)
+                self.assertFalse(result["browser_interaction_required"])
+                self.assertNotEqual(result["failure_code"], "stale_login_failure")
+                self.assertNotEqual(saved.get("instruction"), "stale instruction")
+                self.assertFalse(saved.get("activation_unknown"))
+                self.assertEqual(client.handoff_calls, ["target"] if strong_auth else [])
+                self.assertEqual(saved["taskId"], session["taskId"])
+                if not strong_auth:
+                    self.assertEqual(result["stage"], "institutional_access")
+                    self.assertIsNone(result["failure_code"])
+                    self.assertEqual(saved["accessEvidence"], "institutional")
 
     def test_status_summary_excludes_task_secrets_and_query_parameters(self):
         session = self.session()

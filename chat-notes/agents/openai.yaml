@@ -1,4 +1,4 @@
 interface:
   display_name: "chat-notes"
   short_description: "整理项目文档、清理遗留、提交成果，并判断有没有值得改的技能"
-  default_prompt: "请使用 $chat-notes 给这次对话收尾。先看四件事，有哪件做哪件，都没有就用一两句话结束。"
+  default_prompt: "请使用 $chat-notes 给这次对话收尾。先看四件事，有哪件做哪件，都没有就只回“收好了。”"

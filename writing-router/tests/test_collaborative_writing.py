@@ -85,9 +85,12 @@ def test_local_markdown_auto_scan_and_reading_pointer_rules_are_explicit():
         "待拍板", "已定", "用户点名重改仍照改",
         "请继续从第 X 节（第 Y 行）往下看", "不列后文改动行号",
         "单处反馈（含扩展改完全文同类）指向用户指出的那处",
+        "回复完全跟着用户的阅读位置走，绝不在聊天里提前剧透、评价或追问尚未读到的后文",
+        "未读后文若涉及事实存疑或整句纯删（无法靠加粗标示），保留原文不动",
         "顺手改到起点之前的已读前文",
     ]:
         assert fragment in local
+    assert "词表命中未改区" not in local
 
     delivery = common.split("## 主稿与交付", 1)[1]
     assert "<主稿名>_来回修改.md" in delivery and "该记录不进入交付稿" in delivery

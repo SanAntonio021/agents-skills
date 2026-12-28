@@ -28,7 +28,7 @@ description: >
 - 前置与落地链、AI 分流、订阅重导入、增强 YAML 缺键静默丢弃与多文件写入顺序、原生重新激活与冷启动风险、DNS 覆写未生效、全局 DNS 页面覆盖脚本、共享 `dns_config.yaml` 跨订阅缺组核查、未开嗅探时放开多级子域 Fake-IP 过滤、脚本生成报错、TUN 受管字段冲突及 select / fallback 验收：[链路配置](references/chain-configuration.md)。
 - 浏览器 DNS 泄露、普通检测站与 AI 出口不同、Fake-IP 与真实解析路径判断：[DNS 隐私验收](references/chain-configuration.md#浏览器-dns-隐私验收)。
 - 扩展提示损坏、更新失败或重启后复发：[浏览器扩展恢复](references/browser-extension-recovery.md)。
-- 门户 DNS、路由排除、PktMon 或自动登录：[本地认证门户](references/local-auth-portal.md)。
+- 门户 DNS、路由排除、PktMon 或自动登录：[本地认证门户](references/local-auth-portal.md)。有线和 Wi-Fi 表现不一致时，先按网卡核对 DNS 和 DHCP 租约。只读排查不释放租约、不切换网卡。
 - 将带链的 Clash YAML 交给 Shadowrocket、配置 URL、一键深链接或二维码：[Shadowrocket 配置分享](references/shadowrocket-sharing.md)。
 - url-test、延迟容差、提前测速、自然周期与持续连接：[延迟优先](references/url-test-latency-priority.md)。
 - Google 搜索位置与实际出口不符：[搜索位置](references/google-search-location.md)。

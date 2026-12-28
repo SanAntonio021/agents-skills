@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 import zipfile
+import xml.etree.ElementTree as ET
 import shutil
 from unittest.mock import patch
 from types import SimpleNamespace
@@ -17,6 +18,135 @@ import render_deck  # noqa: E402
 
 
 class RenderDeckTests(unittest.TestCase):
+    @staticmethod
+    def grouped(counts, length=32, start=1):
+        groups = [{"title": f"组{n}", "items": [{"lead": "验证", "text": "文" * length}
+                                                for _ in range(count)]} for n, count in enumerate(counts, 1)]
+        return {"type": "overview", "title": "工作总览", "overview_groups": groups, "overview_start_index": start}
+
+    def test_grouped_overview_order_continuation_and_conflicts(self):
+        slide = self.grouped([1, 2, 3])
+        deck = {"allow_text_only": True, "slides": [slide, self.grouped([1], start=7)]}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "groups.pptx"
+            render_deck.make_pptx(deck, render_deck.validate_deck(deck, path.parent), path)
+            pages = Presentation(path).slides
+            left, right = [s for s in pages[0].shapes if s.has_text_frame and s.text.startswith("组")]
+            self.assertIn("组2\n2  验证", left.text)
+            self.assertTrue(right.text.startswith("组3\n4  验证"))
+            self.assertTrue(right.text.splitlines()[-2].startswith("6  "))
+            self.assertEqual(left.text_frame.paragraphs[2]._p.pPr.get("marL"), "256032")
+            self.assertEqual(left.text_frame.paragraphs[3].space_before.pt, 12)
+            self.assertEqual(right.text_frame.paragraphs[-1].space_after.pt, 0)
+            rest = [s for s in pages[1].shapes if s.has_text_frame and s.text.startswith("组")]
+            self.assertEqual(len(rest), 1)
+            self.assertAlmostEqual(rest[0].left.inches, 0.40)
+            self.assertIn("7  验证", rest[0].text)
+        invalid = [self.grouped([]), self.grouped([1]), self.grouped([0, 1]), dict(slide, type="result")]
+        invalid += [dict(slide, overview_start_index=v) for v in (False, True, 0, -1, 1.5, "3")]
+        invalid += [dict(slide, **{key: "x"}) for key in (
+            "body", "blocks", "overview_items", "columns", "archetype", "summary", "subtitle", "project", "section", "kicker")]
+        for key in ("title", "lead", "text"):
+            for value in [" ", "a\nb", "a\u2028b", None] + (["字" * 30] if key != "text" else []):
+                bad = self.grouped([1, 1])
+                group = bad["overview_groups"][0]
+                (group if key == "title" else group["items"][0])[key] = value
+                invalid.append(bad)
+        for bad in invalid:
+            with self.subTest(bad=bad), self.assertRaises(render_deck.DeckValidationError) as ctx:
+                render_deck.validate_deck({"allow_text_only": True, "slides": [bad]}, Path.cwd())
+            self.assertEqual(ctx.exception.rule, "overview_groups")
+        for extra, rule in [({}, "deck_missing_visuals"), ({"template_spec": "local.json"}, "template_unsupported_field")]:
+            with self.assertRaises(render_deck.DeckValidationError) as ctx:
+                render_deck.validate_deck({"slides": [slide], **extra}, Path.cwd())
+            self.assertEqual(ctx.exception.rule, rule)
+
+    def test_grouped_overview_shared_font_and_capacity(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            deck = {"allow_text_only": True, "slides": [self.grouped([3, 3]), self.grouped([2, 3, 4], 48)]}
+            path = root / "sizes.pptx"
+            render_deck.make_pptx(deck, render_deck.validate_deck(deck, root), path, strict_density=True)
+            for page, size in zip(Presentation(path).slides, [16, 14]):
+                boxes = [s for s in page.shapes if s.has_text_frame and s.text.startswith("组")]
+                self.assertEqual(len(boxes), 2)
+                for box in boxes:
+                    runs = [p.runs[0] for p in box.text_frame.paragraphs]
+                    self.assertEqual({r.font.size.pt for r in runs if not r.font.bold}, {size})
+                    self.assertEqual({r.font.size.pt for r in runs if r.font.bold}, {16, 18})
+            src = root / "check.json"
+            for slide, rule in [(self.grouped([6, 2]), "overview_overflow"),
+                                (self.grouped([1, 1], 61), "overview_item_length")]:
+                src.write_text(json.dumps({"allow_text_only": True, "slides": [slide]}), encoding="utf-8")
+                result = render_deck.validate_deck_cli(src, daily_report=True)
+                self.assertEqual(result["errors"][0]["rule"], rule)
+                if rule == "overview_overflow":
+                    self.assertIn("左栏 组1", result["errors"][0]["message"])
+                else:
+                    self.assertTrue(render_deck.validate_deck_cli(src)["ok"])
+
+    def test_body_length_follows_geometry_in_daily_and_strict_modes_only(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            path = root / "detail.json"
+            Image.new("RGB", (200, 160)).save(root / "figure.png")
+            img = {"type": "image", "path": "figure.png"}
+            table = {"type": "table", "headers": ["甲", "乙"], "rows": [["1", "2"]]}
+            for layout, blocks, counts in [("figure", [img], [56]), ("figure", [img], [50, 51]),
+                                           ("dual-figure", [img, img], [38, 38]), ("table", [table], [26, 25]),
+                                           ("two-column", [], [56])]:
+                with self.subTest(layout=layout, counts=counts):
+                    slide = {"title": "对比", "archetype": layout, "blocks": blocks}
+                    if layout == "two-column":
+                        slide["columns"] = [{"heading": h, "points": ["文" * counts[0]]} for h in "甲乙"]
+                    else:
+                        slide["blocks"] = blocks + [{"type": "text", "text": "文" * n} for n in counts]
+                    deck = {"slides": [slide]}
+                    path.write_text(json.dumps(deck), encoding="utf-8")
+                    self.assertTrue(render_deck.validate_deck_cli(path)["ok"])
+                    self.assertEqual(render_deck.validate_deck_cli(path, daily_report=True)["errors"][0]["rule"], "body_length")
+                    deck["strict_density"] = True
+                    path.write_text(json.dumps(deck), encoding="utf-8")
+                    self.assertEqual(render_deck.validate_deck_cli(path)["errors"][0]["rule"], "body_length")
+                    with self.assertRaises(render_deck.DeckValidationError) as ctx:
+                        render_deck.make_pptx(deck, render_deck.validate_deck(deck, root), root / "bad.pptx")
+                    self.assertEqual(ctx.exception.rule, "body_length")
+            slide = {"archetype": "dual-figure", "blocks": [img, img, {"type": "text", "text": "文" * 300}]}
+            path.write_text(json.dumps({"slides": [slide]}), encoding="utf-8")
+            self.assertEqual(render_deck.validate_deck_cli(path, daily_report=True)["errors"][0]["rule"], "body_overflow")
+
+    def test_chinese_run_order_language_and_paragraph_breaks(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "xml.pptx"
+            deck = {"slides": [self.grouped([1, 1]), {"project": "项目", "title": "比较", "summary": "结果",
+                    "archetype": "table", "blocks": [{"type": "table", "headers": ["甲", "乙"], "rows": [["1", "2"]]}]}]}
+            render_deck.make_pptx(deck, render_deck.validate_deck(deck, path.parent), path)
+            a = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+            with zipfile.ZipFile(path) as archive:
+                for n in (1, 2):
+                    root = ET.fromstring(archive.read(f"ppt/slides/slide{n}.xml"))
+                    paragraphs = [p for p in root.iter(a + "p") if p.find(a + "r") is not None]
+                    self.assertGreater(len(paragraphs), 4)
+                    for p in paragraphs:
+                        props = p.find(a + "pPr")
+                        self.assertEqual((props.get("eaLnBrk"), props.get("hangingPunct")), ("1", "1"))
+                        for run in p.findall(a + "r"):
+                            rpr = run.find(a + "rPr")
+                            self.assertEqual((rpr.get("lang"), rpr.get("altLang")), ("zh-CN", "en-US"))
+                            self.assertEqual([x.tag for x in rpr], [a + t for t in ("solidFill", "latin", "ea", "cs")])
+                            self.assertEqual({x.get("typeface") for x in list(rpr)[1:]}, {"微软雅黑"})
+
+    def test_unit_spacing_in_text_and_table_before_chinese(self):
+        value = "100 Gb/s、97 ps、100 MHz带宽、35 ms以内、12.5/25.0 s、2 WXYZ、3 V2"
+        expected = "100\u00a0Gb/s、97\u00a0ps、100\u00a0MHz带宽、35\u00a0ms以内、12.5/25.0 s、2 WXYZ、3 V2"
+        self.assertEqual(render_deck._normalize_table_cell_text(value), expected)
+        prs = Presentation()
+        page = prs.slides.add_slide(prs.slide_layouts[6])
+        box = render_deck.add_text(page, [(value, False)], 0, 0, 12, 1)
+        self.assertEqual(box.text, expected)
+        render_deck.add_table(page, {"headers": ["项目", "设置"], "rows": [["测试", value]]}, (0, 1, 12, 4), "微软雅黑")
+        self.assertEqual(page.shapes[-1].table.cell(1, 1).text, expected)
+
     def test_overview_preserves_full_text_with_mixed_weight_and_item_spacing(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

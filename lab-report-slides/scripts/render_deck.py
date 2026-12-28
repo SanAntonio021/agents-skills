@@ -20,7 +20,7 @@ import tempfile
 import unicodedata
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -264,6 +264,32 @@ def text_size(rows: list[tuple[str, bool]], width: float, height: float, maximum
     raise ValueError("Slide text does not fit at a readable size; shorten it or split the slide")
 
 
+_NBSP_UNIT_RE = re.compile(
+    r"(?<=\d) (?=(?:Gbit/s|GBaud|dBFS|Gbps|Gb/s|Mbps|Mb/s|GS/s|MS/s|kS/s|GSPS|MSPS|bits?|"
+    r"dBm|dBc|dBi|GHz|MHz|kHz|GBd|dB|Hz|ms|us|μs|ns|ps|fs|km|cm|mm|mW|kW|GB|MB|KB|mA|kg|W|V)(?![A-Za-z0-9]))"
+)
+
+
+def _add_run(paragraph, value, font, size, bold, color):
+    props = paragraph._p.get_or_add_pPr()
+    props.set("eaLnBrk", "1")
+    props.set("hangingPunct", "1")
+    run = paragraph.add_run()
+    run.text = _NBSP_UNIT_RE.sub("\u00a0", str(value))
+    run.font.name = font  # python-pptx writes the single a:latin element.
+    run.font.size = Pt(size)
+    run.font.bold = bold
+    run.font.color.rgb = RGBColor.from_string(color)
+    rpr = run._r.get_or_add_rPr()
+    rpr.set("lang", "zh-CN")
+    rpr.set("altLang", "en-US")
+    for tag in ("a:ea", "a:cs"):
+        face = OxmlElement(tag)
+        rpr.remove_all(tag)
+        face.set("typeface", font)
+        rpr.insert_element_before(face, "a:sym", "a:hlinkClick", "a:hlinkMouseOver", "a:rtl", "a:extLst")
+
+
 def add_text(slide, rows, x, y, width, height, size=20, color=INK, *, fit=False,
              font=FONT, centered=False, paragraph_spacing=8, bold_prefixes=None,
              capacity_factor: float = 1.0, minimum: float = 18):
@@ -291,15 +317,7 @@ def add_text(slide, rows, x, y, width, height, size=20, color=INK, *, fit=False,
         for value, weight in segments:
             if not value:
                 continue
-            run = paragraph.add_run()
-            run.text = re.sub(r"(?<=\d) (?=(?:GHz|MHz|kHz|Hz|dBm|dB|km|mm|ms|ns|Gbit/s|Gbps)\b)", "\u00a0", value)
-            run.font.name = font
-            run.font.size = Pt(size)
-            run.font.bold = weight
-            run.font.color.rgb = RGBColor.from_string(color)
-            east_asian = OxmlElement("a:ea")
-            east_asian.set("typeface", font)
-            run._r.get_or_add_rPr().append(east_asian)
+            _add_run(paragraph, value, font, size, weight, color)
     return box
 
 
@@ -307,15 +325,7 @@ def add_project_title(slide, project, topic, spec, size, font):
     box = add_text(slide, [(project, True)], *spec["box"], size, spec["color"], font=font)
     box.text_frame.word_wrap = False
     box.text_frame.auto_size = MSO_AUTO_SIZE.NONE
-    run = box.text_frame.paragraphs[0].add_run()
-    run.text = "   " + topic
-    run.font.name = font
-    run.font.size = Pt(topic_font_size(size))
-    run.font.bold = False
-    run.font.color.rgb = RGBColor.from_string(spec["color"])
-    east_asian = OxmlElement("a:ea")
-    east_asian.set("typeface", font)
-    run._r.get_or_add_rPr().append(east_asian)
+    _add_run(box.text_frame.paragraphs[0], "   " + topic, font, topic_font_size(size), False, spec["color"])
     return box
 
 
@@ -500,16 +510,13 @@ def proportional_column_shares(rows: list[list[Any]]) -> list[float]:
     return quantized
 
 
-_TABLE_NBSP_RE = re.compile(
-    r"(?<=\d) (?=(?:GHz|MHz|kHz|Hz|dBm|dBc|dBi|dB|km|cm|mm|ms|us|μs|ns|Gbit/s|Gbps|Gb/s|Mbps|Mb/s|MS/s|GS/s|kS/s|GB|MB|KB)\b)"
-)
 _NO_LINE_END = frozenset("（【《「『〈〔([")
 _CJK_NO_LINE_START = frozenset("）】》」』〉〕，。、；：！？～")
 _ASCII_NO_LINE_START = frozenset(".,;:!?)]}%‰")
 
 
 def _normalize_table_cell_text(value: Any) -> str:
-    return _TABLE_NBSP_RE.sub("\u00a0", str(value))
+    return _NBSP_UNIT_RE.sub("\u00a0", str(value))
 
 
 def _visual_em_width(text: str) -> float:
@@ -1069,15 +1076,136 @@ def add_table(slide, block, area, font, size=16, *, strict_density=False, planne
             paragraph.alignment = PP_ALIGN.LEFT if column_index == 0 and not header else PP_ALIGN.CENTER
             paragraph.space_before = paragraph.space_after = Pt(0)
             paragraph.line_spacing = 1.12
-            run = paragraph.add_run()
-            run.text = _normalize_table_cell_text(value)
-            run.font.name = font
-            run.font.size = Pt(final_size)
-            run.font.bold = header or highlighted
-            run.font.color.rgb = RGBColor.from_string(text_color)
-            east_asian = OxmlElement("a:ea")
-            east_asian.set("typeface", font)
-            run._r.get_or_add_rPr().append(east_asian)
+            _add_run(paragraph, value, font, final_size, header or highlighted, text_color)
+
+
+_OVERVIEW_X = (0.40, 6.83)
+_OVERVIEW_TOP, _OVERVIEW_WIDTH, _OVERVIEW_HEIGHT = 1.05, 6.10, 6.22
+_OVERVIEW_COLORS = (PRIMARY_BLUE, "124E42", "7A431D")
+_OVERVIEW_SPACING = 1.05
+_GROUP_GAP = 12
+
+
+class _OverviewRow(NamedTuple):
+    text: str
+    size: int
+    color: str
+    after: int
+    indent: float = 0
+    before: int = 0
+
+    @property
+    def bold(self):
+        return not self.indent
+
+    def lines(self):
+        usable_em = (_OVERVIEW_WIDTH - self.indent) * 72 * 0.9 / self.size
+        return len(_wrap_table_cell(self.text, usable_em, 1.05 if self.bold else 1.0))
+
+
+def _validate_overview_groups(slide, slide_no, *, strict):
+    def invalid(message, rule="overview_groups"):
+        raise DeckValidationError(f"Slide {slide_no}: {message}", slide=slide_no, rule=rule)
+
+    def single(value, field):
+        if not isinstance(value, str) or not value.strip() or value.splitlines() != [value] or "\t" in value:
+            invalid(f"{field} must be a nonempty single paragraph")
+        return value.strip()
+
+    excluded = {"overview_items", "blocks", "body", "columns", "archetype", "summary", "subtitle", "project"}
+    conflicts = excluded.intersection(slide)
+    if slide.get("type") != "overview" or conflicts:
+        invalid(f"overview_groups requires type=overview without conflicting fields: {sorted(conflicts)}")
+    chapter = slide.get("section") or slide.get("kicker")
+    if chapter and chapter != slide.get("title"):
+        invalid("A separate section or kicker would create a summary strip over the overview")
+    number = slide.get("overview_start_index", 1)
+    if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+        invalid("overview_start_index must be a positive integer")
+    groups = slide["overview_groups"]
+    if not isinstance(groups, list) or len(groups) < (2 if number == 1 else 1):
+        invalid("Provide at least two groups on the first overview or one on a continuation")
+    for group in groups:
+        if not isinstance(group, dict) or "column" in group:
+            invalid("Each group requires a title and items; columns are assigned automatically")
+        title = single(group.get("title"), "group title")
+        if _OverviewRow(title, 18, PRIMARY_BLUE, 6).lines() > 1:
+            invalid(f"Group title '{title}' must fit one line at 18 pt")
+        items = group.get("items")
+        if not isinstance(items, list) or not items:
+            invalid(f"Group '{title}' requires a nonempty list of items")
+        for item in items:
+            if not isinstance(item, dict):
+                invalid("Each item requires lead and text")
+            lead = single(item.get("lead"), "lead")
+            detail = single(item.get("text"), "text")
+            if _OverviewRow(f"{number}  {lead}", 16, PRIMARY_BLUE, 2).lines() > 1:
+                invalid(f"Item {number} heading must fit one line at 16 pt")
+            if strict and display_width(detail) > 120:
+                invalid(f"Item {number} exceeds display width 120; 删重复分句或移入 speaker_notes，禁止缩写标准专业术语",
+                        "overview_item_length")
+            number += 1
+
+
+def _plan_overview(content, slide_no):
+    """Use the same editable paragraphs for sizing and drawing, splitting only between groups."""
+    for size in (16, 14):
+        groups, heights = [], []
+        number = content.get("overview_start_index", 1)
+        for i, group in enumerate(content["overview_groups"]):
+            color = _OVERVIEW_COLORS[i % len(_OVERVIEW_COLORS)]
+            rows = [_OverviewRow(group["title"].strip(), 18, color, 6)]
+            for j, item in enumerate(group["items"]):
+                rows.append(_OverviewRow(f"{number}  {item['lead'].strip()}", 16, PRIMARY_BLUE, 2))
+                gap = 10 if j + 1 < len(group["items"]) else 0
+                rows.append(_OverviewRow(item["text"].strip(), size, INK, gap, indent=0.28))
+                number += 1
+            groups.append(rows)
+            heights.append(sum(r.lines() * 1.32 * _OVERVIEW_SPACING * r.size + r.after for r in rows))
+
+        def height(values):
+            return sum(values) + max(0, len(values) - 1) * _GROUP_GAP
+
+        split = min(range(1, len(groups)), default=1,
+                    key=lambda k: abs(height(heights[:k]) - height(heights[k:])))
+        columns = []
+        overflow = []
+        for name, parts, sizes in (("左栏", groups[:split], heights[:split]),
+                                   ("右栏", groups[split:], heights[split:])):
+            if height(sizes) > _OVERVIEW_HEIGHT * 72:
+                overflow.append(name + " " + "、".join(part[0].text for part in parts))
+            column = []
+            for part in parts:
+                column.append(part[0]._replace(before=_GROUP_GAP if column else 0))
+                column.extend(part[1:])
+            columns.append(column)
+        if not overflow:
+            return columns
+    raise DeckValidationError(f"Slide {slide_no}: {' / '.join(overflow)} 超出栏高，请按子主题拆组或按组拆续页",
+                              slide=slide_no, rule="overview_overflow")
+
+
+def _add_overview(slide, columns, font):
+    divider = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(6.655 - 0.015 / 2), Inches(_OVERVIEW_TOP),
+                                     Inches(0.015), Inches(_OVERVIEW_HEIGHT))
+    divider.fill.solid()
+    divider.fill.fore_color.rgb = RGBColor.from_string(BORDER_LIGHT)
+    divider.line.fill.background()
+    for x, rows in zip(_OVERVIEW_X, columns):
+        if not rows:
+            continue
+        box = slide.shapes.add_textbox(Inches(x), Inches(_OVERVIEW_TOP), Inches(_OVERVIEW_WIDTH), Inches(_OVERVIEW_HEIGHT))
+        frame = box.text_frame
+        frame.auto_size = MSO_AUTO_SIZE.NONE
+        frame.word_wrap = True
+        frame.margin_left = frame.margin_right = frame.margin_top = frame.margin_bottom = 0
+        frame.vertical_anchor = MSO_ANCHOR.TOP
+        for i, row in enumerate(rows):
+            p = frame.add_paragraph() if i else frame.paragraphs[0]
+            p.space_before, p.space_after = Pt(row.before), Pt(row.after)
+            p.line_spacing = _OVERVIEW_SPACING
+            p._p.get_or_add_pPr().set("marL", str(int(Inches(row.indent))))
+            _add_run(p, row.text, font, row.size, row.bold, row.color)
 
 
 def _validate_columns_field(columns: Any, slide_no: int) -> list[dict[str, Any]]:
@@ -1211,6 +1339,12 @@ def validate_deck(deck: dict[str, Any], source_dir: Path, *, daily_report: bool 
     for index, raw in enumerate(deck["slides"]):
         slide_no = index + 1
         slide = dict(raw)
+        if "overview_groups" in slide:
+            if has_template:
+                raise DeckValidationError("overview_groups requires the built-in layout", slide=slide_no,
+                                          rule="template_unsupported_field")
+            _validate_overview_groups(slide, slide_no,
+                                      strict=daily_report or deck.get("strict_density") or slide.get("strict_density"))
         project_title(slide)
         for sum_key in ("summary", "subtitle"):
             if slide.get(sum_key) is not None and any(c in str(slide[sum_key]) for c in "\r\n\v\f\u2028\u2029"):
@@ -1227,8 +1361,8 @@ def validate_deck(deck: dict[str, Any], source_dir: Path, *, daily_report: bool 
                 slide=slide_no,
                 rule="template_unsupported_field",
             )
-        if "overview_start_index" in slide and "overview_items" not in slide:
-            raise DeckValidationError("overview_start_index requires overview_items on an overview slide", slide=slide_no, rule="overview_items")
+        if "overview_start_index" in slide and "overview_items" not in slide and "overview_groups" not in slide:
+            raise DeckValidationError("overview_start_index requires overview_items or overview_groups", slide=slide_no, rule="overview_items")
         if "overview_items" in slide:
             items = slide["overview_items"]
             if slide.get("type") != "overview" or slide.get("blocks") or slide.get("body"):
@@ -1465,6 +1599,12 @@ def plan_slide_geometry(
     chapter = str(content.get("section") or content.get("kicker") or title)
     title_spec = layout["title"]
     title_box = title_spec["box"]
+    if "overview_groups" in content:
+        if not single_line_fits(chapter, title_box[2], title_box[3], 36, capacity_factor=0.9):
+            raise DeckValidationError("Overview title must fit one line at 36 pt", slide=slide_no, rule="title_overflow")
+        return {"layout": layout, "title": ("single", chapter, 36), "subtitle": None,
+                "overview": _plan_overview(content, slide_no), "columns": None,
+                "body": None, "table": None, "images": []}
     title_parts = project_title(content)
     if title_parts:
         proj, topic = title_parts
@@ -1756,6 +1896,23 @@ def plan_slide_geometry(
     }
 
 
+def _checked_geometry(deck, content, base_layout, *, slide_no, strict_density):
+    plan = plan_slide_geometry(deck, content, base_layout, slide_no=slide_no, strict_density=strict_density)
+    if not (strict_density or content.get("strict_density")) or content.get("type") in {"overview", "next_steps"}:
+        return plan
+    archetype = content.get("archetype")
+    if archetype == "two-column":
+        widths = [display_width(point) for col in content["columns"] for point in col["points"]]
+    else:
+        widths = [display_width(text) for text, _ in slide_text_rows(content)[0]]
+    limit = {"figure": 200, "dual-figure": 150, "table": 100}.get(archetype)
+    if any(w > 110 for w in widths) or (limit is not None and sum(widths) > limit):
+        reason = f"单条宽度 {max(widths)} 超过 110" if max(widths) > 110 else f"全页补充句宽度 {sum(widths)} 超过 {limit}"
+        raise DeckValidationError(f"Slide {slide_no}: {reason}，请删重复分句或移入 speaker_notes，禁止缩写标准专业术语",
+                                  slide=slide_no, rule="body_length")
+    return plan
+
+
 def make_pptx(deck, slides, output_path, *, template_test=False, strict_density=False):
     if output_path.exists():
         raise FileExistsError(output_path)
@@ -1776,7 +1933,7 @@ def make_pptx(deck, slides, output_path, *, template_test=False, strict_density=
     presentation.slide_width, presentation.slide_height = base_layout["slide_size_emu"]
     assets = []
     for index, content in enumerate(slides, 1):
-        plan = plan_slide_geometry(deck, content, base_layout, slide_no=index, strict_density=effective_strict)
+        plan = _checked_geometry(deck, content, base_layout, slide_no=index, strict_density=effective_strict)
         layout = plan["layout"]
         slide = presentation.slides.add_slide(presentation.slide_layouts[6])
         slide.background.fill.solid()
@@ -1800,6 +1957,8 @@ def make_pptx(deck, slides, output_path, *, template_test=False, strict_density=
             strip.fill.fore_color.rgb = RGBColor.from_string(sub_spec["fill"])
             strip.line.fill.background()
             add_text(slide, [(subtitle, True)], *sub_spec["box"], sub_size, sub_spec["color"], fit=False, font=font, centered=True)
+        if "overview" in plan:
+            _add_overview(slide, plan["overview"], font)
         if plan["body"] is not None:
             b_rows, b_box, b_size, b_spacing, b_prefixes = plan["body"]
             add_text(slide, b_rows, *b_box, b_size, font=font, fit=False,
@@ -2153,7 +2312,7 @@ def validate_deck_cli(deck_path, *, daily_report=False, template_test=False, con
             errors = []
             for index, content in enumerate(slides, 1):
                 try:
-                    plan_slide_geometry(deck, content, base_layout, slide_no=index, strict_density=strict_density)
+                    _checked_geometry(deck, content, base_layout, slide_no=index, strict_density=strict_density)
                 except DeckValidationError as exc:
                     errors.append({"slide": exc.slide or index, "rule": exc.rule, "message": str(exc)})
                 except Exception as exc:
@@ -2195,7 +2354,7 @@ def render(deck_path, output_dir, requested_stem, *, config_path=None, template_
         return render_outputs(deck, slides, deck_path, output_dir, requested_stem, stem,
                               config=config, template_test=template_test,
                               pdf_render=pdf_render, html_preview=html_preview,
-                              strict_density=bool(daily_report or deck.get("strict_density") or require_archetype))
+                              strict_density=bool(daily_report or deck.get("strict_density")))
 
 
 def render_outputs(deck, slides, deck_path, output_dir, requested_stem, stem, *, config=None,

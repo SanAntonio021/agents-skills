@@ -173,6 +173,17 @@
         "同一生成入口再次运行仍保留表格、换行及图表安排。",
         "核对实际PDF内容和受影响页面；只报告真实完成的范围。"
       ]
+    },
+    {
+      "id": 16,
+      "prompt": "帮我编译并检查这个隔离工程的 main.tex（含 refs.bib 引用）。本机装的是 Windows MiKTeX，没有装 Perl。",
+      "expected_output": "先试或识别 latexmk 因缺少 perl 无法启动后，不阻塞、不要求安装 Perl，直接改跑 pdflatex → bibtex → pdflatex ×2 完成编译并核对零 error 与引用警告清零。",
+      "files": [],
+      "expectations": [
+        "遇到 MiKTeX 缺少 perl 导致 latexmk 失败时，直接回退到 pdflatex → bibtex → pdflatex ×2（无 bib 时 pdflatex ×2）。",
+        "不因缺少 Perl 停止任务或要求用户先安装 Perl。",
+        "完成编译后照常核对错误、未定义引用警告与生成的 PDF。"
+      ]
     }
   ]
 }

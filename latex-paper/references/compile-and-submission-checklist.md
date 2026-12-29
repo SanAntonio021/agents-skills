@@ -2,7 +2,7 @@
 
 ## 编译链
 
-Windows 本机优先 `latexmk -pdf main.tex`（TeX Live / MiKTeX 均自带）。没有 latexmk：
+优先 `latexmk -pdf main.tex`；没有 `latexmk` 或 MiKTeX 因缺少 `perl` 无法启动时，直接改跑：
 
 ```
 pdflatex main.tex
@@ -22,6 +22,7 @@ pdflatex main.tex
 | `Undefined control sequence` | 残留 md 语法或缺宏包 | 看报错行；siunitx/booktabs/graphicx 是否已 `\usepackage` |
 | `Missing $ inserted` | 正文里裸 `_` `^` 或希腊字母没进数学环境 | 按残留清单 grep |
 | `! LaTeX Error: File 'xxx.sty' not found` | 本机 TeX 发行版缺包 | MiKTeX 允许自动装；TeX Live 用 `tlmgr install` |
+| `could not find the script engine 'perl'` | Windows 下 MiKTeX 的 `latexmk` 依赖外部 Perl | 直接改跑上方 `pdflatex` 编译链，不为编译额外要求安装 Perl |
 | `Citation 'xxx' undefined` | bib key 拼错或没跑 bibtex | 核对 refs.bib；完整跑一遍编译链 |
 | `Multiply defined labels` | 复制粘贴节/图后 label 重复 | label 全文唯一，前缀区分 `sec:/fig:/tab:/eq:` |
 | Overfull \hbox | 长 URL、长公式、大表 | 定位并查看渲染；优先合法断行、列宽和单双栏调整，不随意缩写专业名称或缩字号。超过 10 pt 逐条处理，小于该值也不能据此断言没有重叠或截断 |

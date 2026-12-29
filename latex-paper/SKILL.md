@@ -79,7 +79,7 @@ sections/ 拆分只在稿子超长或多人协作时用；单人单稿默认单�
 
 ### 6. 编译验证
 
-- 默认 `latexmk -pdf main.tex`；没有 latexmk 用 pdflatex → bibtex → pdflatex ×2。
+- 默认 `latexmk -pdf main.tex`；没有 `latexmk` 或因缺少 `perl` 无法启动时，改用 `pdflatex → bibtex → pdflatex ×2`（无 `.bib` 时 `pdflatex ×2`）。
 - 通过标准：零 error；warning 里 undefined references、multiply defined labels、citation undefined 必须清零；overfull hbox 超过 10 pt 的逐条处理。
 - 常见报错对照和处理见 [references/compile-and-submission-checklist.md](references/compile-and-submission-checklist.md)。
 

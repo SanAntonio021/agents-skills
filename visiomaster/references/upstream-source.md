@@ -8,6 +8,6 @@
 
 **上游测试存在已知边界。** `tests/test_gates_v04.py` 是独立脚本，直接运行可完成 22 项检查；把它当作 pytest 文件运行会因 `tmp` fixture 不存在产生四个错误。`test_public_release_smoke.py` 中 `visual_grammar_primitives` 示例缺少两处区域检查字段，严格校验失败。保持原样并记录，不通过删测试或声称全绿掩盖。新建图走本地模板和本地验收，不把该示例视作已经合格。
 
-**本地入口补齐运行保护。** 上游 `scene_to_visio.py` 默认复用 `EnsureDispatch` 实例，导出失败也可能返回 0；本地入口直接调用其绘制函数，使用独立 `DispatchEx`、显式关闭文档和 stencil、核对导出文件及中文文字框。Visio 字符区中 `AsianFont` 使用单元格索引 51；本地回归测试确保不把字体公式误写到双下划线单元格。上游 no-op 分类器未匹配嵌套路径 `style.font_size_pt`，仅该字段单独变更且 PNG 尺寸不变、像素差异非空时使用本地窄范围回退；其他未知场景字段仍按上游门禁失败处理。新增逻辑均在 `scripts/visio_workflow.py`，上游脚本仍可单独使用，但日常制图使用本地入口。
+**本地入口补齐运行保护。** 上游 `scene_to_visio.py` 默认复用 `EnsureDispatch` 实例，导出失败也可能返回 0。本地入口直接调用绘制函数，使用独立 `DispatchEx` 实例，显式关闭文档和 stencil，核对导出文件及中文文字框。Visio 字符区的 `AsianFont` 索引为 51，回归测试确保不误写双下划线。`scripts/visio_workflow.py` 对指定的数学符号设置中西文字体，并补查上游未识别的单项字号、斜体或模块框线宽度修改，条件见[预检与渲染](local-workflow.md#预检与渲染)。上游脚本保留原样，日常制图使用本地入口。
 
 **旧图读取与基础写回。** 原样引入 [dave-howard/vsdx](https://github.com/dave-howard/vsdx) 0.6.1，固定提交 `6703e6c2c906bea4051f43525ec9af9dcf735c13`，保留 `vendor/vsdx/LICENSE` 的 BSD-3-Clause 声明，41 个上游文件的校验见 `vendor/vsdx-manifest.json`。它是普通 Python 库，不另登记为上游技能。读取与单一格式整段文字替换复用该库；其他操作由本地 `scripts/visio_edit.py` 通过 Visio COM 完成，全部结果重新打开、比较属性并导出看图。上游库会清理与输入同名的解包目录，本地始终在临时副本调用它。两份上游副本均不修改，当前无需维护 fork。

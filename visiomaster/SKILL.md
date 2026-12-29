@@ -21,7 +21,7 @@ description: 在 Windows 上将已确认的文字讨论或参考图片绘制为�
 
 先列出已确认的节点、端口、方向和虚实线，再安排布局。物理端口名称和信号功能分别表达，不能凭习惯把 IF、LO、RF 重新归类。每个可见模块、标签、连接都用稳定 ID；分支、回路和交叉必须明确是否相连。用 `node:side@ratio` 锚点和明确转折点保持连线触边。
 
-专利附图默认白底、黑线、宋体常规字形，图内主体字号统一；首次按图面密度选字号，用户指定时遵从指定值。模板以 18 pt 起步；调整框宽、留白、换行和局部走线解决拥挤，不靠缩小整张图应付。显式设置 `font_family: "SimSun"`、`font_role: "cjk_serif"`、`font_size_pt` 和 `text_fit: "none"`，中文与英文数字同一字体；单行标签声明 `single_line: true`。图号和总标题放文档图注，图面不另加总标题。
+专利附图按[专利附图排版与缩印](../technical-writing/references/patent-disclosure.md#专利附图排版与缩印)选字形、按篇确定字号与框线粗细，定稿前按实际插入尺寸检查缩印效果。模板的 18 pt 仅为起点。中文及普通标签中的英文数字同用常规宋体，设置 `font_family: "SimSun"`、`font_role: "cjk_serif"`。公式按[混排示例](references/local-workflow.md#专利附图公式混排)单独排。显式设置 `font_size_pt` 和 `text_fit: "none"`，单行标签声明 `single_line: true`。图号和总标题放文档图注，图面不另加总标题。
 
 导出留白按最终 PNG 的像素计算：以包含全部框线、箭头和文字笔画的可见内容边界为准，默认四边各加 **2 px 白边**；需要极限紧凑时可减至 **1 px**，并逐边检查没有裁切。不要默认按页面百分比留白，也不为增加白边缩小图和字体。Visio 和 SVG 按目标导出尺寸换算等效边距；测量、换算和自动裁切处理见[导出最小留白](references/local-workflow.md#导出最小留白)。
 
@@ -57,7 +57,7 @@ python <skill-dir>/scripts/visio_edit.py apply <figure_v01.vsdx> --plan <task-te
 python <skill-dir>/scripts/visio_workflow.py compare --before-scene <figure_v01.scene.json> --after-scene <figure_v02.scene.json> --before-png <figure_v01.png> --after-png <figure_v02.png> --allow-id <changed-node> --allow-id <linked-edge> --report <task-temp>/round_v02.json
 ```
 
-`--allow-id` 可重复，页面确需调整时加 `--allow-page`。仅改 metadata、无有效渲染变化、像素无变化或改到范围外时检查失败，不能报告修改成功。
+`--allow-id` 可重复，页面确需调整时加 `--allow-page`。只改一处斜体或模块框线宽度时，保留两版 PNG 旁同名的 `.render.json` 供[比较笔画与裁边](references/local-workflow.md#预检与渲染)。仅改 metadata、无有效渲染变化、像素无变化或改到范围外时检查失败，不能报告修改成功。
 
 **程序通过后仍要看图。** 打开实际 PNG，系统框图先按通用规范盲看核对实体、信号路径和端口归属，再检查导出留白，按需放大局部，核对中文和数字、压框压线、箭头方向、端口、虚实线、交叉和分支；与确认内容逐项对照。结构校验和文本高度检查不能证明连线、语义和美观已通过。直接读取或后台打开导出的 `.vsdx` 核对原生对象、字体和连接，不以文件存在代替验收。
 

@@ -5,6 +5,7 @@ import argparse
 import gc
 import hashlib
 import json
+import math
 import subprocess
 import sys
 from pathlib import Path
@@ -15,8 +16,8 @@ sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(UPSTREAM / "scripts"))
 import scene_to_visio as engine
 from scene_validate import validate_scene
-from font_utils import font_resolution_for_style, has_cjk_text
-from visio_export import export_compact
+from font_utils import font_resolution_for_style, has_cjk_text, has_math_text
+from visio_export import export_compact, measure_white_border
 
 VIS_SECTION_CHARACTER = 3
 VIS_CHARACTER_FONT = 0
@@ -24,6 +25,10 @@ VIS_CHARACTER_ASIAN_FONT = 51
 UPSTREAM_UNKNOWN_EFFECTIVE_FIELD = (
     "Scene changes do not hit any known renderer-effective fields; "
     "update the effective-field map before claiming a new round."
+)
+UPSTREAM_WEAK_STYLE = (
+    "Scene changes touch only weak style fields; "
+    "no renderer-effective geometry/text/topology fields changed."
 )
 
 
@@ -189,8 +194,11 @@ def page_shapes(page):
         yield from descendants(page.Shapes.Item(index))
 
 
-def fix_cjk_font(shape, style, source_text):
-    if shape is None or not has_cjk_text(source_text):
+def fix_cjk_font(shape, style, source_text, *, formula_fragment=False):
+    # Visio also selects AsianFont for operators such as ≥ in a Chinese document.
+    math_symbol = (formula_fragment and style.get("font_family") == "Times New Roman"
+                   and not source_text.isascii() and has_math_text(source_text))
+    if shape is None or not (has_cjk_text(source_text) or math_symbol):
         return
     font = font_resolution_for_style(style, source_text).resolved
     for child in descendants(shape):
@@ -282,7 +290,8 @@ def render(args):
             if entry["kind"] == "node":
                 shape = engine.draw_node(page, height, item, assets, cmap, profile, masters)
                 _, style, _ = engine.node_style(item, cmap, profile)
-                fix_cjk_font(shape, style, str(item.get("text", "")))
+                fix_cjk_font(shape, style, str(item.get("text", "")),
+                             formula_fragment=item.get("type") == "text_block")
                 if (item.get("type") in {"page_background", "export_background"}
                         and not item.get("text")
                         and str(style.get("fill", "")).upper() in {"#FFFFFF", "WHITE"}
@@ -379,6 +388,123 @@ def render(args):
         write_report(args.report, report)
 
 
+def compact_frame(scene_path, png_path):
+    """Recover the actual export transform, never infer cropping from PNG size alone."""
+    path = Path(png_path).with_suffix(".render.json")
+    if not path.exists():
+        raise ValueError(f"Style comparison requires the matching render report: {path}")
+    report = read_json(path)
+    frame = report["export_padding"]
+    measured = measure_white_border(png_path)
+    if (report["status"] != "rendered_pending_visual_review"
+            or report["scene_sha256"] != sha256(scene_path)
+            or report["outputs"]["png"]["sha256"] != sha256(png_path)
+            or frame["scaled_objects"] or frame["padding_px"] not in (1, 2)
+            or measured["margins_px"] != [frame["padding_px"]] * 4
+            or measured["size_px"] != frame["size_px"]):
+        raise ValueError(f"Render report, scene or PNG does not match: {path}")
+    return frame
+
+
+def style_pixels(node, page_height, field, old, new, args):
+    """Compare in drawing coordinates. Visio translates the page from bottom left."""
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter
+
+    a = compact_frame(args.before_scene, args.before_png)
+    b = compact_frame(args.after_scene, args.after_png)
+    dpi = a["dpi"]
+    if dpi != b["dpi"] or a["padding_px"] != b["padding_px"]:
+        return None
+    ax, ay = a["translation_in"]
+    bx, by = b["translation_in"]
+    dw, dh = (v - u for u, v in zip(a["size_px"], b["size_px"]))
+    dx, dy = round((bx - ax) * dpi), dh - round((by - ay) * dpi)
+    # A growing stroke can extend each affected side by at most half the delta,
+    # rounded out to the next raster pixel. Shrinking reverses the direction.
+    if field == "font_italic":
+        if any((dx, dy, dw, dh)):
+            return None
+    else:
+        limit = math.ceil(abs(new - old) * dpi / 144)
+        sign = 1 if new > old else -1
+        if any(not 0 <= sign * n <= limit for n in (dx, dy, dw - dx, dh - dy)):
+            return None
+
+    with Image.open(args.before_png) as first, Image.open(args.after_png) as second:
+        # Align unchanged objects by the two measured translations, retaining both extents.
+        size = (max(first.width, second.width - dx) + max(dx, 0),
+                max(first.height, second.height - dy) + max(dy, 0))
+        left, right = (Image.new("L", size, 255) for _ in range(2))
+        left.paste(first.convert("L"), (max(dx, 0), max(dy, 0)))
+        right.paste(second.convert("L"), (max(-dx, 0), max(-dy, 0)))
+    x = (node["x"] + ax) * dpi + max(dx, 0)
+    y = (node["y"] - ay) * dpi + a["size_px"][1] - page_height * dpi + max(dy, 0)
+    x2, y2 = x + node["w"] * dpi, y + node["h"] * dpi
+    mask = Image.new("L", size)
+    painter = ImageDraw.Draw(mask)
+    if field == "font_italic":
+        painter.rectangle((x, y, x2, y2), fill=255)
+    else:
+        pad = math.ceil(max(old, new) * dpi / 144) + 1
+        painter.rectangle((x-pad, y-pad, x2+pad, y2+pad), outline=255, width=2*pad+1)
+    delta = ImageChops.difference(left, right)
+    changed = ImageChops.darker(delta, mask).getbbox()
+    if not changed:
+        return None
+    outside = ImageChops.invert(mask)
+    if field == "font_italic" and ImageChops.darker(delta, outside).getbbox():
+        return None
+    if field == "line_weight_pt":
+        # A shifted PDF page rasterizes even unchanged text with different gray
+        # fringes. Compare 50%-coverage silhouettes within one pixel both ways.
+        silhouettes = [im.point(lambda c: 255 if c >= 128 else 0) for im in (left, right)]
+        for source, other in (silhouettes, silhouettes[::-1]):
+            extra = ImageChops.subtract(source.filter(ImageFilter.MinFilter(3)), other)
+            if ImageChops.darker(extra, outside).getbbox():
+                return None
+
+        def brightness(im):
+            return sum(i * count for i, count in enumerate(im.histogram(mask)))
+        if (brightness(left) - brightness(right)) * sign <= 0:
+            return None
+    return {"offset_px": [dx, dy], "diff_bbox": list(changed)}
+
+
+def single_style_change(before, after, failures, args):
+    """Only a single existing text fragment or rectangular module may opt in."""
+    if failures == [UPSTREAM_UNKNOWN_EFFECTIVE_FIELD]:
+        field, kind = "font_italic", "text_block"
+    elif failures == [UPSTREAM_WEAK_STYLE]:
+        field, kind = "line_weight_pt", "process_box"
+    else:
+        return None
+    if len(before.get("nodes", [])) != len(after.get("nodes", [])):
+        return None
+    if {**before, "nodes": after.get("nodes")} != after:
+        return None
+    changes = [(a, b) for a, b in zip(before["nodes"], after["nodes"], strict=True) if a != b]
+    if len(changes) != 1:
+        return None
+    left, right = changes[0]
+    old = left.get("style", {}).get(field)
+    new = right.get("style", {}).get(field)
+    if left.get("type") != kind or old == new or left["id"] not in (args.allow_id or []):
+        return None
+    if field == "font_italic":
+        if not left.get("text") or not all(type(v) is bool for v in (old, new)):
+            return None
+    elif not all(type(v) in (int, float) and math.isfinite(v) and v > 0 for v in (old, new)):
+        return None
+    if {**left, "style": {**left["style"], field: new}} != right:
+        return None
+    scene = engine.normalize_scene_coordinates(before)
+    node = next(n for n in scene["nodes"] if n["id"] == left["id"])
+    pixels = style_pixels(node, scene["page"]["height"], field, old, new, args)
+    if pixels:
+        return {"field": field, "id": left["id"], "pixel_diff": pixels}
+    return None
+
+
 def compare(args):
     before_scene = read_json(args.before_scene)
     after_scene = read_json(args.after_scene)
@@ -404,12 +530,20 @@ def compare(args):
             fallback = font_size_noop_fallback(
                 before_scene, after_scene, gate_failures, args.before_png, args.after_png
             )
-            if fallback is None:
-                raise ValueError(report["noop_gate"])
-            report["font_size_fallback"] = fallback
-            report["noop_gate_status"] = "passed_by_local_pixel_checked_font_size_fallback"
-            print("Local font-size fallback passed with a nonzero pixel diff:", fallback["pixel_diff"])
+            if fallback is not None:
+                report["font_size_fallback"] = fallback
+                report["noop_gate_status"] = "passed_by_local_pixel_checked_font_size_fallback"
+            else:
+                fallback = single_style_change(before_scene, after_scene, gate_failures, args)
+                if fallback is None:
+                    raise ValueError(report["noop_gate"])
+                report["style_fallback"] = fallback
+                report["noop_gate_status"] = "passed_by_local_pixel_checked_style_fallback"
+            print("Verified local pixel change:", fallback["pixel_diff"])
         else:
+            # Upstream rejects weak-only and unknown-only diffs, but accepts a mix of both.
+            if "- effective scene changes: 0" in result.stdout.splitlines():
+                raise ValueError("No recognized effective change; mixed weak and unknown fields")
             report["noop_gate_status"] = "passed_upstream"
         report["status"] = "passed"
         print("Changed objects:", ", ".join(changes["objects"]))

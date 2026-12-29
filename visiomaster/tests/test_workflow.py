@@ -5,6 +5,9 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+from PIL import Image, ImageDraw
+
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("visiomaster_workflow", ROOT / "scripts" / "visio_workflow.py")
 workflow = importlib.util.module_from_spec(SPEC)
@@ -61,7 +64,6 @@ def test_cjk_font_uses_asian_font_cell_without_touching_underline(monkeypatch) -
         workflow, "font_resolution_for_style",
         lambda style, text: SimpleNamespace(resolved="SimSun"),
     )
-    monkeypatch.setattr(workflow, "has_cjk_text", lambda text: True)
     shape = Shape()
 
     workflow.fix_cjk_font(shape, {}, shape.Text)
@@ -72,6 +74,15 @@ def test_cjk_font_uses_asian_font_cell_without_touching_underline(monkeypatch) -
     assert workflow.character_font_rows(shape) == [
         {"row": 0, "font": 'FONT("SimSun")', "asian_font": 'FONT("SimSun")'}
     ]
+    monkeypatch.setattr(workflow, "font_resolution_for_style",
+                        lambda *_: SimpleNamespace(resolved="Times New Roman"))
+    shape.Text = "≥"
+    style = {"font_family": "Times New Roman"}
+    workflow.fix_cjk_font(shape, style, shape.Text, formula_fragment=True)
+    assert shape.cells[(3, 0, 51)].FormulaU == 'FONT("Times New Roman")'
+    shape.cells.clear()
+    workflow.fix_cjk_font(shape, style, "P", formula_fragment=True)
+    assert not shape.cells
 
 
 def test_font_size_fallback_requires_only_font_size_and_visible_pixels(tmp_path: Path) -> None:
@@ -87,8 +98,6 @@ def test_font_size_fallback_requires_only_font_size_and_visible_pixels(tmp_path:
     after["nodes"][0]["style"]["font_size_pt"] = 18
     before_png = tmp_path / "before.png"
     after_png = tmp_path / "after.png"
-    from PIL import Image, ImageDraw
-
     for path, width in ((before_png, 1), (after_png, 2)):
         image = Image.new("RGB", (8, 8), "white")
         ImageDraw.Draw(image).rectangle((0, 0, width - 1, 1), fill="black")
@@ -118,3 +127,76 @@ def test_font_size_fallback_requires_only_font_size_and_visible_pixels(tmp_path:
         after_png,
         after_png,
     ) is None
+
+
+def style_pair(tmp_path, field, *, extra=0, stray=False, unchanged=False):
+    italic = field == "font_italic"
+    args = SimpleNamespace(allow_id=["part"], allow_page=False, report=tmp_path / "diff.json")
+    for side, second in (("before", False), ("after", True)):
+        value = second if italic else (3 if second else 1)
+        node = dict(id="part", type="text_block" if italic else "process_box",
+                    text="P" if italic else "", style={field: value},
+                    x=4/72, y=4/72, w=20/72, h=20/72)
+        scene = tmp_path / (side + ".scene.json")
+        workflow.write_report(scene, {"page": {"height": 28/72, "width": 52/72, "units": "in"},
+                                      "nodes": [node], "edges": []})
+        png = tmp_path / (side + ".png")
+        setattr(args, side + "_scene", str(scene))
+        setattr(args, side + "_png", str(png))
+        grow = int(second and not italic and not unchanged)
+        dx = grow + (extra if second else 0)
+        image = Image.new("RGB", (51 + dx, 25 + 2*grow), "white")
+        pen = ImageDraw.Draw(image)
+        pen.rectangle((2, 2, 22 + 2*grow, 22 + 2*grow), outline="black", width=1 + 2*grow)
+        pen.rectangle((34+dx, 3+grow, 48+dx, 21+grow), outline="black")
+        pen.line((10+dx, 17+grow, 10+dx+int(italic and second and not unchanged)*3, 7+grow), fill="black")
+        if second and stray:
+            pen.rectangle((38+dx, 10, 42+dx, 13), fill="black")
+        image.save(png, dpi=(72, 72))
+        workflow.write_report(png.with_suffix(".render.json"), {
+            "status": "rendered_pending_visual_review", "scene_sha256": workflow.sha256(scene),
+            "outputs": {"png": {"sha256": workflow.sha256(png)}},
+            "export_padding": {"dpi": 72, "padding_px": 2, "scaled_objects": False,
+                               "size_px": list(image.size), "translation_in": [(dx-2)/72, (grow+1)/72]},
+        })
+    return args
+
+
+@pytest.mark.parametrize("field", ["font_italic", "line_weight_pt"])
+def test_compare_local_style(tmp_path, field):
+    args = style_pair(tmp_path, field)
+    workflow.compare(args)
+    assert workflow.read_json(args.report)["style_fallback"]["field"] == field
+    args.allow_id = ["different"]
+    with pytest.raises(ValueError, match="outside requested"):
+        workflow.compare(args)
+    args.allow_id = ["part"]
+    changed = workflow.read_json(args.after_scene)
+    changed["nodes"][0]["style"]["unknown_test"] = True
+    workflow.write_report(args.after_scene, changed)
+    with pytest.raises(ValueError, match="ROUND NO-OP GATE FAILED|No recognized effective change"):
+        workflow.compare(args)
+
+
+@pytest.mark.parametrize("field,options", [
+    ("font_italic", {"unchanged": True}), ("font_italic", {"stray": True}),
+    ("line_weight_pt", {"unchanged": True}), ("line_weight_pt", {"stray": True}),
+    ("line_weight_pt", {"extra": 4}),
+])
+def test_compare_rejects_unexplained_pixels(tmp_path, field, options):
+    with pytest.raises(ValueError, match="ROUND NO-OP GATE FAILED"):
+        workflow.compare(style_pair(tmp_path, field, **options))
+
+
+def test_style_check_rejects_stale_report_and_mismatched_resolution(tmp_path):
+    args = style_pair(tmp_path, "line_weight_pt")
+    report = Path(args.after_png).with_suffix(".render.json")
+    data = workflow.read_json(report)
+    data["export_padding"]["dpi"] = 144
+    workflow.write_report(report, data)
+    with pytest.raises(ValueError, match="ROUND NO-OP GATE FAILED"):
+        workflow.compare(args)
+    data["scene_sha256"] = "stale"
+    workflow.write_report(report, data)
+    with pytest.raises(ValueError, match="does not match"):
+        workflow.compare(args)

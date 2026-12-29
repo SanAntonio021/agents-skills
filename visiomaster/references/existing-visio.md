@@ -30,7 +30,9 @@ python <skill-dir>/scripts/visio_edit.py apply <input.vsdx> --plan <process-dir>
 
 `line` 箭头和线型使用 Visio 的数值代码，例如 `end_arrow: 4`、`line_pattern: 2`；实际图面核对样式，不能凭代码推定观感。完整 `points` 与端点操作分开执行；同一端点不可同时指定坐标和粘连。粘连写法如 `end_glue: {"shape_id": 2, "position": [0, 0.5]}`，position 为目标框的归一化位置，也可指定 `cell`，默认 PinX。保存前回读实际目标，保存后再次核对连接。
 
-富文本范围使用 Visio Characters 的偏移。首版仅支持 BMP 字符的局部文字或格式修改，包括常用中文；包含 emoji 等非 BMP 字符的范围编辑明确拒绝，不能把 Python 字符下标直接当作 Visio 偏移。局部字号当前要求整数点。含文本字段的文字替换、复杂曲线路径或无法核实的分组缩放会报告具体对象。
+富文本范围使用 Visio Characters 的偏移。首版仅支持 BMP 字符的局部文字或格式修改，包括常用中文；包含 emoji 等非 BMP 字符的范围编辑明确拒绝，不能把 Python 字符下标直接当作 Visio 偏移。含文本字段的文字替换、复杂曲线路径或无法核实的分组缩放会报告具体对象。
+
+`visio_edit.py` 仅支持整数磅的局部字号，不能直接改正斜体或线宽。逐项说明未能修改的对象。只改获准范围，场景与当前图一致且允许重建时才改场景。仅有 VSDX 或已有手工改动时保留原生对象并另存，无法完整同步时以新版 VSDX 为准，不用过期场景重画。
 
 ## 原生连接和普通线段
 

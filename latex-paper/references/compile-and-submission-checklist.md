@@ -89,6 +89,7 @@ for k in sorted(set(caps) | set(refs)):
 
 ## 投稿前自查
 
+- [ ] 正文、图题、表格和附件中的数值占位 `X` 已换成实测值，缺图已补齐，临时图框已换成正式图件。按上下文排除变量 `$X$`、罗马数字编号 `Table X` 和 `Section X`、专名 `X 波段` 和 `X-band`。
 - [ ] 零 error；undefined/multiply defined/citation 警告清零
 - [ ] 每个 figure/table/equation 都在正文被 `\ref` 引用过
 - [ ] 参考文献无重复条目、无预印本冒充正式版（存疑的转 `paper-download` 核对）

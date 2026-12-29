@@ -23,6 +23,10 @@ pandoc 能做结构转换，但论文投稿级别的 tex 需要在它的输出�
 | 多行推导 | `align` 环境 | 对齐符 `&` 放关系符前 |
 | 正体单位/缩写混进斜体 | `\mathrm{}` 或 siunitx | SNR、BER 这类缩写在数学环境里用 `\mathrm{SNR}` |
 
+## 补实验前的预览
+
+`siunitx` 默认按数字解析量值，不能用 `\SI{X}{...}`。保留未定数值，写成 `X~\si{\GHz}` 或 `$X\,\mathrm{GHz}$`，将 `X%` 转为 `X\%`。`S` 列用 `{X}` 保护文本。缺图时只在预览用的 `.tex` 中以 `\fbox{\rule{0pt}{3cm}\rule{0.9\linewidth}{0pt}}` 暂代 `\includegraphics`，保留原文、正式图题和标签。
+
 ## 图
 
 ```latex

@@ -59,7 +59,8 @@ sections/ 拆分只在稿子超长或多人协作时用；单人单稿默认单�
 
 - 章节、公式、图、表全部加 `\label`，从一开始就用 `\ref`/`\eqref`/`\cite`，不留裸编号。
 - 数值和单位统一用 siunitx（`\SI{300}{\GHz}`、`\SI{20}{Gbit/s}`）；模板与 siunitx 冲突时退回 `$300\,\mathrm{GHz}$` 风格并全文统一。
-- 图先用 paper-figure-review 的可投稿版本；没有成品图时插占位并记入待办，不阻塞正文转换。
+- [补实验前](../ieee-manuscript-edit/SKILL.md#先写论文后补实验)可先编译预览。未定量值写 `X~\si{\GHz}` 或 `$X\,\mathrm{GHz}$`，不用 `\SI{X}{...}`。百分数写 `X\%`，`S` 列写 `{X}`。
+- 图先用 paper-figure-review 的可投稿版本。缺图时仅在预览用的 `.tex` 中放临时空白框，保留正文和正式图题。
 
 ### 4. 参考文献
 
@@ -81,6 +82,8 @@ sections/ 拆分只在稿子超长或多人协作时用；单人单稿默认单�
 - 默认 `latexmk -pdf main.tex`；没有 latexmk 用 pdflatex → bibtex → pdflatex ×2。
 - 通过标准：零 error；warning 里 undefined references、multiply defined labels、citation undefined 必须清零；overfull hbox 超过 10 pt 的逐条处理。
 - 常见报错对照和处理见 [references/compile-and-submission-checklist.md](references/compile-and-submission-checklist.md)。
+
+投稿前无论是否打包，都按[投稿前自查](references/compile-and-submission-checklist.md#投稿前自查)核对，补齐实测数值和正式图件后再提交。
 
 ### 7. 条件性投稿打包
 

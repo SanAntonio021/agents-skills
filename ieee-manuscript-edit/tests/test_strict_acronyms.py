@@ -222,6 +222,39 @@ def test_units_standards_chemistry_s_parameters_and_roman_contexts(tmp_path: Pat
     assert not report["unresolved"]
 
 
+@pytest.mark.parametrize(
+    ("language", "body", "heading", "caption"),
+    [
+        ("zh", "载频为 X GHz，增益为 X dB，误码率为 X，效率为 X%。", "误码率", "图 3 载频为 X GHz 时的误码率。"),
+        ("en", "At X GHz, the gain is X dB, the error rate is X, and the efficiency is X%.",
+         "Error rate", "Fig. 3. Error rate at X GHz."),
+    ],
+)
+def test_single_x_in_experimental_drafts_is_not_an_acronym(
+    tmp_path: Path, language: str, body: str, heading: str, caption: str
+) -> None:
+    source = write(tmp_path / "paper.md", f"{body}\n\n| {heading} |\n|---|\n| X |\n\n{caption}\n")
+
+    report = run_strict([source], terms_root(tmp_path), language)
+
+    assert not report["blocking_findings"]
+    assert not report["unresolved"]
+    assert any(scope["kind"] == "caption" for scope in report["scopes"])
+
+
+@pytest.mark.parametrize(("language", "sentence"), [("zh", "增益为 {} dB。"), ("en", "The gain is {} dB.")])
+@pytest.mark.parametrize("token", ["XX", "TBD"])
+def test_long_placeholders_in_numeric_positions_are_blocked(
+    tmp_path: Path, language: str, sentence: str, token: str
+) -> None:
+    source = write(tmp_path / "paper.md", sentence.format(token) + "\n")
+
+    report = run_strict([source], terms_root(tmp_path), language)
+
+    assert report["status"] == "blocked"
+    assert any(token in item["evidence"] for item in findings(report, "blocking_findings", "ACR_NOT_WHITELISTED"))
+
+
 def test_competitive_numeric_and_roman_counterexamples_are_blocked(tmp_path: Path) -> None:
     vocab = terms_root(tmp_path)
     source = write(tmp_path / "paper.md", "OFDM-IM-16, 16-ABC, and isolated IV.\n")

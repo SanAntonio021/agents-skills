@@ -70,6 +70,11 @@ def test_local_review_marks_changes_in_the_file_and_tracks_reading_order():
         assert fragment in local
 
 
+def test_unfinished_paper_figures_keep_only_the_caption():
+    figures = COMMON.read_text(encoding="utf-8").split("**图件**", 1)[1].splitlines()[0]
+    assert "论文未出图时只留正式图题，不写画图要求" in figures
+
+
 def test_local_markdown_auto_scan_and_reading_pointer_rules_are_explicit():
     common = COMMON.read_text(encoding="utf-8")
     local = common.split("### 本地通读", 1)[1].split("\n### ", 1)[0]

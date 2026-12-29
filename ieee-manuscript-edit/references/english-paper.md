@@ -8,6 +8,7 @@ Load this file only for `mode=en_paper` or an English final audit.
 - Introduction: established knowledge, the unresolved gap, and the paper's response. List contributions only when they are distinct.
 - Methods: object, setup, conditions, parameters, procedure, and rationale needed for reproduction.
 - Results: observations first, interpretation second. State why a representative operating point was selected.
+  - When [drafting before measurements](../SKILL.md#先写论文后补实验), use a single unbracketed X for each unknown value. If the direction is uncertain, write “The data rates of the two schemes are X and X Gbps, respectively.” Do not claim a significant gain without data or use X for a missing section number.
 - Conclusion: answer the research question within the tested scope. Do not copy the abstract or results paragraph.
   - Keep only the numbers that support the main finding or a key comparison. When a number is needed, state the value reported in the body without adding "about" or "approximately"; otherwise use qualitative wording.
   - Define statistical criteria such as the median once in the body. In the conclusion, state the outcome (for example, "met the threshold") without restating the criterion. If a retained number is itself a statistic, keep its name (for example, "median") so it is not misread. Never drop the criterion definition from the body.

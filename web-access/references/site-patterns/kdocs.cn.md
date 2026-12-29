@@ -1,7 +1,7 @@
 ---
 domain: kdocs.cn
 aliases: [金山文档, WPS云文档, WPS 云文档, WPS表格]
-updated: 2026-12-01
+updated: 2026-12-28
 ---
 
 ## 平台特征
@@ -50,6 +50,7 @@ const cellText = await (await sheet.Range('A1')).Text;
 ## 已知陷阱
 
 - **访客态“伪可编辑”**：公开协作链接在未登录时 `user_acl.isLinkWrite` 与 `checkCanEdit()` 仍可能返回 `true`，但真正写入单元格时会触发登录拦截或页面跳转，导致 `/eval` 报 `Inspected target navigated or closed` 且内容未保存。写入前先检查 `window.APP.userid`（非 `fake_`）且无“立即登录 / Sign in Now”提示；需要登录时再走账号登录或用户接管流程（2026-12-01）。
+- **微信扫码后可能停在多账号选择页**：WPS 微信扫码通过后，页面常会先进入多账号选择页，此时尚未真正完成登录，重新打开目标文档仍会停在 `fake_` 访客态。首次将登录页交给用户时，一次性提醒用户完成全部步骤：扫码后如出现账号选择页，先选定具备编辑和下载权限的账号并点击 `Sign In`（登录），等页面跳回金山文档表格后再回复，避免因为只停在扫码完成而反复交接登录（2026-12-28）。
 - **三个易混淆的文件上传入口**：`Insert` 工具栏右侧的 `Local Files` 是插入本地附件（`<input>` 的 `accept` 含 `.pptx/.xls`）；`Picture` 下拉里的 `Place over Cells` 是浮动图片（不是单元格嵌图）；只有展开 `Place in Cell >` 二级菜单里的 `Local` 才是嵌入单元格图片。务必校验目标 `<input>` 的 `accept` 与父级文案，避免误传（2026-12-01）。
 - **合成鼠标事件不展开 `Place in Cell >` 二级菜单**：对菜单项派发合成 `mouseover`/`mouseenter` 或查 React 属性无效（菜单为 Vue 组件），且 AX snapshot 对该项调用 `hover` 可能报 `STALE_REF (detached)`；直接对菜单项实时坐标执行 `/click-at` 可稳定展开二级菜单（2026-12-01）。
 - **连续截图可能触发 `CDP_TIMEOUT`**：表格内嵌多张大图后，在刚切换选区或刚完成首帧截图后立刻再截 PNG 可能超时返回 504；验证截图留出 2–3 秒间隔，必要时改用 `format=jpeg`（2026-12-01）。

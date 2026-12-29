@@ -375,43 +375,41 @@ class OwnedApplication:
     operation_completed: bool = False
 
 
-def _completed_process_self_exited(
-    owner: OwnedApplication, error: BaseException, *, checking_count: bool = False
-) -> bool:
-    if not (owner.operation_completed and owner.identity_verified and owner.process is not None):
-        return False
-    # After the last Close, pywin32 can lose the Count dispatch member before
-    # it reports a disconnected RPC server. Do not extend this to Quit errors.
-    cause = error.__cause__
-    missing_count = (
-        checking_count and owner.collection_name == "Presentations"
-        and isinstance(cause, AttributeError) and cause.args == ("<unknown>.Count",)
-        and getattr(cause, "name", None) in (None, "Count")
-    )
+def _extract_hresult(error: BaseException) -> int | None:
     current: BaseException | None = error
-    disconnect_hresult = None
     while current is not None:
         hresult = getattr(current, "hresult", None)
-        # PowerPoint may report either a disconnected object or an unavailable
-        # RPC server after closing the last presentation and exiting normally.
-        # Neither error is sufficient without the bound process checks below.
-        if hresult in (-2147417848, -2147023174):
-            disconnect_hresult = hresult
+        if isinstance(hresult, int) and not isinstance(hresult, bool):
+            return hresult
+        if type(current).__name__ == "com_error" and current.args:
+            code = current.args[0]
+            if isinstance(code, int) and not isinstance(code, bool):
+                return code
         current = current.__cause__
-    if disconnect_hresult is None and not missing_count:
+    return None
+
+
+def _completed_process_self_exited(owner: OwnedApplication, error: BaseException) -> bool:
+    if not (
+        owner.operation_completed
+        and owner.identity_verified
+        and owner.process is not None
+        and owner.collection_name == "Presentations"
+    ):
         return False
     try:
         exit_code = owner.process.wait(timeout=3)
     except (subprocess.TimeoutExpired, OSError):
         return False
-    if exit_code != 0:
+    if not isinstance(exit_code, int) or isinstance(exit_code, bool) or exit_code != 0:
         return False
+    disconnect_hresult = _extract_hresult(error)
     owner.metadata["cleanup"] = "self_exited"
     owner.metadata["cleanup_exit_code"] = exit_code
     if disconnect_hresult is not None:
         owner.metadata["cleanup_hresult"] = disconnect_hresult
     else:
-        owner.metadata["cleanup_reason"] = "presentation_count_unavailable"
+        owner.metadata["cleanup_reason"] = _exception_text(error.__cause__ or error)
     owner.created_by_task = False
     return True
 
@@ -426,7 +424,7 @@ def quit_owned_application(owner: OwnedApplication) -> None:
     try:
         count = _collection_count(owner.application, owner.collection_name)
     except OwnershipFailure as exc:
-        if _completed_process_self_exited(owner, exc, checking_count=True):
+        if _completed_process_self_exited(owner, exc):
             return
         raise
     if count != 0:

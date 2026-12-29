@@ -98,7 +98,7 @@ class DirectPowerPointTests(unittest.TestCase):
                         child.wait.assert_called_once_with(timeout=3)
                         self.assertEqual(owner.metadata["cleanup"], "self_exited")
                         self.assertEqual(owner.metadata["cleanup_exit_code"], 0)
-                        self.assertEqual(owner.metadata["cleanup_reason"], "presentation_count_unavailable")
+                        self.assertIn("AttributeError", owner.metadata["cleanup_reason"])
                         self.assertNotIn("cleanup_hresult", owner.metadata)
                         self.assertFalse(owner.created_by_task)
                     else:
@@ -107,23 +107,52 @@ class DirectPowerPointTests(unittest.TestCase):
                         self.assertNotIn("cleanup", owner.metadata)
                 self.assertEqual(app.quit_calls, 0)
 
-    def test_missing_count_exception_is_specific_to_powerpoint_count_check(self):
-        for target, message in (("Documents", "<unknown>.Count"),
-                                ("Presentations", "<unknown>.Other"),
-                                ("Presentations", "unrelated.Count"),
-                                ("Quit", "<unknown>.Count")):
-            with self.subTest(target=target, message=message):
-                owner, child, app = self.owner()
-                if target == "Quit":
-                    failure = patch.object(app, "Quit", side_effect=AttributeError(message))
-                else:
-                    owner.collection_name = target
-                    app.Documents = app.Presentations
-                    failure = patch.object(type(app.Presentations), "Count", new_callable=PropertyMock,
-                                           side_effect=AttributeError(message))
-                with failure, self.assertRaises(gate.OwnershipFailure):
-                    gate.quit_owned_application(owner)
-                child.wait.assert_not_called()
+    def test_any_powerpoint_teardown_com_error_succeeds_only_on_clean_bound_exit(self):
+        class com_error(Exception):
+            pass
+
+        e_nointerface_args = com_error(-2147467262, "No such interface supported", None, None)
+        for label, target, err, expected_hresult in (
+            ("e_nointerface_hresult", "Count", disconnected_failure(-2147467262), -2147467262),
+            ("e_nointerface_com_error_args", "Count", e_nointerface_args, -2147467262),
+            ("attribute_error_on_count", "Count", AttributeError("unrelated.Count"), None),
+            ("quit_teardown_error", "Quit", e_nointerface_args, -2147467262),
+        ):
+            for kwargs, wait_error, accepted in self.exit_cases():
+                with self.subTest(label=label, kwargs=kwargs, wait_error=wait_error):
+                    owner, child, app = self.owner(**kwargs)
+                    child.wait.side_effect = wait_error
+                    if target == "Quit":
+                        ctx = patch.object(app, "Quit", side_effect=err)
+                    elif isinstance(err, gate.OwnershipFailure):
+                        ctx = patch.object(gate, "_collection_count", side_effect=err)
+                    else:
+                        ctx = patch.object(type(app.Presentations), "Count", new_callable=PropertyMock, side_effect=err)
+                    with ctx:
+                        if accepted:
+                            gate.quit_owned_application(owner)
+                            child.wait.assert_called_once_with(timeout=3)
+                            self.assertEqual(owner.metadata["cleanup"], "self_exited")
+                            self.assertEqual(owner.metadata["cleanup_exit_code"], 0)
+                            if expected_hresult is not None:
+                                self.assertEqual(owner.metadata["cleanup_hresult"], expected_hresult)
+                            else:
+                                self.assertIn("AttributeError", owner.metadata["cleanup_reason"])
+                            self.assertFalse(owner.created_by_task)
+                        else:
+                            with self.assertRaises(gate.OwnershipFailure):
+                                gate.quit_owned_application(owner)
+                            self.assertNotIn("cleanup", owner.metadata)
+
+    def test_non_powerpoint_collection_never_uses_powerpoint_self_exit(self):
+        owner, child, app = self.owner()
+        owner.collection_name = "Documents"
+        app.Documents = app.Presentations
+        with patch.object(type(app.Presentations), "Count", new_callable=PropertyMock,
+                          side_effect=AttributeError("<unknown>.Count")):
+            with self.assertRaises(gate.OwnershipFailure):
+                gate.quit_owned_application(owner)
+        child.wait.assert_not_called()
 
     def test_alive_process_after_disconnect_is_not_success(self):
         owner, child, app = self.owner()
@@ -191,14 +220,16 @@ class DirectPowerPointTests(unittest.TestCase):
                 child.wait.assert_not_called()
                 self.assertEqual(app.quit_calls, 0)
 
-    def test_other_com_failure_does_not_use_process_exit_exception(self):
+    def test_other_com_failure_on_live_process_fails_closed(self):
         owner, child, app = self.owner()
+        child.wait.side_effect = subprocess.TimeoutExpired("POWERPNT.EXE", 3)
         failure = gate.OwnershipFailure("permission denied")
         failure.__cause__ = OSError("unrelated failure")
         with patch.object(gate, "_collection_count", side_effect=failure):
             with self.assertRaises(gate.OwnershipFailure):
                 gate.quit_owned_application(owner)
-        child.wait.assert_not_called()
+        child.wait.assert_called_once_with(timeout=3)
+        self.assertNotIn("cleanup", owner.metadata)
         self.assertEqual(app.quit_calls, 0)
 
     def test_empty_connected_instance_uses_normal_quit(self):

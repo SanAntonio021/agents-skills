@@ -30,7 +30,7 @@ description: >
 - 扩展提示损坏、更新失败或重启后复发：[浏览器扩展恢复](references/browser-extension-recovery.md)。
 - 门户 DNS、路由排除、PktMon 或自动登录：[本地认证门户](references/local-auth-portal.md)。有线和 Wi-Fi 表现不一致时，先按网卡核对 DNS 和 DHCP 租约。只读排查不释放租约、不切换网卡。
 - 将带链的 Clash YAML 交给 Shadowrocket、配置 URL、一键深链接或二维码：[Shadowrocket 配置分享](references/shadowrocket-sharing.md)。
-- url-test、延迟容差、提前测速、自然周期与持续连接：[延迟优先](references/url-test-latency-priority.md)。
+- url-test、延迟容差、目标站探活与 `expected-status` 边界、提前测速、自然周期与持续连接：[延迟优先](references/url-test-latency-priority.md)。
 - Google 搜索位置与实际出口不符：[搜索位置](references/google-search-location.md)。
 - 来源与历史依据：[来源登记](references/upstream-sources.md)，仅维护来源时读取。
 

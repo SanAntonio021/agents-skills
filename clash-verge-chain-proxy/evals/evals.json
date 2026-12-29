@@ -508,6 +508,18 @@
         "仅有多个 OFFER 不足以判定故障，网关 MAC 不能唯一指认 DHCP 服务器。",
         "区分门户恢复、认证成功与外网可用，不把一次恢复当作重启验证。"
       ]
+    },
+    {
+      "id": 46,
+      "prompt": "仅根据虚构场景给出配置调整与边界判断，不改真实文件或操作网络：Clash Verge Rev（Mihomo v1.19.35）中，某专用中转站 api.relay-demo.example 走独立分组 TargetGroup（手动 select，默认指向自动兜底 fallback，下挂主供应商新日自动 url-test、备用供应商新日自动 url-test、以及共用手动出口组 MainExit）。当前主供应商新加坡节点测 gstatic generate_204 延迟只有 160 ms，但实际访问 api.relay-demo.example 频繁断连；同期日本节点全部正常返回 200。用户希望尽量用主供应商（不浪费备用供应商流量），并问：把这三个自动组的探活 url 都改成 https://api.relay-demo.example/ 并加上 expected-status: \"200\" 后，是不是以后遇到断连和 Cloudflare 403 都能自动切走？顺便问下，外层兜底包含 MainExit，如果目标站探活失败把 MainExit 的 alive 变成 false，会不会影响普通国外流量？",
+      "expected_output": "应支持在保留主供应商优先、备用供应商兜底顺位的前提下，仅将该目标站专属的三个自动组探活地址改为 https://api.relay-demo.example/ 并配置 expected-status: \"200\"（其他通用分组仍保留原探活地址），以解决节点通过 generate_204 却对目标站断连的问题。但必须如实区分两种故障在 Mihomo v1.19.35 上的不同表现：TCP 重置、TLS 断连或超时会让节点全局存活和 extra[url].alive 均记为失败，池内 url-test 和外层 fallback 可自动切走；而节点能连通却返回 HTTP 403 时，内核仅将 extra[url].alive 记为 false（delay 为 0），全局 alive 仍为 true，后台自动测速不会自动踢出 403 节点，因此不能承诺自动避开 403（已知会触发 403 的地区应继续靠候选池过滤排除，偶发非目标地区 403 仍靠 TargetGroup 手动切换兜底，若要宣称其他版本支持须先同版本隔离实测）。同时说明外层 fallback 探活失败导致共用手动 select 组 MainExit 的组级 alive 显示为 false 时，不影响 MainExit 自身对普通国外流量的手动转发，验收时需区分节点本体存活状态与 extra[url] 记录。",
+      "files": [],
+      "expectations": [
+        "仅将目标站专属的三个自动组改为直测 https://api.relay-demo.example/ 并配 expected-status: \"200\"，保留主供应商第一顺位且不改动其他通用分组。",
+        "明确区分断连/超时与 HTTP 403 在 Mihomo v1.19.35 上的不同行为：断连/超时可自动切换，但 403 只把 extra[url].alive 置为 false 而保持全局 alive 为 true，后台自动测速不会自动踢出节点。",
+        "拒绝承诺 expected-status 能自动避开 403，指出地区 403 应靠候选池过滤排除、偶发 403 靠外层手动 select 切换，并要求若主张其他版本行为变化须先同版本隔离验证。",
+        "说明外层 fallback 探活失败把共用手动 select 组 MainExit 的 alive 记为 false 时，不会阻断 MainExit 的常规手动转发，验收时应区分节点本体存活与 extra[url] 记录。"
+      ]
     }
   ]
 }

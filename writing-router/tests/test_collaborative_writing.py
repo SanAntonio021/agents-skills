@@ -74,7 +74,10 @@ def test_local_markdown_auto_scan_and_reading_pointer_rules_are_explicit():
     common = COMMON.read_text(encoding="utf-8")
     local = common.split("### 本地通读", 1)[1].split("\n### ", 1)[0]
     for fragment in [
-        "通读改稿中，用户指出一类写法毛病时",
+        "首次只点一处时，只改当前处并加粗", "不主动通篇搜改同类，也不请另一家模型",
+        "不同位置累计出现两处", "同一句或同一段算一处", "同一处反复改不算第二处",
+        "明确要求把该类问题全文改掉", "不再自动重复", "不另建计数文件",
+        "不计入同类次数", "首次与本轮相关用户原话", "本轮应请另一家模型却未执行",
         "自动请另一家厂商的首选模型只读查一次全文同类问题",
         "用户点名的那一处与顺带查出的后文同类改动一样",
         "连同用户点名处一起加粗写入",
@@ -105,9 +108,11 @@ def test_shared_rules_scope_the_exception_to_local_markdown():
     if not shared.exists():
         pytest.skip("Host shared-rule file is not part of the standalone skills repository")
     text = shared.read_text(encoding="utf-8")
-    assert "本地 Markdown 长文稿通读中，用户指出一类写法毛病时" in text
+    assert "本地 Markdown 长文稿通读中，用户指出的同一类写法毛病在不同位置累计出现两处" in text
+    assert "或用户明确要求把该类问题全文改掉时" in text
+    assert "首次只点一处" in text
     assert "只改当前处" in text
-    assert "每次新指出一类问题单独查一次，改完不自动复查" in text
+    assert "每类问题达到触发条件后最多自动查一次，改完不自动复查" in text
 
 
 def test_batch_confirmation_is_scoped_to_online_and_chat_drafts():

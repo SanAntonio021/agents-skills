@@ -1081,7 +1081,16 @@ def add_table(slide, block, area, font, size=16, *, strict_density=False, planne
 
 _OVERVIEW_X = (0.40, 6.83)
 _OVERVIEW_TOP, _OVERVIEW_WIDTH, _OVERVIEW_HEIGHT = 1.05, 6.10, 6.22
-_OVERVIEW_COLORS = (PRIMARY_BLUE, "124E42", "7A431D")
+_OVERVIEW_BANNER_HEIGHT = 0.42
+_OVERVIEW_BANNER_PAD_X = 0.14
+_OVERVIEW_BANNER_GAP = 6
+_OVERVIEW_BANNER_RADIUS = 0.22
+_OVERVIEW_STYLES = (
+    (PRIMARY_BLUE, "E2EEF5", "A8C4D8"),
+    ("124E42", "E2F2EC", "A3CFC0"),
+    ("7A431D", "FAEBDC", "DFBA96"),
+    ("2E3A6E", "E7EAF7", "B4BDE0"),
+)
 _OVERVIEW_SPACING = 1.05
 _GROUP_GAP = 12
 
@@ -1101,6 +1110,17 @@ class _OverviewRow(NamedTuple):
     def lines(self):
         usable_em = (_OVERVIEW_WIDTH - self.indent) * 72 * 0.9 / self.size
         return len(_wrap_table_cell(self.text, usable_em, 1.05 if self.bold else 1.0))
+
+
+class _OverviewGroupPlan(NamedTuple):
+    title: str
+    color: str
+    fill: str
+    border: str
+    banner_top: float
+    items_top: float
+    items_height: float
+    rows: list[_OverviewRow]
 
 
 def _validate_overview_groups(slide, slide_no, *, strict):
@@ -1125,11 +1145,12 @@ def _validate_overview_groups(slide, slide_no, *, strict):
     groups = slide["overview_groups"]
     if not isinstance(groups, list) or len(groups) < (2 if number == 1 else 1):
         invalid("Provide at least two groups on the first overview or one on a continuation")
+    banner_usable_em = (_OVERVIEW_WIDTH - _OVERVIEW_BANNER_PAD_X * 2) * 72 * 0.9 / 18
     for group in groups:
         if not isinstance(group, dict) or "column" in group:
             invalid("Each group requires a title and items; columns are assigned automatically")
         title = single(group.get("title"), "group title")
-        if _OverviewRow(title, 18, PRIMARY_BLUE, 6).lines() > 1:
+        if len(_wrap_table_cell(title, banner_usable_em, 1.05)) > 1:
             invalid(f"Group title '{title}' must fit one line at 18 pt")
         items = group.get("items")
         if not isinstance(items, list) or not items:
@@ -1148,20 +1169,22 @@ def _validate_overview_groups(slide, slide_no, *, strict):
 
 
 def _plan_overview(content, slide_no):
-    """Use the same editable paragraphs for sizing and drawing, splitting only between groups."""
+    """Use the same editable banners and item textboxes for sizing and drawing, splitting only between groups."""
+    banner_pt = _OVERVIEW_BANNER_HEIGHT * 72 + _OVERVIEW_BANNER_GAP
     for size in (16, 14):
         groups, heights = [], []
         number = content.get("overview_start_index", 1)
         for i, group in enumerate(content["overview_groups"]):
-            color = _OVERVIEW_COLORS[i % len(_OVERVIEW_COLORS)]
-            rows = [_OverviewRow(group["title"].strip(), 18, color, 6)]
+            style = _OVERVIEW_STYLES[i % len(_OVERVIEW_STYLES)]
+            rows = []
             for j, item in enumerate(group["items"]):
                 rows.append(_OverviewRow(f"{number}  {item['lead'].strip()}", 16, PRIMARY_BLUE, 2))
                 gap = 10 if j + 1 < len(group["items"]) else 0
                 rows.append(_OverviewRow(item["text"].strip(), size, INK, gap, indent=0.28))
                 number += 1
-            groups.append(rows)
-            heights.append(sum(r.lines() * 1.32 * _OVERVIEW_SPACING * r.size + r.after for r in rows))
+            items_pt = sum(r.lines() * 1.32 * _OVERVIEW_SPACING * r.size + r.after for r in rows)
+            groups.append((group["title"].strip(), style, rows, items_pt))
+            heights.append(banner_pt + items_pt)
 
         def height(values):
             return sum(values) + max(0, len(values) - 1) * _GROUP_GAP
@@ -1173,12 +1196,26 @@ def _plan_overview(content, slide_no):
         for name, parts, sizes in (("左栏", groups[:split], heights[:split]),
                                    ("右栏", groups[split:], heights[split:])):
             if height(sizes) > _OVERVIEW_HEIGHT * 72:
-                overflow.append(name + " " + "、".join(part[0].text for part in parts))
-            column = []
-            for part in parts:
-                column.append(part[0]._replace(before=_GROUP_GAP if column else 0))
-                column.extend(part[1:])
-            columns.append(column)
+                overflow.append(name + " " + "、".join(part[0] for part in parts))
+            y = _OVERVIEW_TOP
+            col_plans = []
+            for idx_in_col, (title, style, rows, items_pt) in enumerate(parts):
+                if idx_in_col:
+                    y += _GROUP_GAP / 72.0
+                items_top = y + _OVERVIEW_BANNER_HEIGHT + _OVERVIEW_BANNER_GAP / 72.0
+                items_h = items_pt / 72.0
+                col_plans.append(_OverviewGroupPlan(
+                    title=title,
+                    color=style[0],
+                    fill=style[1],
+                    border=style[2],
+                    banner_top=y,
+                    items_top=items_top,
+                    items_height=items_h,
+                    rows=rows,
+                ))
+                y = items_top + items_h
+            columns.append(col_plans)
         if not overflow:
             return columns
     raise DeckValidationError(f"Slide {slide_no}: {' / '.join(overflow)} 超出栏高，请按子主题拆组或按组拆续页",
@@ -1191,21 +1228,51 @@ def _add_overview(slide, columns, font):
     divider.fill.solid()
     divider.fill.fore_color.rgb = RGBColor.from_string(BORDER_LIGHT)
     divider.line.fill.background()
-    for x, rows in zip(_OVERVIEW_X, columns):
-        if not rows:
-            continue
-        box = slide.shapes.add_textbox(Inches(x), Inches(_OVERVIEW_TOP), Inches(_OVERVIEW_WIDTH), Inches(_OVERVIEW_HEIGHT))
-        frame = box.text_frame
-        frame.auto_size = MSO_AUTO_SIZE.NONE
-        frame.word_wrap = True
-        frame.margin_left = frame.margin_right = frame.margin_top = frame.margin_bottom = 0
-        frame.vertical_anchor = MSO_ANCHOR.TOP
-        for i, row in enumerate(rows):
-            p = frame.add_paragraph() if i else frame.paragraphs[0]
-            p.space_before, p.space_after = Pt(row.before), Pt(row.after)
-            p.line_spacing = _OVERVIEW_SPACING
-            p._p.get_or_add_pPr().set("marL", str(int(Inches(row.indent))))
-            _add_run(p, row.text, font, row.size, row.bold, row.color)
+    divider.shadow.inherit = False
+    for x, group_plans in zip(_OVERVIEW_X, columns):
+        for plan in group_plans:
+            banner = slide.shapes.add_shape(
+                MSO_SHAPE.ROUNDED_RECTANGLE,
+                Inches(x),
+                Inches(plan.banner_top),
+                Inches(_OVERVIEW_WIDTH),
+                Inches(_OVERVIEW_BANNER_HEIGHT),
+            )
+            banner.adjustments[0] = _OVERVIEW_BANNER_RADIUS
+            banner.fill.solid()
+            banner.fill.fore_color.rgb = RGBColor.from_string(plan.fill)
+            banner.line.color.rgb = RGBColor.from_string(plan.border)
+            banner.line.width = Pt(1.0)
+            banner.shadow.inherit = False
+            btf = banner.text_frame
+            btf.auto_size = MSO_AUTO_SIZE.NONE
+            btf.word_wrap = True
+            btf.vertical_anchor = MSO_ANCHOR.MIDDLE
+            btf.margin_left = btf.margin_right = Inches(_OVERVIEW_BANNER_PAD_X)
+            btf.margin_top = btf.margin_bottom = 0
+            bp = btf.paragraphs[0]
+            bp.alignment = PP_ALIGN.LEFT
+            bp.space_before = bp.space_after = Pt(0)
+            bp.line_spacing = 1.0
+            _add_run(bp, plan.title, font, 18, True, plan.color)
+
+            box = slide.shapes.add_textbox(
+                Inches(x),
+                Inches(plan.items_top),
+                Inches(_OVERVIEW_WIDTH),
+                Inches(plan.items_height),
+            )
+            frame = box.text_frame
+            frame.auto_size = MSO_AUTO_SIZE.NONE
+            frame.word_wrap = True
+            frame.margin_left = frame.margin_right = frame.margin_top = frame.margin_bottom = 0
+            frame.vertical_anchor = MSO_ANCHOR.TOP
+            for i, row in enumerate(plan.rows):
+                p = frame.add_paragraph() if i else frame.paragraphs[0]
+                p.space_before, p.space_after = Pt(row.before), Pt(row.after)
+                p.line_spacing = _OVERVIEW_SPACING
+                p._p.get_or_add_pPr().set("marL", str(int(Inches(row.indent))))
+                _add_run(p, row.text, font, row.size, row.bold, row.color)
 
 
 def _validate_columns_field(columns: Any, slide_no: int) -> list[dict[str, Any]]:

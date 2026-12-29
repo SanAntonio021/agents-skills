@@ -11,6 +11,7 @@ from pathlib import Path
 
 from PIL import Image
 from pptx import Presentation
+from pptx.enum.shapes import MSO_SHAPE
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -31,17 +32,28 @@ class RenderDeckTests(unittest.TestCase):
             path = Path(temp) / "groups.pptx"
             render_deck.make_pptx(deck, render_deck.validate_deck(deck, path.parent), path)
             pages = Presentation(path).slides
-            left, right = [s for s in pages[0].shapes if s.has_text_frame and s.text.startswith("组")]
-            self.assertIn("组2\n2  验证", left.text)
-            self.assertTrue(right.text.startswith("组3\n4  验证"))
-            self.assertTrue(right.text.splitlines()[-2].startswith("6  "))
-            self.assertEqual(left.text_frame.paragraphs[2]._p.pPr.get("marL"), "256032")
-            self.assertEqual(left.text_frame.paragraphs[3].space_before.pt, 12)
-            self.assertEqual(right.text_frame.paragraphs[-1].space_after.pt, 0)
-            rest = [s for s in pages[1].shapes if s.has_text_frame and s.text.startswith("组")]
-            self.assertEqual(len(rest), 1)
-            self.assertAlmostEqual(rest[0].left.inches, 0.40)
-            self.assertIn("7  验证", rest[0].text)
+            banners = [s for s in pages[0].shapes if s.has_text_frame and s.text.startswith("组")]
+            self.assertEqual([b.text for b in banners], ["组1", "组2", "组3"])
+            self.assertTrue(all(b.auto_shape_type == MSO_SHAPE.ROUNDED_RECTANGLE for b in banners))
+            self.assertEqual([round(b.left.inches, 2) for b in banners], [0.40, 0.40, 6.83])
+            self.assertEqual(len({str(b.fill.fore_color.rgb) for b in banners}), 3)
+            item_boxes = [s for s in pages[0].shapes if s.has_text_frame and s.text and s.text[0].isdigit()]
+            self.assertEqual([round(b.left.inches, 2) for b in item_boxes], [0.40, 0.40, 6.83])
+            self.assertTrue(item_boxes[0].text.startswith("1  验证"))
+            self.assertTrue(item_boxes[1].text.startswith("2  验证"))
+            self.assertTrue(item_boxes[2].text.startswith("4  验证"))
+            self.assertTrue(item_boxes[2].text.splitlines()[-2].startswith("6  "))
+            self.assertGreater(banners[1].top, item_boxes[0].top + item_boxes[0].height)
+            self.assertEqual(item_boxes[0].text_frame.paragraphs[1]._p.pPr.get("marL"), "256032")
+            self.assertEqual(item_boxes[2].text_frame.paragraphs[-1].space_after.pt, 0)
+            rest_banners = [s for s in pages[1].shapes if s.has_text_frame and s.text.startswith("组")]
+            rest_items = [s for s in pages[1].shapes if s.has_text_frame and s.text and s.text[0].isdigit()]
+            self.assertEqual(len(rest_banners), 1)
+            self.assertEqual(rest_banners[0].auto_shape_type, MSO_SHAPE.ROUNDED_RECTANGLE)
+            self.assertAlmostEqual(rest_banners[0].left.inches, 0.40)
+            self.assertEqual(len(rest_items), 1)
+            self.assertAlmostEqual(rest_items[0].left.inches, 0.40)
+            self.assertIn("7  验证", rest_items[0].text)
         invalid = [self.grouped([]), self.grouped([1]), self.grouped([0, 1]), dict(slide, type="result")]
         invalid += [dict(slide, overview_start_index=v) for v in (False, True, 0, -1, 1.5, "3")]
         invalid += [dict(slide, **{key: "x"}) for key in (
@@ -68,12 +80,19 @@ class RenderDeckTests(unittest.TestCase):
             path = root / "sizes.pptx"
             render_deck.make_pptx(deck, render_deck.validate_deck(deck, root), path, strict_density=True)
             for page, size in zip(Presentation(path).slides, [16, 14]):
-                boxes = [s for s in page.shapes if s.has_text_frame and s.text.startswith("组")]
-                self.assertEqual(len(boxes), 2)
-                for box in boxes:
+                banners = [s for s in page.shapes if s.has_text_frame and s.text.startswith("组")]
+                item_boxes = [s for s in page.shapes if s.has_text_frame and s.text and s.text[0].isdigit()]
+                self.assertEqual(len(banners), len(item_boxes))
+                self.assertEqual({round(b.left.inches, 2) for b in banners}, {0.40, 6.83})
+                for banner in banners:
+                    self.assertEqual(banner.auto_shape_type, MSO_SHAPE.ROUNDED_RECTANGLE)
+                    run = banner.text_frame.paragraphs[0].runs[0]
+                    self.assertTrue(run.font.bold)
+                    self.assertEqual(run.font.size.pt, 18)
+                for box in item_boxes:
                     runs = [p.runs[0] for p in box.text_frame.paragraphs]
                     self.assertEqual({r.font.size.pt for r in runs if not r.font.bold}, {size})
-                    self.assertEqual({r.font.size.pt for r in runs if r.font.bold}, {16, 18})
+                    self.assertEqual({r.font.size.pt for r in runs if r.font.bold}, {16})
             src = root / "check.json"
             for slide, rule in [(self.grouped([6, 2]), "overview_overflow"),
                                 (self.grouped([1, 1], 61), "overview_item_length")]:

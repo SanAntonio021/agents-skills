@@ -62,11 +62,28 @@ class FakeSlide:
 
 
 class FakePresentation:
-    def __init__(self, app: "FakePowerPoint", *, slide_count: int = 2, export_error: Exception | None = None) -> None:
+    def __init__(
+        self,
+        app: "FakePowerPoint",
+        *,
+        slide_count: int = 2,
+        export_error: Exception | None = None,
+        pdf_export_error: Exception | None = None,
+        pdf_bytes: bytes = b"%PDF-1.7\nfake",
+    ) -> None:
         self.app = app
         self.slides = [FakeSlide(export_error=export_error) for _ in range(slide_count)]
         self.Slides = FakeSlides(self)
         self.PageSetup = SimpleNamespace(SlideWidth=960.0, SlideHeight=540.0)
+        self.pdf_export_error = pdf_export_error
+        self.pdf_bytes = pdf_bytes
+        self.pdf_export_calls: list[tuple[str, int]] = []
+
+    def SaveAs(self, path: str, file_format: int) -> None:
+        self.pdf_export_calls.append((path, file_format))
+        if self.pdf_export_error is not None:
+            raise self.pdf_export_error
+        Path(path).write_bytes(self.pdf_bytes)
 
     def Close(self) -> None:
         self.app.Presentations.items.remove(self)
@@ -86,6 +103,8 @@ class FakePresentations(FakeCollection):
             self.app,
             slide_count=int(self.open_options.get("slide_count", 2)),
             export_error=self.open_options.get("export_error"),
+            pdf_export_error=self.open_options.get("pdf_export_error"),
+            pdf_bytes=bytes(self.open_options.get("pdf_bytes", b"%PDF-1.7\nfake")),
         )
         self.items.append(presentation)
         return presentation
@@ -592,6 +611,101 @@ class NativeGateTests(unittest.TestCase):
             self.assertEqual(result["status"], "UNVERIFIED")
             self.assertIn("--render-slides", result["error"])
             dispatch.assert_not_called()
+
+    def test_pptx_pdf_output_with_render_retains_pdf_and_pngs(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = self._source(temp_dir, ".pptx")
+            png_dir = Path(temp_dir) / "native-pages"
+            pdf_path = Path(temp_dir) / "report.pdf"
+            app = FakePowerPoint(slide_count=2)
+            result = self._check(
+                source,
+                "pptx",
+                app,
+                require_render=True,
+                render_output_dir=png_dir,
+                pdf_output=pdf_path,
+            )
+            self.assertEqual(result["status"], "PASS")
+            self.assertEqual(result["phase"], "render")
+            self.assertEqual(len(result["details"]["native_render"]["retained_files"]), 2)
+            pdf_meta = result["details"]["native_pdf"]
+            self.assertEqual(pdf_meta["export"], "native_pdf")
+            self.assertEqual(pdf_meta["path"], str(pdf_path.resolve()))
+            self.assertEqual(pdf_path.read_bytes(), b"%PDF-1.7\nfake")
+            self.assertEqual(pdf_meta["sha256"], native_gate.sha256(pdf_path))
+            self.assertEqual(app.quit_calls, 1)
+
+    def test_pptx_pdf_output_standalone_without_require_render(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = self._source(temp_dir, ".pptx")
+            pdf_path = Path(temp_dir) / "standalone.pdf"
+            app = FakePowerPoint(slide_count=3)
+            result = self._check(source, "pptx", app, require_render=False, pdf_output=pdf_path)
+            self.assertEqual(result["status"], "PASS")
+            self.assertEqual(result["phase"], "render")
+            self.assertNotIn("native_render", result["details"])
+            self.assertEqual(pdf_path.read_bytes(), b"%PDF-1.7\nfake")
+
+    def test_pdf_output_preflight_rejects_invalid_targets_without_com(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            existing = root / "existing.pdf"
+            existing.write_bytes(b"keep-existing")
+            cases = (
+                (".docx", root / "out.pdf", "PPTX-only"),
+                (".pptx", root / "out.txt", ".pdf"),
+                (".pptx", existing, "already exists"),
+                (".pptx", root / "missing" / "out.pdf", "parent directory"),
+            )
+            for ext, target, fragment in cases:
+                with self.subTest(ext=ext, target=target):
+                    source = self._source(temp_dir, ext)
+                    dispatch = unittest.mock.Mock()
+                    result = native_gate.check_file(
+                        source,
+                        ext[1:],
+                        allow_office_com=True,
+                        pdf_output=target,
+                        dispatch_ex=dispatch,
+                    )
+                    self.assertEqual(result["status"], "UNVERIFIED")
+                    self.assertIn(fragment, result["error"])
+                    dispatch.assert_not_called()
+            self.assertEqual(existing.read_bytes(), b"keep-existing")
+
+    def test_pdf_output_rejects_export_error_or_non_pdf_bytes(self):
+        for kwargs, expected_msg in (
+            ({"pdf_export_error": RuntimeError("pdf failed")}, "pdf failed"),
+            ({"pdf_bytes": b""}, "empty PDF"),
+            ({"pdf_bytes": b"NOT-A-PDF"}, "%PDF-"),
+        ):
+            with self.subTest(kwargs=kwargs), tempfile.TemporaryDirectory() as temp_dir:
+                source = self._source(temp_dir, ".pptx")
+                pdf_path = Path(temp_dir) / "out.pdf"
+                app = FakePowerPoint(**kwargs)
+                result = self._check(source, "pptx", app, pdf_output=pdf_path)
+                self.assertEqual(result["status"], "FAIL_RENDER")
+                self.assertEqual(result["phase"], "office_export")
+                self.assertIn(expected_msg, result["error"])
+                self.assertFalse(pdf_path.exists())
+                self.assertEqual(app.quit_calls, 1)
+
+    def test_concurrent_pdf_target_is_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = self._source(temp_dir, ".pptx")
+            pdf_path = Path(temp_dir) / "report.pdf"
+            app = FakePowerPoint()
+
+            def quit_and_create():
+                app.quit_calls += 1
+                pdf_path.write_bytes(b"user-pdf")
+
+            app.Quit = quit_and_create
+            result = self._check(source, "pptx", app, pdf_output=pdf_path)
+            self.assertEqual(result["status"], "FAIL_RENDER")
+            self.assertEqual(result["phase"], "retain_pdf")
+            self.assertEqual(pdf_path.read_bytes(), b"user-pdf")
 
 
 class SlideSelectionParseTests(unittest.TestCase):

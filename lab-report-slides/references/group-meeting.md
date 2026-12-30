@@ -30,7 +30,7 @@
 ## 3. 双稿交接与完整验收
 
 - **双稿与版本**：沿用 [双稿交接与版本](../../pptx/references/presentation-workflow.md#双稿交接与版本)，只在交付节点留正式版本，不因逐页制作堆出几十个版本。
-- **渲染命令**：用随附生成器时加 `--no-pdf-render` 只产 PPTX 与 manifest，再用 `pptx` 技能 `office_native_gate.py` 用 PowerPoint 将各页导出为 PNG；用户明确要 PDF 时加 `--pdf-render`。无法调用 PowerPoint 检查时可补兼容渲染用于排查缺图/错图，但**不得以 LibreOffice 渲染冒充 PowerPoint 实际版面验收**，交付时如实注明未验证项。
+- **渲染命令**：用随附生成器时加 `--no-pdf-render` 只产 PPTX 与 manifest，再用 `pptx` 技能 `office_native_gate.py` 用 PowerPoint 将各页导出为 PNG；用户明确要 PDF 时优先在同一 PowerPoint 检查中加 `--pdf-output` 导出原生 PDF（仅需 LibreOffice 兼容渲染时再加 `--pdf-render`）。无法调用 PowerPoint 检查时可补兼容渲染用于排查缺图/错图，但**不得以 LibreOffice 渲染冒充 PowerPoint 实际版面验收**，交付时如实注明未验证项。
 - **完整内容与视觉验收**：
   1. 逐页查看 PowerPoint 导出的各页 PNG，核对模板样式、标题层级、图文对应、字号可读性、无遮挡/裁切/溢出、页码与引用一致；
   2. 对照 [中文表达](chinese-style.md) 通读全稿，核对汇报重点、各页结论、数据依据及页面与备注分工；

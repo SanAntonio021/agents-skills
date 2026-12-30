@@ -153,7 +153,18 @@ python <skill-root>\scripts\office_native_gate.py check input.pptx `
 python <skill-root>\scripts\office_native_gate.py check input.pptx `
   --format pptx --json --allow-office-com --require-render `
   --render-output-dir <new-task-owned-png-directory> --render-slides 9
+python <skill-root>\scripts\office_native_gate.py check input.pptx `
+  --format pptx --json --allow-office-com --require-render `
+  --render-output-dir <new-task-owned-png-directory> `
+  --pdf-output <new-task-owned-output.pdf>
 ```
+
+When native PDF delivery is needed for a PPTX, pass `--pdf-output <new-output.pdf>` (with or without
+`--require-render`) to export PDF directly from the same isolated Microsoft PowerPoint instance
+(`SaveAs(..., ppSaveAsPDF=32)`), keeping line breaks and
+fonts identical to PowerPoint instead of relying on LibreOffice. The path must end with `.pdf`, have
+an existing parent directory, and not already exist; the gate verifies the `%PDF-` header and source
+hash before copying the exported file into place.
 
 The gate returns `PASS`, `FAIL_OPEN`, `FAIL_RENDER`, `APP_UNAVAILABLE`, `UNVERIFIED`, or
 `UNSAFE_PROCESS`, and records the actual phase and exception. It refuses to run without

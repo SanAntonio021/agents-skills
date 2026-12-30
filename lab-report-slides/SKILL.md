@@ -27,7 +27,7 @@ compatibility: Windows with Codex, Claude Code, Cursor or T3 Code; Python 3.10+,
 
 ## 0. 定位正式交付目录
 
-盘点前按 [文件存放](references/rendering.md#文件存放) 定位正式汇报目录（需要本机默认目录时读用户主目录 `.agent-rules/local.md`），再读该目录的 `AGENTS.md`、`README.md` 及汇报说明，核对命名、模板和上次统计截止点。同任务内复用，不重复查问。
+盘点前按 [文件存放](references/rendering.md#文件存放) 定位正式汇报目录（需要本机默认目录时读用户主目录 `.agent-rules/local.md`），再读该目录的 `AGENTS.md`、`README.md` 及汇报说明，核对命名、模板、交付格式（如日报是否同步导出 PDF）和上次统计截止点。同任务内复用，不重复查问。
 
 ## 1. 日报流程
 
@@ -55,8 +55,8 @@ compatibility: Windows with Codex, Claude Code, Cursor or T3 Code; Python 3.10+,
    - **组装数据**：按 [起草前：确定核心结论与入页信息](references/chinese-style.md#起草前确定核心结论与入页信息) 区分正文与备注，在系统临时目录写出 `<task-temp>/deck.json`（内置版式展开页显式声明 `archetype`：`figure`、`dual-figure`、`table` 或 `two-column`）。
    - **排版与格式预检**：运行 `python -B scripts/render_deck.py --deck "<task-temp>/deck.json" --validate-only --daily-report`；若退出码非 `0` 或返回 `ok=false`，按报错修改 `deck.json`（如将次要列移入 `speaker_notes`、去掉冒号前缀标签或拆页）并重跑至 `ok=true`。禁止为凑宽度缩写标准专业术语或截断中心词。
    - **用词与术语自查（不改动已确认内容）**：按 [中文表达](references/chinese-style.md) 与已配置 `style-vocab` 检查 `deck.json` 可见文字，对照项目原文核对专业术语，并确认总览页与展开页引用同一实验指标时使用同一统计方法；不私自删除已确认短句，不改动数值和结论。仅在用户明确要求跨模型复核时才委派其他模型审查。若做了术语或措辞微调，在最终回复中简短说明；会改变原意或增删要点的改动须先确认。
-   - **生成并经 PowerPoint 打开检查**：日报统一使用 `scripts/render_deck.py --daily-report` 生成可编辑 PPTX。同一临时目录修改后重跑不会覆盖同名文件，而是递增另存为 `*_v2.pptx`，检查与交付必须使用该次运行返回的实际 `files.pptx` 路径（或在重跑前先删旧临时稿）。随后对隔离副本执行**一次** PowerPoint 打开并导出全页 PNG（`pptx` 技能 `office_native_gate.py`），逐页检查遗漏、错图、字迹不清、裁切、严重遮挡及孤立单字或标点换行。日报默认不调 LibreOffice、不生成 PDF/HTML、不在成稿后重跑第二轮全文复查。若 PowerPoint 正在使用或无法调用，不操作用户的 PowerPoint，直接注明“未用 PowerPoint 实际打开检查版面”。
-   - 确认目标 `YYYYMMDD.pptx` 未被占用后，将旧版送入系统回收站并原位替换，更新汇报目录 `README.md`，当场删除系统临时目录。
+   - **生成并经 PowerPoint 打开检查**：日报统一使用 `scripts/render_deck.py --daily-report` 生成可编辑 PPTX。同一临时目录修改后重跑不会覆盖同名文件，而是递增另存为 `*_v2.pptx`，检查与交付必须使用该次运行返回的实际 `files.pptx` 路径（或在重跑前先删旧临时稿）。随后对隔离副本执行**一次** PowerPoint 打开并导出全页 PNG（`pptx` 技能 `office_native_gate.py`），逐页检查遗漏、错图、字迹不清、裁切、严重遮挡及孤立单字或标点换行。日报默认不调 LibreOffice、不生成 HTML、不在成稿后重跑第二轮全文复查；若汇报目录说明或用户要求日报同步导出 PDF，在定稿复查的那次 PowerPoint 原生检查中传入 `--pdf-output "<task-temp>/<YYYYMMDD>.pdf"` 一并导出同名 PDF（不改走 LibreOffice）。若 PowerPoint 正在使用或无法调用，不操作用户的 PowerPoint，直接注明“未用 PowerPoint 实际打开检查版面”（需导出 PDF 时一并注明“未导出原生 PDF”，不用 LibreOffice 冒充）。
+   - 确认目标 `YYYYMMDD.pptx`（需同步导出 PDF 时含同名 `YYYYMMDD.pdf`）未被占用后，将旧版送入系统回收站并原位替换，更新汇报目录 `README.md`，当场删除系统临时目录。
 
 **特殊情形**：
 - **跨日累计稿**：用户在昨日稿上追加今日内容时，新总览替换旧总览，同项目两天进展合并为一项（首页不自动加日期）；旧展开页保留并与今日同主题相邻，保留原日期标题。
@@ -68,4 +68,4 @@ compatibility: Windows with Codex, Claude Code, Cursor or T3 Code; Python 3.10+,
 
 ## 3. 后续修改
 
-先读用户当前稿，只改本次要求，保留用户手工改动与删页。同日修改在系统临时目录完成新稿并经 PowerPoint 复查后，先确认正式 `YYYYMMDD.pptx` 未被 PowerPoint 打开占用，再将旧版送入回收站并原位替换；文件被占用时停止写入并提示用户关闭后再替换，不擅自另堆 `_v2`、`_v3`。
+先读用户当前稿，只改本次要求，保留用户手工改动与删页。同日修改在系统临时目录完成新稿并经 PowerPoint 复查后，先确认正式 `YYYYMMDD.pptx`（需同步导出 PDF 时含同名 `YYYYMMDD.pdf`）未被占用，再将旧版送入回收站并原位替换；文件被占用时停止写入并提示用户关闭后再替换，不擅自另堆 `_v2`、`_v3`。

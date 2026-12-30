@@ -7,9 +7,9 @@
 | 技能 | 用途 | 是否默认 |
 |---|---|---|
 | `lab-report-slides` | 科研内容整理、页面组织与 PPTX 生成 | 是 |
-| `pptx` | PPTX 包结构检查、隔离 PowerPoint 原生打开与导出 PNG | 是 |
+| `pptx` | PPTX 包结构检查、隔离 PowerPoint 原生打开、导出 PNG 及按需原生导出 PDF | 是 |
 | `style-vocab` | 个人词表加载与用词检查（词表由用户提供） | 是 |
-| `libreoffice-runner` | 仅组会兼容渲染或显式导出 PDF / HTML 时需要 | 按需 |
+| `libreoffice-runner` | 仅组会兼容渲染或显式 HTML / 兼容 PDF 导出时需要 | 按需 |
 
 日报默认不依赖 LibreOffice、Poppler 或 `writing-router`。
 

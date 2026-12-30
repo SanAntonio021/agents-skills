@@ -713,12 +713,41 @@ def rasterize_pdf(pdf_path: Path, export_dir: Path, expected_pages: int) -> dict
     return {"rasterizer": str(executable), "expected": expected_pages, "files": len(files)}
 
 
+def _export_pptx_pdf(presentation: Any, export_dir: Path) -> dict[str, Any]:
+    pdf_path = _new_output(export_dir / "presentation-export.pdf")
+    try:
+        # ppSaveAsPDF = 32 (avoids pywin32 COM marshalling errors on ExportAsFixedFormat's optional PrintRange)
+        presentation.SaveAs(str(pdf_path), 32)
+    except Exception as exc:
+        raise StageFailure(
+            "FAIL_RENDER",
+            "office_export",
+            f"PowerPoint PDF export failed: {_exception_text(exc)}",
+        ) from exc
+    try:
+        if not pdf_path.is_file():
+            raise StageFailure("FAIL_RENDER", "office_export", "PowerPoint reported success but produced no PDF")
+        size = pdf_path.stat().st_size
+        if size <= 0:
+            raise StageFailure("FAIL_RENDER", "office_export", "PowerPoint reported success but produced an empty PDF")
+        with pdf_path.open("rb") as handle:
+            header = handle.read(5)
+        if header != b"%PDF-":
+            raise StageFailure("FAIL_RENDER", "office_export", "PowerPoint PDF export does not start with %PDF-")
+    except StageFailure:
+        raise
+    except OSError as exc:
+        raise StageFailure("FAIL_RENDER", "office_export", f"cannot inspect PowerPoint PDF export: {exc}") from exc
+    return {"export": "native_pdf", "bytes": size, "sha256": sha256(pdf_path)}
+
+
 def _check_pptx(
     application: Any,
     isolated: Path,
     export_dir: Path,
     require_render: bool,
     render_slides: Sequence[int] | None = None,
+    export_pdf: bool = False,
 ) -> dict[str, Any]:
     presentation, open_method = _open_pptx(application, isolated)
     primary_error: BaseException | None = None
@@ -746,6 +775,8 @@ def _check_pptx(
                         details={"slides": list(selected), "slide_count": slide_count},
                     )
             result["native_render"] = _render_pptx(presentation, export_dir, slide_count, selected)
+        if export_pdf:
+            result["native_pdf"] = _export_pptx_pdf(presentation, export_dir)
         return result
     except BaseException as exc:
         primary_error = exc
@@ -869,6 +900,7 @@ def check_file(
     powerpoint_executable: str | Path | None = None,
     render_output_dir: str | Path | None = None,
     render_slides: Sequence[int] | None = None,
+    pdf_output: str | Path | None = None,
 ) -> dict[str, Any]:
     """Run a native gate; dependency injection keeps tests off real COM."""
 
@@ -898,6 +930,21 @@ def check_file(
             result["error"] = "render output directory already exists; choose a new directory"
         elif not retained_exports.parent.is_dir():
             result["error"] = "render output parent directory must already exist"
+        if result.get("error"):
+            result["source_sha256_after"] = before
+            return result
+    retained_pdf: Path | None = None
+    if pdf_output is not None:
+        requested_pdf = Path(pdf_output).expanduser().absolute()
+        retained_pdf = requested_pdf.resolve()
+        if format_name != "pptx":
+            result["error"] = "--pdf-output is PPTX-only"
+        elif requested_pdf.suffix.lower() != ".pdf":
+            result["error"] = "--pdf-output path must end with .pdf"
+        elif os.path.lexists(requested_pdf) or retained_pdf.exists():
+            result["error"] = "PDF output path already exists; choose a new file path"
+        elif not retained_pdf.parent.is_dir():
+            result["error"] = "PDF output parent directory must already exist"
         if result.get("error"):
             result["source_sha256_after"] = before
             return result
@@ -967,7 +1014,14 @@ def check_file(
             lifecycle_out=lifecycle,
         ) as (application, _owner):
             if format_name == "pptx":
-                details = _check_pptx(application, isolated, exports, require_render, render_slides)
+                details = _check_pptx(
+                    application,
+                    isolated,
+                    exports,
+                    require_render,
+                    render_slides,
+                    export_pdf=(retained_pdf is not None),
+                )
             elif format_name == "docx":
                 details = _check_docx(application, isolated, exports, require_render, rasterizer or rasterize_pdf)
             else:
@@ -975,7 +1029,12 @@ def check_file(
             result["details"] = details
             result["phase"] = "cleanup"
         details["application_lifecycle"] = dict(_owner.metadata)
-        result.update({"ok": True, "status": "PASS", "phase": "render" if require_render else "open", "details": details})
+        result.update({
+            "ok": True,
+            "status": "PASS",
+            "phase": "render" if (require_render or retained_pdf is not None) else "open",
+            "details": details,
+        })
     except ActivationFailure as exc:
         if _is_app_unavailable(exc.__cause__ or exc):
             result["status"] = "APP_UNAVAILABLE"
@@ -1034,6 +1093,21 @@ def check_file(
             except OSError as exc:
                 result.update(ok=False, status="FAIL_RENDER", phase="retain_render",
                               error=_exception_text(exc))
+        if result["ok"] and retained_pdf is not None and workspace is not None:
+            try:
+                exported_pdf = workspace / "exports" / "presentation-export.pdf"
+                if not exported_pdf.is_file():
+                    raise OSError("no native PDF export available to retain")
+                with exported_pdf.open("rb") as src, retained_pdf.open("xb") as dst:
+                    shutil.copyfileobj(src, dst)
+                retained_hash = sha256(retained_pdf)
+                if sha256(exported_pdf) != retained_hash:
+                    raise OSError(f"PDF copy verification failed: {retained_pdf}")
+                result["details"]["native_pdf"]["path"] = str(retained_pdf)
+                result["details"]["native_pdf"]["sha256"] = retained_hash
+            except OSError as exc:
+                result.update(ok=False, status="FAIL_RENDER", phase="retain_pdf",
+                              error=_exception_text(exc))
         if workspace is not None:
             shutil.rmtree(workspace, ignore_errors=True)
     return result
@@ -1054,6 +1128,7 @@ def build_parser() -> argparse.ArgumentParser:
         help='export only these 1-based PPTX slides, e.g. "9" or "2,5-7"; '
         "default exports every slide. Requires PPTX --require-render",
     )
+    check.add_argument("--pdf-output", help="export PPTX natively to this new .pdf path via Microsoft PowerPoint")
     check.add_argument("--powerpoint-exe", help="explicit Microsoft POWERPNT.EXE for this PPTX check only")
     return parser
 
@@ -1079,6 +1154,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         powerpoint_executable=args.powerpoint_exe,
         render_output_dir=args.render_output_dir,
         render_slides=render_slides,
+        pdf_output=args.pdf_output,
     )
     if args.json:
         print(json.dumps(result, ensure_ascii=False, indent=2))

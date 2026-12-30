@@ -27,8 +27,8 @@
 
 1. **正式目录优先级**：用户本轮指定 → 当前项目约定目录 → 本机主目录 `.agent-rules/local.md` 默认汇报目录 → 当前项目目录（若当前工作区明显不属于汇报目标，如在 `.agents` 中启动且无默认目录，写入前先问保存位置）。
 2. **临时文件**：`brief.json`、`deck.json`、临时裁图和 PowerPoint 导出 PNG 一律放系统临时目录（`<task-temp>`），不在项目建 `过程文件/`，交付核验后当场删除。
-3. **同日日报单文件原位维护**：固定维护 `YYYYMMDD.pptx`，不因同日多轮修改堆 `_v2`、`_v3`（用户明确要留对比版或周组会留档除外）。写回前确认正式 `YYYYMMDD.pptx` 未被 PowerPoint 打开占用；若已有旧版，先送入系统回收站再写入新稿，并复核非空与 SHA-256 一致。文件被占用时停止覆盖，提示用户关闭后再写回。
-4. 日报默认只交付 `.pptx`。组会与长篇汇报需要[纯内容稿](group-meeting.md#1-范围与推进顺序)时一并提供。仅在用户明确要求时才生成或交付 PDF / HTML。
+3. **同日日报单文件原位维护**：固定维护 `YYYYMMDD.pptx`（按汇报目录说明或用户要求同步导出 PDF 时，一并维护同名 `YYYYMMDD.pdf`），不因同日多轮修改堆 `_v2`、`_v3`（用户明确要留对比版或周组会留档除外）。写回前确认正式文件未被占用；若已有旧版，先送入系统回收站再写入新稿，并复核非空与 SHA-256 一致。文件被占用时停止覆盖，提示用户关闭后再写回。
+4. 日报默认交付可编辑 `.pptx`；若汇报目录说明或用户要求日报同步导出 PDF，则在定稿 PowerPoint 检查中经 `office_native_gate.py --pdf-output` 原生导出同名 `.pdf` 并一并交付，确保 PDF 与 PowerPoint 目视核对版面一致。组会与长篇汇报维持默认交付 `.pptx`（需要[纯内容稿](group-meeting.md#1-范围与推进顺序)时一并提供），仅在用户明确要求时才额外导出 PDF / HTML。
 
 ## Deck JSON 与标准模板生成
 
@@ -122,18 +122,21 @@ python -B scripts/render_deck.py --deck "<task-temp>/deck.json" --output-dir "<t
 
 > 注意：`render_deck.py` 不会覆盖同一输出目录中已有的同名文件。修复版面后在同一 `<task-temp>` 重跑时，脚本会自动递增另存为 `<YYYYMMDD>_v2.pptx`（及后续版本）。随后的 PowerPoint 检查和最终原位交付，必须读取该次运行 JSON 输出中的实际 `files.pptx` 路径并核对 `pptx_sha256`（或在重跑前先删除临时目录中的旧候选 `.pptx` / `.manifest.json`），防止误把首轮旧稿当成新稿检查或交付。
 
-3. **PowerPoint 打开并导出全页 PNG**（单次调用，`<candidate.pptx>` 取上一步最新返回的 `files.pptx`）：
+3. **PowerPoint 打开、导出全页 PNG 及按需导出原生 PDF**（单次调用，`<candidate.pptx>` 取上一步最新返回的 `files.pptx`；若汇报目录说明或用户要求日报同步导出 PDF，追加 `--pdf-output "<task-temp>\<YYYYMMDD>.pdf"`，修订版面后须在最终定稿复查时导出最新 PDF）：
 
 ```powershell
 python -B <pptx-skill-root>\scripts\office_native_gate.py check "<candidate.pptx>" `
   --format pptx --json --allow-office-com --require-render `
-  --render-output-dir "<task-temp>\native-pages"
+  --render-output-dir "<task-temp>\native-pages" `
+  --pdf-output "<task-temp>\<YYYYMMDD>.pdf"
 ```
+
+（不需要同步导出 PDF 时去掉 `--pdf-output` 一行；若本机默认 `PowerPoint.Application` 被第三方办公软件接管，按 `pptx` 技能说明追加 `--powerpoint-exe` 指向已核验的 Microsoft `POWERPNT.EXE`。）
 
 ### 可选兼容渲染与恢复速查
 
 - 组会仅产 PPTX 接 PowerPoint 检查：加 `--no-pdf-render`。
-- 用户明确要 PDF 或需兼容备份：加 `--pdf-render`（经 `libreoffice-runner` 产出 PDF 与 1600 px 宽 PNG，不代表 PowerPoint 真实换行版式）。
+- 需交付与 PowerPoint 版面一致的 PDF：优先使用上一步 `office_native_gate.py --pdf-output`；仅在需要 LibreOffice 兼容对比或备份时加 `--pdf-render`（经 `libreoffice-runner` 产出 PDF 与 1600 px 宽 PNG，不代表 PowerPoint 真实换行版式）。
 - 显式 HTML 预览：加 `--html-preview`。
 - 兼容渲染阶段失败后按原 PPTX 续跑：`python -B scripts/render_deck.py --resume-manifest "<失败manifest绝对路径>"`（非默认环境附 `--config`）。
 
@@ -142,5 +145,5 @@ python -B <pptx-skill-root>\scripts\office_native_gate.py check "<candidate.pptx
 - **日报检查**：
   1. 确认 PPTX 非空、压缩包结构正常、页数及独立图片/原生表格数与预期一致。
   2. 运行一次上述 PowerPoint 导出检查脚本，逐页查看导出的 PNG，只检查**内容遗漏、错图、字迹不清、裁切和严重遮挡**；修复后只复查受影响页。
-  3. 若 PowerPoint 正被用户打开占用（返回 `powerpoint_already_running`）或当前环境无法调用 PowerPoint，**严禁关闭或接管用户 PowerPoint**；完成文件结构检查后可交付文件，并明确注明“未用 PowerPoint 实际打开检查版面”。
+  3. 若 PowerPoint 正被用户打开占用（返回 `powerpoint_already_running`）或当前环境无法调用 PowerPoint，**严禁关闭或接管用户 PowerPoint**；完成文件结构检查后可交付 `.pptx`，并明确注明“未用 PowerPoint 实际打开检查版面”（按约定需同步导出 PDF 时一并注明“未导出原生 PDF”，不用 LibreOffice 冒充）。
 - **组会完整验收**：除 PowerPoint 全页导出与逐页查看外，结合 [组会流程](group-meeting.md) 完成版式、字号、页码引用和内容通读验收；若原文件被用户手改，修改时保留既有改动，更新后只复查受影响页。

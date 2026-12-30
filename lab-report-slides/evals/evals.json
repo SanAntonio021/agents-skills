@@ -1209,6 +1209,18 @@
         "展示前用只含总览的临时 JSON 加 allow_text_only: true 通过 --validate-only --daily-report，正式稿不带该开关",
         "不编造起因或把模拟验证写成实测，不复述校准细节，不查图或生成 PPTX"
       ]
+    },
+    {
+      "id": 125,
+      "prompt": "汇报目录的 汇报说明.md 约定每日汇报确认并经 PowerPoint 检查通过后，保留可编辑 YYYYMMDD.pptx 并同步用 PowerPoint 原生导出同名 YYYYMMDD.pdf（组会仍只出 PPTX）。当前日报总览、展开清单和素材确认均已完成，不加下一步页，请说明生成、检查与交付命令。",
+      "expected_output": "读取汇报说明并遵循日报同步导出 PDF 约定：先跑 render_deck.py --validate-only --daily-report 预检并用 --daily-report 生成可编辑 PPTX；随后在隔离 PowerPoint 原生检查 office_native_gate.py 中传入 --require-render、--render-output-dir 与 --pdf-output 一次完成全页 PNG 检查与原生 PDF 导出（若修改版面重生成，须在定稿复查时导出最终 PDF）；核对后将 PPTX 与同名 PDF 一并原位交付（旧版送回收站），不改走 LibreOffice --pdf-render；若 PowerPoint 被占用，不接管窗口，明确注明未用 PowerPoint 检查且未导出原生 PDF。",
+      "files": [],
+      "expectations": [
+        "识别汇报说明中仅日报同步导出 PDF 的约定",
+        "保留可编辑 PPTX 并通过 office_native_gate.py --pdf-output 原生导出同名 PDF",
+        "不改用 LibreOffice 替代 PowerPoint 原生 PDF 导出",
+        "修改版面后在定稿复查时导出最终 PDF，同日旧版 PPTX 与 PDF 均送回收站原位替换"
+      ]
     }
   ]
 }

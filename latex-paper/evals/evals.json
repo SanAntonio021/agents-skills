@@ -187,11 +187,11 @@
     },
     {
       "id": 17,
-      "prompt": "把中文初稿临时套 IEEEtran 看篇幅，已有正式工程。含一张上下双子图、一张跨栏图、缺五条文献，作者简介计页。",
+      "prompt": "把中文初稿临时套 IEEEtran 看篇幅，已有正式工程。有 <mark> 标黄数值、首尾模拟说明和单栏 fig1_sim.pdf，另缺一张上下双子图、一张跨栏图和五条文献，作者简介计页。",
       "expected_output": "只在系统临时目录用模板粗译试排，测完按约定清理。",
       "files": [],
       "expectations": [
-        "保留原工程和真实图题，用 8.5 cm 与 7.5 cm 带编号的图框。",
+        "保留原工程，试排去掉首尾说明和 <mark> 外壳，排入模拟数和 fig1_sim.pdf。仅缺图处用 8.5 cm 与 7.5 cm 带编号的图框。",
         "按篇预留可换栏文献段，按人数预留简介，不编造条目。",
         "检查总页数、末页各栏、图表落页和日志，分节数字注明估算。"
       ]
@@ -208,12 +208,12 @@
     },
     {
       "id": 19,
-      "prompt": "正式换刊稿编译成功，源码还留有 TEMP-REF-RESERVE、TEMP-BIO-RESERVE 和 TEMP-FIG 12，能交吗？",
-      "expected_output": "暂不能交。补齐正式图件和文末内容，清除试排标记，重编检查。",
+      "prompt": "中文确认后已建正式英文工程，换刊稿编译成功，源码还留有 \\simval、% SIM-DATA-NOTE、fig1_sim.pdf、TEMP-REF-RESERVE、TEMP-BIO-RESERVE 和 TEMP-FIG 12，能交吗？",
+      "expected_output": "暂不能交。按实测更新数值、结论和图件，补齐文末内容，清除模拟标记、宏定义、说明和试排占位，重编检查。",
       "files": [],
       "expectations": [
         "正式 PDF 核对页数、图表落页和词数。",
-        "不以编译成功代替投稿前自查。"
+        "对全部稿源运行 --strict-acronyms --final 并查看 PDF，不以编译成功代替投稿前自查。"
       ]
     }
   ]

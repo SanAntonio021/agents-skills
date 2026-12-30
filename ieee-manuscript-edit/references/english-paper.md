@@ -10,7 +10,8 @@ Use the [draft length guidelines](../SKILL.md#起草与试排) to check abstract
 - Introduction: established knowledge, the unresolved gap, and the paper's response. List contributions only when they are distinct.
 - Methods: object, setup, conditions, parameters, procedure, and rationale needed for reproduction.
 - Results: observations first, interpretation second. State why a representative operating point was selected.
-  - When [drafting before measurements](../SKILL.md#先写论文后补实验), use a single unbracketed X for each unknown value. If the direction is uncertain, write “The data rates of the two schemes are X and X Gbps, respectively.” Do not claim a significant gain without data or use X for a missing section number.
+  - When [drafting before measurements](../SKILL.md#先写论文后补实验), keep `<mark>` around each provisional value and use the `_sim` figures. Write the full comparison and conclusion. After measurement, replace the figures and values and rewrite any sentence the results change.
+  - Below the title, add `> Highlighted values are simulated. Replace them with measured results before submission.` After the conclusion, use `## Simulated Data Sources (Delete Before Submission)` and give the calculations and assumptions in 3–5 lines. Keep the sections between them free of draft notes.
 - Conclusion: answer the research question within the tested scope. Do not copy the abstract or results paragraph.
   - Keep only the numbers that support the main finding or a key comparison. When a number is needed, state the value reported in the body without adding "about" or "approximately"; otherwise use qualitative wording.
   - Define statistical criteria such as the median once in the body. In the conclusion, state the outcome (for example, "met the threshold") without restating the criterion. If a retained number is itself a statistic, keep its name (for example, "median") so it is not misread. Never drop the criterion definition from the body.

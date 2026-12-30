@@ -34,7 +34,7 @@ description: 论文初稿试排、分区计词和图表统计，Markdown 或 Wor
 
 目标期刊已定、全文初稿写完时，先测篇幅，再交作者细读。只限词数和图表数时直接统计，不必建工程。限页又限词时两项都查。
 
-1. 在系统 `TEMP` 新建本次子目录。已有工程只复制模板，按需取用图件和已核实条目，保留原工程，不提前创建正式目录。英文用现稿，中文在临时目录快速粗译成英文，保留章节、段落、公式、表格、图题、已核实引用、数值（含 `X`）和科学限定。粗译只用来量篇幅。
+1. 在系统 `TEMP` 新建本次子目录。已有工程只复制模板，按需取用图件和已核实条目，保留原工程，不提前创建正式目录。英文用现稿，中文在临时目录快速粗译成英文，保留章节、段落、公式、表格、图题、已核实引用、模拟数、`_sim` 图和科学限定。只在临时试排稿去掉首尾模拟说明和 `<mark>` 外壳。
 2. 限页时按[预览与试排](references/md-to-latex-conversion.md#补实验前的预览)排入图表，给缺少的文献和计入页数的作者简介、致谢留位置。用目标模板按第 6 步编译。对漏转义 `%`、`_` 等小错误自动修正重编一两次，仍失败就统计文字和图表，说明没测到页数。
 3. 运行[测量脚本](scripts/measure_paper_layout.py)。下例从技能目录调用，稿件路径指向临时文件。`text` 只用 Python 标准库，`pdf` 需要 PyMuPDF。
 
@@ -47,7 +47,7 @@ python -B -X utf8 scripts/measure_paper_layout.py text --input <英文稿.md> --
 
 `pdf` 从同名辅助文件和页面文字核对起始页、图表落页及日志。`--tex` 可加上分节统计，`--cn-md` 用来推算增删汉字数。`remaining` 是末页各栏剩余比例的平均值，一页减去这个比例可估末页用量。图表独占页、跨栏留白要看 PDF 确认。无模板尺寸记录时版心按比例估计。各节页数按词数分摊，公式密集、图表只有宽度或文献不计页时，结合实际页面另核。增删建议以指定总页数为准，未指定时以当前页数为准，负数表示应删。
 
-按 [论文初稿的改稿范围](../ieee-manuscript-edit/SKILL.md#起草与试排)决定是否精简和重排。核对后清理本次临时目录，需要用户查看 PDF 时留到看完或方案确定后。确需沿用目标页数才在已有审阅说明中记一句，不把临时图框假设写进项目记录。正式排版从下节继续。
+按 [论文初稿的改稿范围](../ieee-manuscript-edit/SKILL.md#起草与试排)决定是否精简和重排。核对后清理本次临时目录，需要用户查看 PDF 时留到看完或方案确定后。确需沿用目标页数才在已有审阅说明中记一句，不把临时图框假设写进项目记录。中文全文确认后不等实测，按下节建立或更新正式英文工程。
 
 ### 2. 搭工程骨架
 
@@ -78,8 +78,8 @@ sections/ 拆分只在稿子超长或多人协作时用；单人单稿默认单�
 
 - 章节、公式、图、表全部加 `\label`，从一开始就用 `\ref`/`\eqref`/`\cite`，不留裸编号。
 - 数值和单位统一用 siunitx（`\SI{300}{\GHz}`、`\SI{20}{Gbit/s}`）；模板与 siunitx 冲突时退回 `$300\,\mathrm{GHz}$` 风格并全文统一。
-- [补实验前](../ieee-manuscript-edit/SKILL.md#先写论文后补实验)可先编译预览。未定量值写 `X~\si{\GHz}` 或 `$X\,\mathrm{GHz}$`，不用 `\SI{X}{...}`。百分数写 `X\%`，`S` 列写 `{X}`。
-- 图先用 paper-figure-review 的可投稿版本。缺图时仅在预览用的 `.tex` 中放临时空白框，保留正文和正式图题。
+- [补实验前](../ieee-manuscript-edit/SKILL.md#先写论文后补实验)的正式工程按[转换说明](references/md-to-latex-conversion.md#补实验前的预览)把 `<mark>` 转为黄底 `\simval`，首尾说明转成注释。
+- 按投稿尺寸排入 `_sim` 图，实物照片可暂留同比例 `TEMP-FIG` 空框。
 
 ### 4. 参考文献
 
@@ -102,7 +102,7 @@ sections/ 拆分只在稿子超长或多人协作时用；单人单稿默认单�
 - 通过标准：零 error；warning 里 undefined references、multiply defined labels、citation undefined 必须清零；overfull hbox 超过 10 pt 的逐条处理。
 - 常见报错对照和处理见 [references/compile-and-submission-checklist.md](references/compile-and-submission-checklist.md)。
 
-正式工程编译或换刊后，复用上方测量脚本核对实际 PDF、分区词数和图表落页。投稿前无论是否打包，都按[投稿前自查](references/compile-and-submission-checklist.md#投稿前自查)核对，补齐实测数值和正式图件后再提交。
+正式英文稿编译后，用 `measure_paper_layout.py pdf --pdf <main.pdf> --tex <main.tex>` 第二次核对页数、分区词数和图表落页，调好英文篇幅和版面。换刊后同样核对。投稿前无论是否打包，都按[投稿前自查](references/compile-and-submission-checklist.md#投稿前自查)核对，补齐实测数值和正式图件后再提交。
 
 ### 7. 条件性投稿打包
 

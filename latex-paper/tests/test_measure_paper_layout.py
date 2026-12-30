@@ -195,3 +195,33 @@ A short test.
     with fitz.open(path.with_suffix(".pdf")) as doc:
         end = doc[0].search_for("References")[0].y1
         assert report["last_columns"][0]["bottom_pt"] > end + 80
+
+
+@pytest.mark.parametrize("note,title", [
+    ("带底色数值为模拟数据，投稿前须用实测结果替换并删除本行。", "模拟数据来源（投稿前删除）"),
+    ("Highlighted values are simulated. Replace them with measured results before submission.",
+     "Simulated Data Sources (Delete Before Submission)"),
+])
+def test_simulated_notes_and_figure_sizes(note, title):
+    source = f"""# Draft
+> {note}
+
+## Results
+At <mark>−29.8</mark> we see <mark>0.02%</mark> loss.
+![Figure 1. Signal at <mark>two</mark> points](fig_v02_sim.pdf){{width=85mm}}
+## {title}
+Figure 2. Ignore this
+### Estimates
+假设 some words
+## Methods
+One step.
+"""
+    report = layout.text_report(source)
+    assert report["zones"]["main"] == dict(words=4, han=0)
+    assert report["zones"]["captions"]["words"] == 4
+    assert report["zones"]["methods"]["words"] == 2
+    assert report["displays"]["main"]["figures"] == 1
+    assert layout.count("See ![plot](a_sim.png){width=3cm} here.")["words"] == 3
+
+    tex = r"{\def\LTcaptype{none} \begin{longtable}{lr}Loss & \simval{2}\\\end{longtable}}"
+    assert layout.text_report(tex, tex=True)["total"]["words"] == 0

@@ -70,9 +70,11 @@ def test_local_review_marks_changes_in_the_file_and_tracks_reading_order():
         assert fragment in local
 
 
-def test_unfinished_paper_figures_keep_only_the_caption():
+def test_simulated_figures_and_review_marks():
     figures = COMMON.read_text(encoding="utf-8").split("**图件**", 1)[1].splitlines()[0]
-    assert "论文未出图时只留正式图题，不写画图要求" in figures
+    assert "按投稿规格生成 `_sim` 模拟图并插入主稿" in figures
+    assert "实物照片留同比例空框" in figures
+    assert "保留 `<mark>`、首尾模拟说明和 `_sim` 图" in COMMON.read_text(encoding="utf-8")
 
 
 def test_local_markdown_auto_scan_and_reading_pointer_rules_are_explicit():

@@ -473,3 +473,55 @@ def test_project_terms_override_conflict_is_applied_before_scan(tmp_path: Path) 
 
     assert not findings(report, "blocking_findings", "ACR_NOT_WHITELISTED")
     assert not findings(report, "blocking_findings", "ACR_EXPANSION_MISMATCH")
+
+
+def test_simulated_draft_and_final_cli(tmp_path, capsys):
+    source = write(tmp_path / "draft.md", """# Results
+> Highlighted values are simulated. Replace them with measured results before submission.
+
+<mark>0.02%</mark> of the samples failed.
+![Figure 1. Signal power at <mark>two</mark> test points.](fig_v02_sim.pdf){width=85mm}
+
+## Simulated Data Sources (Delete Before Submission)
+NSM
+## 模拟数据来源（投稿前删除）
+XYZ
+""")
+    assert audit.main(["--input", str(source), "--strict-acronyms"]) in (0, 1)
+    daily = json.loads(capsys.readouterr().out)
+    assert not daily["blocking_findings"]
+    assert audit.main(["--input", str(source), "--final"]) == 3
+    final = json.loads(capsys.readouterr().out)
+    assert final.keys() == daily.keys() and final["schema_version"] == "2.0"
+    assert {f["rule_id"] for f in final["blocking_findings"]} == {
+        "SIM_DATA_RESIDUAL", "SIM_NOTE_RESIDUAL", "SIM_FIGURE_RESIDUAL",
+    }
+    assert audit.sentence_words("a<mark>1</mark>") == ("a1",)
+    assert len(audit.mask_inline_markup("<mark>2</mark>", markdown=True)) == 14
+
+
+@pytest.mark.parametrize("snippet,rule", [
+    ("## Simulated Data Sources (Delete Before Submission)\r\n", "SIM_NOTE"),
+    ("## 模拟数据来源（投稿前删除）\r\n", "SIM_NOTE"),
+    ("<mark>", "SIM_DATA"), ("</mark>", "SIM_DATA"),
+    (r"\DeclareRobustCommand{\simval}[1]{#1}", "SIM_DATA"),
+    ("> 带底色数值为模拟数据，投稿前须用实测结果替换并删除本行。", "SIM_NOTE"),
+    ("% SIM-DATA-NOTE: source", "SIM_NOTE"),
+    ("![a][id]\n[id]: figs/a_sim.png", "SIM_FIGURE"),
+    ('<img alt="a" src="a_sim.svg">', "SIM_FIGURE"),
+    (r"\includegraphics[width=3cm]{figs/a_sim}", "SIM_FIGURE"),
+    ("TEMP-FIG", "TEMP_PLACEHOLDER"), ("TEMP-REF-RESERVE", "TEMP_PLACEHOLDER"),
+    ("TEMP-BIO-RESERVE", "TEMP_PLACEHOLDER"), (r"\reserve{1}", "TEMP_PLACEHOLDER"),
+])
+def test_final_checks_raw_inputs(tmp_path, snippet, rule):
+    main = write(tmp_path / "paper.md", "See Section X.\n![plot](data_simulation.pdf)\n")
+    extra = write(tmp_path / "extra.tex", snippet)
+    report = audit.audit_strict_paths([main, extra], "en", terms_root(tmp_path), None, final=True)
+    assert findings(report, "blocking_findings", rule + "_RESIDUAL")[0]["path"] == str(extra)
+
+
+def test_final_keeps_external_file_unresolved(tmp_path):
+    main = write(tmp_path / "paper.tex", r"\input{missing}" "\n" r"\includegraphics{plot_simulation.pdf}")
+    report = audit.audit_strict_paths([main], "en", terms_root(tmp_path), None, final=True)
+    assert findings(report, "unresolved", "LATEX_EXTERNAL_FILE")
+    assert not report["blocking_findings"]

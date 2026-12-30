@@ -72,8 +72,8 @@ pdflatex main.tex
 
 ## 投稿前自查
 
-- [ ] 搜索主文件、子文件和打包源文件，确认没有 `% TEMP-REF-RESERVE`、`% TEMP-BIO-RESERVE`、`TEMP-FIG` 或试排用的 `\reserve`，并看 PDF 确认没有空白框和预留段。发现残留先补齐正式内容再重新编译。
-- [ ] 正文、图题、表格和附件中的数值占位 `X` 已换成实测值，缺图已补齐，临时图框已换成正式图件。按上下文排除变量 `$X$`、罗马数字编号 `Table X` 和 `Section X`、专名 `X 波段` 和 `X-band`。
+- [ ] 对主文件、子文件和打包源文件运行 `audit_manuscript_conventions.py --strict-acronyms --final`，逐个传 `--input`。清除 `<mark>`、`\simval` 及其定义、模拟说明、`_sim` 图、`TEMP-FIG`、`TEMP-REF-RESERVE`、`TEMP-BIO-RESERVE` 和 `\reserve`。
+- [ ] 按实测更新正文、图表、摘要、结论和附件，重新编译，查看 PDF 确认正式图件齐全，无模拟字样、空框或预留段。
 - [ ] 零 error；undefined/multiply defined/citation 警告清零
 - [ ] 每个 figure/table/equation 都在正文被 `\ref` 引用过
 - [ ] 参考文献无重复条目、无预印本冒充正式版（存疑的转 `paper-download` 核对）

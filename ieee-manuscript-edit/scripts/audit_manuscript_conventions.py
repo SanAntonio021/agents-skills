@@ -303,6 +303,10 @@ def mask_markdown_code_spans(text: str) -> str:
     return "".join(buffer)
 
 
+MARK_TAG = re.compile(r"</?mark\b[^>]*>", re.I)
+SIM_SOURCES = r"(?:模拟数据来源|Simulated Data Sources)(?:\s*[（(][^）)\n]*[）)])?"
+
+
 def mask_inline_markup(text: str, *, markdown: bool) -> str:
     if markdown:
         text = mask_markdown_code_spans(text)
@@ -317,7 +321,7 @@ def mask_inline_markup(text: str, *, markdown: bool) -> str:
         re.compile(r"\\[A-Za-z@]+\*?"),
     )
     if markdown:
-        patterns += (re.compile(r"\]\((?:[^()\n]|\([^()\n]*\))*\)"),)
+        patterns += (MARK_TAG, re.compile(r"\]\((?:[^()\n]|\([^()\n]*\))*\)"),)
     return mask_matches(text, patterns)
 
 
@@ -503,7 +507,7 @@ def markdown_named_section_ranges(
     parsed = list(headings or parse_markdown_headings(text))
     excluded = re.compile(
         r"^(?:references|bibliography|acknowledg(?:e)?ments?|keywords|key\s*words|"
-        r"关键词|关键字|参考文献|致谢|鸣谢)$",
+        rf"关键词|关键字|参考文献|致谢|鸣谢|{SIM_SOURCES})$",
         re.I,
     )
     ranges: list[tuple[int, int]] = []
@@ -1700,7 +1704,7 @@ def audit_captions(
         if scope.kind not in {"caption", "table_caption"}:
             continue
         plain = re.sub(r"\\[A-Za-z@]+\*?", "", scope.text)
-        words = re.findall(r"[A-Za-z0-9]+", plain)
+        words = re.findall(r"[A-Za-z0-9]+", MARK_TAG.sub("", plain))
         if len(words) < 8:
             findings.append(
                 make_finding(
@@ -2201,7 +2205,7 @@ def audit_negation_chains(
 
 
 def sentence_words(text: str) -> tuple[str, ...]:
-    return tuple(re.findall(r"[A-Za-z0-9]+", text.lower()))
+    return tuple(re.findall(r"[A-Za-z0-9]+", MARK_TAG.sub("", text).lower()))
 
 
 def extract_sentences(
@@ -3339,11 +3343,55 @@ def strict_language_scopes(
     return selected
 
 
+FINAL_MARKERS = {
+    "SIM_DATA_RESIDUAL": re.compile(MARK_TAG.pattern + r"|\\simval\b", re.I),
+    "SIM_NOTE_RESIDUAL": re.compile(
+        r"%[ \t]*SIM-DATA-NOTE\b|^[ \t]*(?:>[ \t]*)?"
+        r"(?:带底色数值为模拟数据|Highlighted values are simulated\.)"
+        rf"|^ {{0,3}}#{{1,6}}[ \t]+{SIM_SOURCES}[ \t#]*\r?$", re.I | re.M
+    ),
+    "TEMP_PLACEHOLDER_RESIDUAL": re.compile(r"\bTEMP-(?:FIG|(?:REF|BIO)-RESERVE)\b|\\reserve\b"),
+}
+IMAGE_SOURCE = re.compile(
+    r"!\[[^\]\n]*\]\(\s*<?(?P<inline>[^>\s)]+)|"
+    r"^ {0,3}\[(?P<label>[^\]\n]+)\]:\s*<?(?P<reference>[^>\s]+)|"
+    r"""<img\b[^>]*?\s+src\s*=\s*["']?(?P<html>[^"'>\s]+)|"""
+    r"\\includegraphics\*?\s*(?:\[[^\]]*\]\s*)?\{(?P<tex>[^{}]+)\}", re.I | re.M
+)
+
+
+def final_residuals(document: StrictDocument) -> list[dict[str, object]]:
+    text = document.text
+    findings = []
+
+    def add(rule: str, match: re.Match[str]) -> None:
+        findings.append(make_finding(
+            rule, "final", str(document.path), document.source_map, match.start(),
+            "document", "Replace or remove this draft item before submission.", match[0],
+        ))
+
+    for rule, pattern in FINAL_MARKERS.items():
+        for match in pattern.finditer(text):
+            add(rule, match)
+    labels = {(label or alt).casefold() for alt, label in re.findall(
+        r"!\[([^\]\n]*)\](?!\()(?:\[([^\]\n]*)\])?", text
+    )}
+    for match in IMAGE_SOURCE.finditer(text):
+        if match["label"] and match["label"].casefold() not in labels:
+            continue
+        source = match["inline"] or match["reference"] or match["html"] or match["tex"]
+        if re.search(r"_sim(?:\.[^./\\]+)?$", re.split(r"[?#]", source.strip())[0], re.I):
+            add("SIM_FIGURE_RESIDUAL", match)
+    return findings
+
+
 def audit_strict_paths(
     paths: Sequence[Path],
     language: str,
     vocab_root: Path | None,
     project_terms: Path | None,
+    *,
+    final: bool = False,
 ) -> dict[str, object]:
     normalized_paths = [path.resolve() for path in paths]
     if len(set(normalized_paths)) != len(normalized_paths):
@@ -3418,6 +3466,9 @@ def audit_strict_paths(
             parser_unresolved.append(finding)
 
     acronym_categories = strict_acronym_findings(units, aliases, declarations_by_path)
+    if final:
+        for document in documents:
+            acronym_categories["blocking_findings"].extend(final_residuals(document))
     extra_safe: list[dict[str, object]] = []
     extra_review: list[dict[str, object]] = []
     extra_protected: list[dict[str, object]] = []
@@ -3575,6 +3626,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", required=True, action="append", type=Path, help="UTF-8 Markdown or LaTeX manuscript input. Repeat for additional files.")
     parser.add_argument("--language", choices=("en", "zh", "mixed"), help="Manuscript language mode. Omission preserves the legacy English audit.")
+    parser.add_argument("--final", action="store_true", help="Block simulated draft items and layout placeholders.")
     parser.add_argument("--strict-acronyms", action="store_true", help="Require every acronym to appear in the terminology whitelist.")
     parser.add_argument("--project-terms", type=Path, help="Project terminology Markdown table.")
     parser.add_argument("--vocab-root", type=Path, help="Directory containing the shared 术语.md table.")
@@ -3589,6 +3641,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         len(args.input) == 1
         and args.language in (None, "en")
         and not args.strict_acronyms
+        and not args.final
         and args.project_terms is None
         and args.vocab_root is None
     )
@@ -3600,6 +3653,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             language,
             args.vocab_root,
             args.project_terms,
+            final=args.final,
         )
     if args.output_format == "json":
         print(json.dumps(report, ensure_ascii=False, indent=2))

@@ -55,13 +55,32 @@ def tex_source(path, parents=()):
     return re.sub(r"\\(?:input|include)\s*\{([^}]+)\}", expand, raw)
 
 
+LINK = r"\[([^]]*)\]\([^)]+\)(?:[ \t]*\{[^}\n]*\})?"
+
+
+def without_simulation_notes(source):
+    skip = 0
+    for line in source.splitlines():
+        heading = HEADING.match(line)
+        if heading and heading[1]:
+            level = len(heading[1])
+            if skip and level <= skip:
+                skip = 0
+            if not skip and re.fullmatch(r"(?:模拟数据来源|Simulated Data Sources)(?:\s*[（(].*[）)])?",
+                                         heading[2], re.I):
+                skip = level
+        if not skip and not re.match(r"^\s*(?:>\s*)?(?:带底色数值为模拟数据|Highlighted values are simulated\.)", line, re.I):
+            yield line
+
+
 def clean(text):
+    text = re.sub(r"</?mark\b[^>]*>", "", text, flags=re.I)
     text = re.sub(r"\\(?:markboth|setcounter|addtocounter)" + ARG + ARG, " ", text)
     text = re.sub(r"\\(?:[a-zA-Z]*cite[a-zA-Z]*|(?:eq|auto|page|c|C)?ref|label|url|href|"
                   r"includegraphics|bibliography\w*|begin|end|vspace|hspace|textcolor|"
                   r"author|title|reserve|thanks|documentclass|usepackage|typeout)"
                   r"\*?" + OPT + r"\s*" + ARG, " ", text)
-    text = re.sub(r"!?\[([^]]*)\]\([^)]+\)", r" \1 ", text)
+    text = re.sub("!?" + LINK, r" \1 ", text)
     text = re.sub(r"\[[^]\n]*@[^]\n]*\]|https?://\S+|\\[a-zA-Z@]+\*?", " ", text)
     return text
 
@@ -95,6 +114,7 @@ def text_report(source, tex=False, rules=None, include=("main",), limits=None):
     source = re.sub(r"<!--.*?-->|^\x60{3}.*?^\x60{3}.*?$", "", source, flags=re.S | re.M)
     if not tex:
         source = re.sub(r"^%.*$", "", source, flags=re.M)
+        source = "\n".join(without_simulation_notes(source))
     if tex:
         source = source.split(r"\begin{document}")[-1].split(r"\end{document}")[0]
         source = re.sub(r"(?<!\\)%.*", "", source)
@@ -105,6 +125,7 @@ def text_report(source, tex=False, rules=None, include=("main",), limits=None):
         source = re.sub(r"\\(?:sub)+section\*?" + OPT + ARG, " ", source)
         source = re.sub(r"\\(?:section|chapter)\*?" + OPT + ARG, lambda m: "\n## "+m[1]+"\n", source)
         source = re.sub(r"\\appendi(?:x|ces)\b", "\n## Appendix\n", source)
+    source = re.sub(r"\\def\\LTcaptype\{none\}", "", source)
     source = re.sub(r"\\begin\{(tabular[x*]?|longtable)\}.*?\\end\{\1\}", " ", source, flags=re.S)
     source = MATH.sub(" \x01 ", source)
     source = re.sub(r"\\(?:IEEEpubid|IEEEauthorblock[AN]|date)\s*" + ARG, " ", source)
@@ -177,7 +198,7 @@ def text_report(source, tex=False, rules=None, include=("main",), limits=None):
                 continue
             in_table = False
             line = line.replace("**", "").replace("__", "").strip()
-            line = re.sub(r"^!\[([^]]*)\]\([^)]+\)$", r"\1", line)
+            line = re.sub("^!" + LINK + "$", r"\1", line)
             match = CAP.match(line)
             if not match or re.match(r"^(?:shows?|illustrates?|presents?|is|lists?|compares?|summarizes?|depicts?)\b|^(?:显示|给出|表明|所示|展示)",
                                      line[match.end():].strip(), re.I):

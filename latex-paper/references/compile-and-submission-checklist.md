@@ -34,25 +34,7 @@ pdflatex main.tex
 
 ### 第一步：先核对，不要凭感觉调
 
-编译后用 pymupdf 扫 PDF，逐个图表对比"首次引用页 vs 实体页"，一次看全，不要在源码里逐个猜：
-
-```python
-import fitz, re
-doc = fitz.open('main.pdf')
-caps, refs = {}, {}
-for i in range(len(doc)):
-    t = doc[i].get_text()
-    for m in re.finditer(r'Fig\.\s*(\d)\.', t):          # 图题（IEEEtran 格式）
-        caps.setdefault('Fig ' + m.group(1), i + 1)
-    for m in re.finditer(r'TABLE\s+(X?[IV]+)\n', t):     # 表题
-        caps.setdefault('Tab ' + m.group(1), i + 1)
-    for m in re.finditer(r'图\s*(\d)', t):               # 正文引用（中文稿；英文稿匹配 Fig.~\d）
-        refs.setdefault('Fig ' + m.group(1), i + 1)
-    for m in re.finditer(r'表\s*(X?[IV]+)\b', t):
-        refs.setdefault('Tab ' + m.group(1), i + 1)
-for k in sorted(set(caps) | set(refs)):
-    print(f'{k}: 引用页 {refs.get(k, "-")}  实体页 {caps.get(k, "-")}')
-```
+按[初稿试排中的命令](../SKILL.md#初稿试排)运行 `measure_paper_layout.py pdf`，传入本次生成的 PDF 和源稿。对照 `floats` 的首次引用页、实体页和文献后的图表，逐页查看 `possible_float_pages`。图号支持多位数字，表号支持罗马数字和阿拉伯数字。图题换行、正文引用和同页文献起点可能混淆，缺项或可疑项回到 PDF 核实。结合最终日志和 `.blg` 处理错误、未定义引用和超宽警告。
 
 ### 第二步：按问题选择调整方法
 
@@ -90,11 +72,12 @@ for k in sorted(set(caps) | set(refs)):
 
 ## 投稿前自查
 
+- [ ] 搜索主文件、子文件和打包源文件，确认没有 `% TEMP-REF-RESERVE`、`% TEMP-BIO-RESERVE`、`TEMP-FIG` 或试排用的 `\reserve`，并看 PDF 确认没有空白框和预留段。发现残留先补齐正式内容再重新编译。
 - [ ] 正文、图题、表格和附件中的数值占位 `X` 已换成实测值，缺图已补齐，临时图框已换成正式图件。按上下文排除变量 `$X$`、罗马数字编号 `Table X` 和 `Section X`、专名 `X 波段` 和 `X-band`。
 - [ ] 零 error；undefined/multiply defined/citation 警告清零
 - [ ] 每个 figure/table/equation 都在正文被 `\ref` 引用过
 - [ ] 参考文献无重复条目、无预印本冒充正式版（存疑的转 `paper-download` 核对）
-- [ ] 页数符合期刊限制（超页费页数也确认）
+- [ ] 按期刊口径核过正文结束页、总页数、收费页数、分区词数和主图主表上限
 - [ ] 双盲期刊删作者信息与致谢；普通期刊核对 ORCID 和资助号
 - [ ] PDF 字体全部内嵌（Acrobat 属性或 `pdffonts` 检查，IEEE PDF eXpress 会卡这个）
 

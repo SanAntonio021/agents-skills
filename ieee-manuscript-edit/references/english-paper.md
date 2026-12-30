@@ -2,6 +2,8 @@
 
 Load this file only for `mode=en_paper` or an English final audit.
 
+Use the [draft length guidelines](../SKILL.md#起草与试排) to check abstract and manuscript limits and budget words by section, allowing for figures, tables and any counted end matter. Measure the full English draft directly in the target template or count words and display items by the journal's rules. Resolve length issues before the final language checks and paragraph review.
+
 ## Information order
 
 - Abstract: problem or object, method, quantitative result, and the conclusion supported by that result.

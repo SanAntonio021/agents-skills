@@ -1,6 +1,6 @@
 ---
 name: latex-paper
-description: 把已有 Markdown 或 Word 论文稿转成可投稿的 LaTeX 工程，负责模板、公式图表、BibTeX 接入、交叉引用、浮动体、编译排错及按投稿要求打包。Use when 用户说“转 LaTeX”“md 转 tex”“IEEEtran”“套期刊模板”“迁移投稿模板”“LaTeX 编译报错”“Overleaf”“BibTeX”“引用编号”“交叉引用坏了”或要求调整图表位置。文字修改结合 `ieee-manuscript-edit`，文献核实交给 `paper-search`，投稿事务交给 `journal-submission`，图件交给 `paper-figure-review`，Word 版式交给 `docx`。
+description: 论文初稿试排、分区计词和图表统计，Markdown 或 Word 转 LaTeX 投稿工程，IEEEtran 等期刊模板迁移、公式图表、BibTeX、交叉引用、浮动体、编译排错和投稿打包。文字修改结合 ieee-manuscript-edit，Word 排版用 docx。
 ---
 
 # Markdown 转 LaTeX 投稿工程
@@ -29,6 +29,25 @@ description: 把已有 Markdown 或 Word 论文稿转成可投稿的 LaTeX 工�
 - IEEE Journal of Microwaves（IEEEjmw.cls）：`../ieee-manuscript-edit/assets/ieee-official-templates/ieee-journal-of-microwaves/latex-extracted/`
 
 缓存里没有的期刊，先到期刊官方作者页取最新模板，核对 cls 版本和年份，再开工。运行时找不到缓存路径时（同步目录下相对路径可能不同），退回官方下载。
+
+### 初稿试排
+
+目标期刊已定、全文初稿写完时，先测篇幅，再交作者细读。只限词数和图表数时直接统计，不必建工程。限页又限词时两项都查。
+
+1. 在系统 `TEMP` 新建本次子目录。已有工程只复制模板，按需取用图件和已核实条目，保留原工程，不提前创建正式目录。英文用现稿，中文在临时目录快速粗译成英文，保留章节、段落、公式、表格、图题、已核实引用、数值（含 `X`）和科学限定。粗译只用来量篇幅。
+2. 限页时按[预览与试排](references/md-to-latex-conversion.md#补实验前的预览)排入图表，给缺少的文献和计入页数的作者简介、致谢留位置。用目标模板按第 6 步编译。对漏转义 `%`、`_` 等小错误自动修正重编一两次，仍失败就统计文字和图表，说明没测到页数。
+3. 运行[测量脚本](scripts/measure_paper_layout.py)。下例从技能目录调用，稿件路径指向临时文件。`text` 只用 Python 标准库，`pdf` 需要 PyMuPDF。
+
+```text
+python -B -X utf8 scripts/measure_paper_layout.py pdf --pdf <main.pdf> --tex <main.tex> --cn-md <中文稿.md> --target-pages 8 --columns 2 --pretty
+python -B -X utf8 scripts/measure_paper_layout.py text --input <英文稿.md> --methods-sections "Methods,Experimental Setup" --include main,methods --max-words 4000 --max-combined 6 --pretty
+```
+
+默认输出 JSON，`--pretty` 显示简表。`text` 接受 Markdown 和 LaTeX，分别列摘要、主文、方法和图注。用 `--abstract-sections`、`--main-sections`、`--methods-sections`、`--captions-sections` 指定一级节名，多个用逗号分开。`--include` 默认只计 `main`，可按期刊规则加入 `abstract`、`methods`、`captions`。另有限额时分别传 `--max-figures`、`--max-tables`。`over_by` 正数表示超限。核对补充材料、特殊宏和自定义标题是否分对，临界值按期刊计词口径复核。
+
+`pdf` 从同名辅助文件和页面文字核对起始页、图表落页及日志。`--tex` 可加上分节统计，`--cn-md` 用来推算增删汉字数。`remaining` 是末页各栏剩余比例的平均值，一页减去这个比例可估末页用量。图表独占页、跨栏留白要看 PDF 确认。无模板尺寸记录时版心按比例估计。各节页数按词数分摊，公式密集、图表只有宽度或文献不计页时，结合实际页面另核。增删建议以指定总页数为准，未指定时以当前页数为准，负数表示应删。
+
+按 [论文初稿的改稿范围](../ieee-manuscript-edit/SKILL.md#起草与试排)决定是否精简和重排。核对后清理本次临时目录，需要用户查看 PDF 时留到看完或方案确定后。确需沿用目标页数才在已有审阅说明中记一句，不把临时图框假设写进项目记录。正式排版从下节继续。
 
 ### 2. 搭工程骨架
 
@@ -79,11 +98,11 @@ sections/ 拆分只在稿子超长或多人协作时用；单人单稿默认单�
 
 ### 6. 编译验证
 
-- 默认 `latexmk -pdf main.tex`；没有 `latexmk` 或因缺少 `perl` 无法启动时，改用 `pdflatex → bibtex → pdflatex ×2`（无 `.bib` 时 `pdflatex ×2`）。
+- 默认 `latexmk -pdf main.tex`，模板指定其他引擎时按模板执行；没有 `latexmk` 或因缺少 `perl` 无法启动时，改用 `pdflatex → bibtex → pdflatex ×2`（无 `.bib` 时 `pdflatex ×2`）。
 - 通过标准：零 error；warning 里 undefined references、multiply defined labels、citation undefined 必须清零；overfull hbox 超过 10 pt 的逐条处理。
 - 常见报错对照和处理见 [references/compile-and-submission-checklist.md](references/compile-and-submission-checklist.md)。
 
-投稿前无论是否打包，都按[投稿前自查](references/compile-and-submission-checklist.md#投稿前自查)核对，补齐实测数值和正式图件后再提交。
+正式工程编译或换刊后，复用上方测量脚本核对实际 PDF、分区词数和图表落页。投稿前无论是否打包，都按[投稿前自查](references/compile-and-submission-checklist.md#投稿前自查)核对，补齐实测数值和正式图件后再提交。
 
 ### 7. 条件性投稿打包
 

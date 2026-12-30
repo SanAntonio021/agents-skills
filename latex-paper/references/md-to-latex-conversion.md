@@ -25,7 +25,29 @@ pandoc 能做结构转换，但论文投稿级别的 tex 需要在它的输出�
 
 ## 补实验前的预览
 
-`siunitx` 默认按数字解析量值，不能用 `\SI{X}{...}`。保留未定数值，写成 `X~\si{\GHz}` 或 `$X\,\mathrm{GHz}$`，将 `X%` 转为 `X\%`。`S` 列用 `{X}` 保护文本。缺图时只在预览用的 `.tex` 中以 `\fbox{\rule{0pt}{3cm}\rule{0.9\linewidth}{0pt}}` 暂代 `\includegraphics`，保留原文、正式图题和标签。
+`siunitx` 默认按数字解析量值，不能用 `\SI{X}{...}`。保留未定数值，写成 `X~\si{\GHz}` 或 `$X\,\mathrm{GHz}$`，将 `X%` 转为 `X\%`。`S` 列用 `{X}` 保护文本。
+
+**图表。** 成品图按投稿尺寸排。缺图时只在临时稿保留带图号的框、正式图题和标签，按计划尺寸留高。没有尺寸时单栏单图用 5.5 cm，单栏上下两幅子图用 8.5 cm，跨双栏 `figure*` 用 7.5 cm。下例放在图环境的 `\caption` 前，图号换成当前编号。表格保留表题和带 `X` 的结构，结构未定就按预计行数留高。
+
+```latex
+\centering
+\fbox{\rule{0pt}{5.5cm}\makebox[.85\linewidth]{TEMP-FIG 1}}
+```
+
+**文末留白。** 只排正文实际引用且已核实的文献。未核实条目归入缺数，临时稿去掉对应的 `\cite`。每缺一篇，在文献末尾另放一个高约 2.5–3 行的短段，让相邻段之间能换栏或分页。有三篇以上真文献时用实际平均高度校准。作者简介按人数和模板样例留高，致谢按预计行数留高，较长的拆成几段。期刊不计入的部分不扣正文空间，另核对正文结束位置。
+
+下面的 pdfLaTeX 示例用于临时稿。导言区定义一次，正文开始后记录版心，末尾按需重复带注释的行。`\pdfsavepos` 在日志中记录空白段底部，便于测量末页。单栏模板把记录末尾的 `2` 改为 `1`。其他引擎没有该命令时去掉位置记录，手工核对末尾留白。
+
+```latex
+% 导言区
+\newcommand{\reserve}[1]{\par\noindent\rule{0pt}{#1\baselineskip}%
+  \pdfsavepos\write16{RESERVE:\thepage,\the\pdflastxpos,\the\pdflastypos}\par}
+% 在 \begin{document} 后
+\typeout{LAYOUT:\the\dimexpr1in+\voffset+\topmargin+\headheight+\headsep\relax,\the\textheight,2}
+% 分别放在对应位置
+\reserve{3}% TEMP-REF-RESERVE
+\reserve{5}% TEMP-BIO-RESERVE
+```
 
 ## 图
 

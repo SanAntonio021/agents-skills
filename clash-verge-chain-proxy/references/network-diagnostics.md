@@ -182,15 +182,16 @@ UI 延迟。裸前置正常而完整链失败，只能把问题收窄到新增�
 2. **排查与核查顺序**：
    - 先只读完整保存线上 `/proxies`（全部最多 10 条测速历史）与 `/connections` 快照，防止后续主动探测覆写故障时段的原始记录；
    - 具备服务端只读权限时，先查看服务端对应客户端状态（如间隔约 30 秒观察两次 `wg show` 的最近握手时间与收发字节变化），在保留故障前服务端基线的同时，确认线上核心是否仍在持续发包；
-   - 确认线上核心既无活动连接、也无持续保活发包后，才可用该身份启动隔离核心；隔离配置优先经控制接口（`PUT /configs`）在内存中下发，避免将私钥和节点凭据写入临时文件或命令行。
+   - 确认线上核心既无活动连接、也无持续保活发包后，才可用该身份启动隔离核心；隔离配置须显式清除或置空 `external-controller-pipe`（防止后台按管道名扫描 `verge-mihomo` 的网卡故障转移守护脚本误连测试核心），仅开放独立回环 TCP 控制端口、绑定当前健康物理网卡，并优先经控制接口（`PUT /configs`）在内存中下发，避免将私钥和节点凭据写入临时文件或命令行。
 3. **存在争用时的替代边界**：
    - 无法排除线上核心正在使用或持续保活同一 WireGuard 身份时，暂停同密钥并发隔离测试（包括隔离配置重载复现），明确记为未验证项；
    - 如服务端已有获准使用的独立测试客户端身份，可改用该身份验证同一服务器路径，并在报告中说明与原节点的差异；
    - **线上 WireGuard 与非 WireGuard 备用链的无冲突并行对照**：当线上出口组正使用该 WireGuard 节点且只需与非 WireGuard 备用链比较时，不必复制 WireGuard 私钥，可直接将线上系统代理（如 `127.0.0.1:<mixed-port>`）和显式禁用 HTTP 代理的线上 TUN 路径作为当前 WireGuard 出口的被测路径，同时在隔离核心中仅加载**不含 WireGuard 私钥**的固定非 WireGuard 前置节点及其派生完整链（绑定物理网卡、关闭自身 TUN 与自动测速、凭据经 `PUT /configs` 内存下发）。实测前须通过隔离核心连接表、物理网卡外层本地出口地址及线上 `/connections` 双向核验未被主 TUN 接管；若无法确认隔离成功，立即停止对照核心测试，严禁临时切换线上选择组来补测。未认证 HTTPS 探针优先对目标主机发轻量 `GET` 并附带同路由的非目标小站点对照，同时注明代理路径下 DNS 和远端建连由核心代做、客户端无法独立拆分耗时，且未认证 HTTP 4xx/204 只证明到达 HTTP 层，不代表账号权限或业务可用；
    - 若仅需核实当前通道能否连通，可在保留完本机测速历史快照后，仅经线上核心对不在 `url-test` 自动测速组内的该手动节点做少量轻载 `/delay` 探测并复核各组选择未变，绝不在线上探测自动测速组内节点，也不切换任何分组。
-4. **Windows OpenSSH 核验服务端主机指纹与脱敏采样**：
-   - 只读登录 WireGuard 服务端前，必须在发送任何密码前先核对既有 SSH 主机指纹。若 Windows OpenSSH（如 `9.5p2`）的 `ssh-keyscan.exe` 连接较新服务端（如 OpenSSH `9.6+`）时因后量子密钥交换算法报错（`choose_kex: unsupported KEX method sntrup761x25519-sha512@openssh.com`），不要跳过指纹校验，应先调用 `ssh.exe` 在禁用全部认证的前提下抓取服务端公钥到临时 `known_hosts`（`-o BatchMode=yes -o PubkeyAuthentication=no -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=<tmp_kh> -o HostKeyAlgorithms=rsa-sha2-512,rsa-sha2-256,ssh-rsa -o KexAlgorithms=curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256`），再用 `ssh-keygen.exe -lf <tmp_kh>` 核对指纹与预期完全一致，核验通过后才以 `StrictHostKeyChecking=yes` 配合安全密码方式（如 `SSH_ASKPASS` 搭配 `SSH_ASKPASS_REQUIRE=force` 读取一次性秘密文件，绝不将密码写入命令行或聊天）执行只读采样。
-   - 服务端检查报告只保留按设备标签汇总的握手新鲜度、收发增量、接口计数变化、资源摘要和脱敏错误类别，不保存或输出 `wg show` 原始文本、公钥、内网/公网地址或未脱敏系统日志；结束后立即关闭 SSH 会话并删净临时目录。
+4. **线上 TUN 绕行直连、统一主机密钥指纹与脱敏采样**：
+   - **TUN 开启时绕行直连服务端**：本机线上 Mihomo TUN 开启时，普通 TCP/SSH 套接字连接 WireGuard 服务端会被 TUN 截获进代理链，甚至在切回该节点后套入 `wg0` 自身隧道（导致链路抖动、商用落地拦截高位端口或服务异常时管理通道一同失联）。从本机直连服务端排查或监测须通过物理网卡直连（如 Windows 对套接字设置 `IP_UNICAST_IF` 即 `setsockopt(IPPROTO_IP, 31, ...)` 并绑定当前健康物理网卡 IPv4）绕过 TUN，连接前核对未命中主核心 `/connections`。
+   - **统一锁定主机密钥算法并先核验指纹**：只读登录 WireGuard 服务端前，必须在认证前核对既有 SSH 主机指纹，且全流程（探针、受限本地配置与监测脚本）应统一锁定同一种主机密钥算法（优先 `ssh-ed25519`，并在客户端握手前显式限定算法列表，避免不同客户端默认首选算法不一致造成指纹误报）；仅在服务端尚未提供 Ed25519 或明确沿用既有 RSA 时按对应算法核对，补齐并核实新 Ed25519 主机密钥后再统一锁定。若 Windows OpenSSH（如 `9.5p2`）的 `ssh-keyscan.exe` 连接较新服务端（如 OpenSSH `9.6+`）时因后量子密钥交换算法报错（`choose_kex: unsupported KEX method sntrup761x25519-sha512@openssh.com`），不要跳过指纹校验，应先调用 `ssh.exe` 在禁用全部认证的前提下按锁定算法抓取服务端公钥到临时 `known_hosts`（`-o BatchMode=yes -o PubkeyAuthentication=no -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=<tmp_kh> -o HostKeyAlgorithms=ssh-ed25519 -o KexAlgorithms=curve25519-sha256,curve25519-sha256@libssh.org,ecdh-sha2-nistp256`；服务端仅提供 RSA 时改传 `rsa-sha2-512,rsa-sha2-256,ssh-rsa`），再用 `ssh-keygen.exe -lf <tmp_kh>` 核对指纹与预期完全一致，核验通过后才以 `StrictHostKeyChecking=yes` 配合专属私钥或安全凭据方式（绝不将密码写入命令行、临时明文文件或聊天）执行只读采样。
+   - **禁止 `dump` 回传私钥并独立检查服务状态**：服务端只读采样应先单独执行 `systemctl is-active wg-quick@<iface>` 核实服务运行（避免用 `;` 串联导致停服错误被后续命令覆盖），再带超时分别执行 `wg show <iface> latest-handshakes` 与 `wg show <iface> transfer` 并按对端公钥关联汇总，**禁止使用会返回服务端私钥与预共享密钥的 `wg show <iface> dump`**。检查报告只保留按设备标签汇总的握手新鲜度、收发增量、接口计数变化、资源摘要和脱敏错误类别，不保存或输出原始密钥、公钥、内网/公网地址或未脱敏系统日志；结束后立即关闭 SSH 会话并删净临时目录。
 
 ### WireGuard 多端离线快照与服务端扩容
 
@@ -207,4 +208,4 @@ UI 延迟。裸前置正常而完整链失败，只能把问题收窄到新增�
    - 从已校验的电脑配置派生新设备离线快照时，将目标 WireGuard 节点的 `private-key`、`ip`（及如启用的 `preshared-key`）替换为新设备专属身份，核对依赖该节点的派生链 `dialer-proxy` 仍指向目标节点名。
    - 在内存中校验并只输出布尔结果（新快照私钥与内网地址均严格不同于电脑，且电脑私钥未出现在新快照文本中），严禁打印密钥、密码或真实公网 IP。
    - 移除仅适用于桌面的字段与规则（如 `interface-name`、`external-controller*`、`secret`、`tun`、`bind-address`、`find-process-mode`、`allow-lan`、`mixed-port`、`PROCESS-NAME`、`PROCESS-PATH-REGEX`、含进程的 `AND` 规则及仅面向桌面客户端的 `fake-ip-filter` 例外）；目标设备同时配对 Tailscale 私网域名（`*.ts.net`）时，补齐 `+.ts.net` 的 `fake-ip-filter` 与 `DOMAIN-SUFFIX,ts.net,DIRECT`，防止 Clash 启用期间后台私网探测走境外代理或缓存假 IP；保留移动端原有 VPN 管理与离线无自动更新属性，再用本机 Mihomo 做基础语法检查（实机兼容性以目标设备导入运行结果为准）。
-   - 新设备导入启用并清理下载目录中的临时副本后，在同一时间窗口内间隔数十秒对服务端做两次只读采样（`wg show` 与对应 NAT 计数），确认电脑与新设备各自独立更新握手、双向流量及 NAT 计数同步增长，且电脑原有连接未中断；未直接实测的移动端长期连续性、冷启动与切线表现如实列为待验证项。
+   - 新设备导入启用并清理下载目录中的临时副本后，在同一时间窗口内间隔数十秒对服务端做两次只读采样（`wg show <iface> latest-handshakes`、`transfer` 与对应 NAT 计数，不使用 `dump`），确认电脑与新设备各自独立更新握手、双向流量及 NAT 计数同步增长，且电脑原有连接未中断；未直接实测的移动端长期连续性、冷启动与切线表现如实列为待验证项。

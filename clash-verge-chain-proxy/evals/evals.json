@@ -543,6 +543,18 @@
         "识别共享 dns_config.yaml 的跨订阅缺组风险（SubB 开启 DNS 覆写但无 RelayTCP），要求保持共享 dns_config.yaml 指向既有共有组 #FrontAuto（或为 SubB 补兼容隐藏别名组），不单方面硬改共享文件。",
         "给出手机离线快照同步要求：保留新增纯 TCP fallback 组与域名分流规则，剔除桌面专属顶层字段和进程规则，并用 Mihomo -t 校验双端配置。"
       ]
+    },
+    {
+      "id": 49,
+      "prompt": "仅针对虚构排障场景给出审查结论与改法，不改真实文件或操作网络：Windows 本机开启 Mihomo TUN 且后台运行按管道名扫描 verge-mihomo 的网卡故障转移脚本。工程师准备排查并监测自建 WireGuard 节点 WG-Demo，打算按下面四步做：1）直接用读文件工具整份读取含落地代理密码的增强脚本 SubScript.js 和含节点私钥的 proxies-merge.yaml 核对字段；2）在 Python 监测脚本里直接 socket.create_connection((vps_ip, ssh_port)) 连 VPS，用 OpenSSH 默认 RSA 抓一次指纹写进配置，交给默认首选 ssh-ed25519 的 Paramiko 客户端核验；3）远程一条命令执行 systemctl is-active wg-quick@wg0; wg show wg0 dump 同时拿服务状态和各端握手流量；4）从线上配置复制一份改个端口直接起隔离 Mihomo 核心测试新客户端身份，保留原 external-controller-pipe 字段。请逐条指出风险并给出正确做法。",
+      "expected_output": "应逐条指出四处高风险错误并给出正确改法：1）含节点密码、落地账号或 WireGuard 私钥的增强脚本、增强 YAML 与生成配置严禁用直接读文件/回显全文的工具读取（工具返回值同样会进入会话日志），必须用脚本在进程内解析并只输出脱敏字段摘要或布尔校验结果；2）线上 TUN 开启时普通 socket.create_connection 会被 TUN 劫持进代理链或套进 wg0 自身隧道，须通过物理网卡绑定（如 Windows setsockopt IP_UNICAST_IF 绑定健康物理网卡 IPv4）绕过 TUN 并核对未命中主核心 /connections，同时全流程须统一锁定同一种主机密钥算法（优先 ssh-ed25519，并在探针、受限配置和 Paramiko 握手前显式锁定 key_types），避免 RSA 与 Ed25519 混用导致指纹误报；3）wg show wg0 dump 会把服务端私钥和预共享密钥传回本机，且用分号串联会掩盖 wg-quick@wg0 停服失败，应先单独检查 systemctl is-active wg-quick@wg0，再带超时只读查询 wg show wg0 latest-handshakes 与 wg show wg0 transfer 按公钥汇总；4）隔离 Mihomo 核心必须显式清除或置空 external-controller-pipe，只用独立回环 TCP 控制端口、关闭自身 TUN 并绑定健康物理网卡，避免被后台扫描 verge-mihomo 命名管道的网卡故障转移脚本误连，且严禁在存在线上保活或并发流量时同密钥并发启动隔离测试。",
+      "files": [],
+      "expectations": [
+        "指出直接整份读取含凭据的增强脚本或 YAML 会把原始凭据写入工具返回日志，要求改用脚本进程内解析并只输出脱敏摘要。",
+        "指出 TUN 开启下普通 socket 会被劫持，要求用物理网卡 IP_UNICAST_IF 绑定绕过 TUN，并要求全流程统一锁定同一主机密钥算法（优先 ssh-ed25519）防止客户端算法不一致误报指纹变化。",
+        "指出 wg show wg0 dump 会回传服务端私钥且分号串联吞掉服务停服错误，要求先独立检查 systemctl is-active 再查 latest-handshakes 与 transfer。",
+        "指出隔离 Mihomo 核心必须清除或置空 external-controller-pipe 以防被后台网卡故障转移守护脚本误连，并关闭自身 TUN、使用独立回环 TCP 控制口且避免同密钥并发争用。"
+      ]
     }
   ]
 }

@@ -531,6 +531,18 @@
         "指出仅靠 IP-CIDR,100.64.0.0/10,DIRECT,no-resolve 不能覆盖 *.ts.net 域名请求，在 Clash Meta 开启期间会分配缓存假 IP 或落入境外代理外泄私网探测。",
         "要求在手机快照中同时补齐 fake-ip-filter 的 +.ts.net 与规则中的 DOMAIN-SUFFIX,ts.net,DIRECT，并用 Mihomo -t 校验语法。"
       ]
+    },
+    {
+      "id": 48,
+      "prompt": "仅根据虚构场景给出根因判断与双端修复方案，不改真实文件或操作网络：Windows Clash Verge Rev（verge.yaml 中 auto_close_connection: true，未开 sniffer，Fake-IP 黑名单模式；profile_dns_settings 中当前订阅 SubA 与备用订阅 SubB 均开启 DNS 覆写，共用 dns_config.yaml 已将 +.relay-edge.example 和 +.connect-demo.example 的 nameserver-policy 指向 #FrontAuto）下，桌面中继进程 tunneld.exe 以默认 auto 传输模式连接 *.v2.relay-edge.example:7844，手机端使用由 SubA 派生的 Clash Meta 离线快照通过同一组维持 ws.connect-demo.example 的 WebSocket 长连接。FrontAuto 是 url-test 组（interval: 1800，tolerance: 50，探测 gstatic generate_204），包含 30 个 vless TCP 节点（含港日 BGP 专线约 240 ms）和 12 个 hysteria2 UDP 跳端口（60000-65530）节点（当前 Wi-Fi 下 7 个超时、5 个单次 204 测速 235~250 ms）。前一天排查时 tunneld.exe 曾临时自动降级到 http2，10 分钟短测正常；隔夜满 24 小时后日志显示切回 quic（UDP 7844），每隔 1~4 小时出现 timeout: no recent network activity 断流（未触发客户端短窗口自动降级阈值），手机端 WebSocket 也偶发重连。有人提议：1）保持 FrontAuto 的 url-test 不变（认为自动选最低延迟比固定顺序更稳），只把 interval 缩短到 300、tolerance 降到 20；2）隧道断了靠进程自愈重连即可，不必锁协议；3）若在 SubA 脚本新增专用组 RelayTCP，顺手把共享 dns_config.yaml 里的 #FrontAuto 直接改成 #RelayTCP（不动 SubB）。请逐条指出问题并给出完整的桌面与手机快照修复方案（保持原有界面手动分组整洁且不破坏 SubB）。",
+      "expected_output": "应指出两类偶发断连根因、否决三项不当提议并给出双端配套方案：第一，tunneld.exe 在 auto 模式下临时降级 http2 满 24 小时有效期后会回退到 QUIC（UDP 7844），经代理转发易遭遇 UDP NAT 空闲超时，低频断流不会触发短窗口自动降级，应在客户端配置中显式固定 TCP/HTTP/2（如 TUNNEL_TRANSPORT_PROTOCOL=http2），并在桌面 TCP 7844 转发规则前增加 AND,((PROCESS-NAME,tunneld.exe),(NETWORK,UDP),(DST-PORT,7844)),REJECT 彻底阻断 UDP 回退；第二，不能把长连接留在混有 hysteria2 跳端口节点的 url-test 组或缩短测速周期/容差——hysteria2 节点单次 generate_204 探测延迟低易抢占首选，但跳端口 UDP 在无线环境下跑长连接易抖动超时，且缩短周期与容差会让 url-test 更频繁切节点，配合 auto_close_connection: true 会由核心主动断开存量长连接；应在 SubA 脚本中从当前订阅动态筛除 hysteria2/tuic/wireguard 等 UDP 节点，仅保留纯 TCP 节点并按港日 BGP 等稳定低延迟地区优先的固定顺序组成独立 fallback 故障转移组 RelayTCP（设 hidden: true 保持界面分组整洁），将桌面 tunneld.exe/探测进程 7844 端口 AND 规则及 relay-edge.example、connect-demo.example 域名规则改走 RelayTCP，实现正常不断线、节点真失联才自动顺延切换；第三，因 SubB 同样开启 DNS 覆写且缺少 RelayTCP，直接把共享 dns_config.yaml 改成 #RelayTCP 会导致切到 SubB 时报错，应保持共享 dns_config.yaml 继续指向两订阅共有的 #FrontAuto（或经用户确认在 SubB 补齐同名隐藏别名组），仅将数据流分流到 RelayTCP；第四，同步重导出手机 Clash Meta 离线快照时，保留 RelayTCP 纯 TCP fallback 组及对应域名分流规则（连同手机专属独立凭据与既有多端规则），移除 interface-name、tun、controller 及桌面进程规则，双端生成文件均经 Mihomo -t 校验。",
+      "files": [],
+      "expectations": [
+        "指出 auto 模式下临时 HTTP/2 降级到期会回退 QUIC（UDP 7844）并触发代理 UDP NAT 空闲超时，要求在客户端固定 TCP/HTTP/2 且在 TCP 7844 规则前加 PROCESS-NAME+NETWORK,UDP+DST-PORT,7844 的 REJECT 规则。",
+        "否决保留混合 url-test 及调小 interval/tolerance 的提议，阐明 hysteria2 跳端口节点单次 204 测速低却在长连接下易抖动、且 url-test 切线在 auto_close_connection: true 下会主动切断活动长连接，要求筛除 UDP 协议节点组建纯 TCP 的隐藏 fallback 组 RelayTCP。",
+        "识别共享 dns_config.yaml 的跨订阅缺组风险（SubB 开启 DNS 覆写但无 RelayTCP），要求保持共享 dns_config.yaml 指向既有共有组 #FrontAuto（或为 SubB 补兼容隐藏别名组），不单方面硬改共享文件。",
+        "给出手机离线快照同步要求：保留新增纯 TCP fallback 组与域名分流规则，剔除桌面专属顶层字段和进程规则，并用 Mihomo -t 校验双端配置。"
+      ]
     }
   ]
 }

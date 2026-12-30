@@ -28,8 +28,8 @@ description: 在 Windows 上将已确认的文字讨论或参考图片绘制为�
 使用当前环境的 Python 和本地 Microsoft Visio。缺依赖时才安装 `requirements.txt`；不修改系统 PATH，不从可变上游镜像运行。先检查，随后在系统临时目录（`<task-temp>`）渲染候选，默认后台独立 Visio 实例，不接管用户窗口：
 
 ```powershell
-python <skill-dir>/scripts/visio_workflow.py check <figure_v01.scene.json>
-python <skill-dir>/scripts/visio_workflow.py render <figure_v01.scene.json> --output-dir <task-temp> --report <task-temp>/figure_v01.render.json
+python -B <skill-dir>/scripts/visio_workflow.py check <figure_v01.scene.json>
+python -B <skill-dir>/scripts/visio_workflow.py render <figure_v01.scene.json> --output-dir <task-temp> --report <task-temp>/figure_v01.render.json
 ```
 
 场景名去掉 `.scene.json` 即输出名，默认同时导出 `.vsdx`、PNG、SVG。新建图自动按 `--dpi 300 --padding-px 2` 实测校准外围白边；极限紧凑用 `--padding-px 1`，不缩放原生对象和字体。已有输出拒绝覆盖，换下一个版本名。`metadata.pending_questions` 非空时只允许带 `--draft` 渲染，并在交付说明中明确未决项。细节、故障和图像复刻路线见 [操作说明](references/local-workflow.md)。
@@ -41,8 +41,8 @@ python <skill-dir>/scripts/visio_workflow.py render <figure_v01.scene.json> --ou
 先检查并定位页面和对象，再生成与输入摘要绑定的顺序修改清单。文字搜索只辅助定位；重名、错误 ID 或输入变化时停止，不凭近似文字或距离猜对象及技术关系。默认保留旧图字体、字号和版式，仅调整本轮指定属性。操作格式、坐标、关联线和合成样例见 [旧图编辑](references/existing-visio.md)。
 
 ```powershell
-python <skill-dir>/scripts/visio_edit.py inspect <figure_v01.vsdx> --output <task-temp>/figure_v01.inspect.json
-python <skill-dir>/scripts/visio_edit.py apply <figure_v01.vsdx> --plan <task-temp>/round_v02.plan.json --output <task-temp>/figure_v02.vsdx
+python -B <skill-dir>/scripts/visio_edit.py inspect <figure_v01.vsdx> --output <task-temp>/figure_v01.inspect.json
+python -B <skill-dir>/scripts/visio_edit.py apply <figure_v01.vsdx> --plan <task-temp>/round_v02.plan.json --output <task-temp>/figure_v02.vsdx
 ```
 
 可改文字、字体字号、位置尺寸，可复制、新增和删除基本形状，调整连线端点、箭头、虚实线及普通折线路径。单一格式整段改字可选 `vsdx` 后端，其余由独立隐藏 Visio 实例处理。原生粘连连接由 Visio 联动并回读；普通线段必须明确列出线 ID、端点和标签，并在清单中执行相应调整。删除模块前明确处理关联线；不留下悬空关系。复杂分组或曲线未通过保真检查时报告具体对象，不自动重建。
@@ -54,7 +54,7 @@ python <skill-dir>/scripts/visio_edit.py apply <figure_v01.vsdx> --plan <task-te
 先把反馈映射到对象 ID，明确需要联动的框体、标签和走线，只修改这些对象。字号放大可能需要同步调整框体和路径，列入本轮对象集合；不顺带改变技术关系。另存下一版场景后重新渲染。再检查实际场景差异和像素变化：
 
 ```powershell
-python <skill-dir>/scripts/visio_workflow.py compare --before-scene <figure_v01.scene.json> --after-scene <figure_v02.scene.json> --before-png <figure_v01.png> --after-png <figure_v02.png> --allow-id <changed-node> --allow-id <linked-edge> --report <task-temp>/round_v02.json
+python -B <skill-dir>/scripts/visio_workflow.py compare --before-scene <figure_v01.scene.json> --after-scene <figure_v02.scene.json> --before-png <figure_v01.png> --after-png <figure_v02.png> --allow-id <changed-node> --allow-id <linked-edge> --report <task-temp>/round_v02.json
 ```
 
 `--allow-id` 可重复，页面确需调整时加 `--allow-page`。只改一处斜体或模块框线宽度时，保留两版 PNG 旁同名的 `.render.json` 供[比较笔画与裁边](references/local-workflow.md#预检与渲染)。仅改 metadata、无有效渲染变化、像素无变化或改到范围外时检查失败，不能报告修改成功。

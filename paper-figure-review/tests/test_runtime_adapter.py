@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -50,11 +51,21 @@ def _run_adapter(
     if test_mode:
         command.append("-TestMode")
     environment = os.environ.copy()
+    environment.pop("PYTHONDONTWRITEBYTECODE", None)
     if test_mode:
         environment["PAPER_FIGURE_REVIEW_TEST_MODE"] = "1"
     else:
         environment.pop("PAPER_FIGURE_REVIEW_TEST_MODE", None)
     return subprocess.run(command, capture_output=True, text=True, env=environment, check=False)
+
+
+def test_audit_cli_keeps_style_module_free_of_bytecode(tmp_path: Path):
+    script = "audit_globecom_single_column.py"
+    for name in (script, "ieee_plot_style.py"):
+        shutil.copyfile(SKILL_ROOT / "scripts" / name, tmp_path / name)
+    subprocess.run([sys.executable, "-E", "-X", "utf8", str(tmp_path / script), "--help"],
+                   check=True, capture_output=True)
+    assert not (tmp_path / "__pycache__").exists()
 
 
 def test_adapter_runs_fixed_runtime_and_records_metadata(tmp_path: Path):
@@ -72,6 +83,7 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import ieee_plot_style as style
 
+assert sys.dont_write_bytecode
 output_dir = Path(sys.argv[1])
 output_dir.mkdir(parents=True, exist_ok=True)
 style.use_ieee_single_column_style()

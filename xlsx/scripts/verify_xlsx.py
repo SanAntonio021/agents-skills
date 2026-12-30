@@ -11,6 +11,10 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree as ET
 
+if __name__ == "__main__":
+    # Keep installed skill directories read-only even without -B.
+    sys.dont_write_bytecode = True
+
 from ooxml_common import (
     DOC_REL_NS,
     FORMULA_ERRORS,

@@ -7,8 +7,8 @@
 新建图的场景坐标以左上角为原点；旧图 COM 坐标使用英寸、左下角原点，位置是 PinX/PinY。分组子对象坐标相对于父分组，不可直接套用页面坐标。先看快照再写修改清单。
 
 ```powershell
-python <skill-dir>/scripts/visio_edit.py inspect <input.vsdx> --output <process-dir>/input.inspect.json
-python <skill-dir>/scripts/visio_edit.py apply <input.vsdx> --plan <process-dir>/edit.plan.json --output <process-dir>/figure_v02.vsdx
+python -B <skill-dir>/scripts/visio_edit.py inspect <input.vsdx> --output <process-dir>/input.inspect.json
+python -B <skill-dir>/scripts/visio_edit.py apply <input.vsdx> --plan <process-dir>/edit.plan.json --output <process-dir>/figure_v02.vsdx
 ```
 
 修改清单 `version: 1`，`input_sha256` 取本轮实际输入摘要，`operations` 按顺序执行。下一轮重新读取上一轮输出，不能沿用旧摘要。使用 [合成修改清单](../templates/existing-edit.plan.json) 时，替换摘要和检查得到的对象 ID，不能把示例数字用于真实图件。

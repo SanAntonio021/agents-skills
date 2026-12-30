@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Any, Sequence
+
+if __name__ == "__main__":
+    # Keep installed skill directories read-only even without -B.
+    sys.dont_write_bytecode = True
 
 from ieee_plot_style import _inspect_export_geometry, _sha256, resolve_ieee_serif_font
 

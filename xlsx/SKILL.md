@@ -33,7 +33,7 @@ OfficeCLI bridge；这样 Codex 和 Claude 使用同一套 CLI 接口和安全�
 ```powershell
 python <skill-root>\scripts\officecli_bridge.py view input.xlsx text
 python <skill-root>\scripts\officecli_bridge.py view input.xlsx stats
-python <skill-root>\scripts\verify_xlsx.py input.xlsx --json-out baseline.json
+python -B <skill-root>\scripts\verify_xlsx.py input.xlsx --json-out baseline.json
 python <skill-root>\scripts\officecli_bridge.py mutate input.xlsx draft.xlsx batch --input commands.json
 ```
 
@@ -218,13 +218,13 @@ python <skill-root>\scripts\office_native_gate.py check input.xlsx `
 后续命令使用本轮实际生成的权威候选路径，不引用被跳过步骤的输出。
 
 ```powershell
-python <skill-root>\scripts\verify_xlsx.py source.xlsx --json-out <task-temp>\baseline.json
-python <skill-root>\scripts\patch_ooxml.py source.xlsx <task-temp>\draft.xlsx --spec <task-temp>\patch.json
-python <skill-root>\scripts\libreoffice_headless.py recalc <task-temp>\draft.xlsx <task-temp>\recalculated.xlsx
-python <skill-root>\scripts\merge_formula_caches.py <task-temp>\draft.xlsx <task-temp>\recalculated.xlsx <task-temp>\candidate-final.xlsx
-python <skill-root>\scripts\verify_xlsx.py <task-temp>\candidate-final.xlsx --baseline source.xlsx --policy <task-temp>\policy.json
-python <skill-root>\scripts\libreoffice_headless.py pdf <task-temp>\candidate-final.xlsx <task-temp>\candidate-final.pdf
-python <skill-root>\scripts\verify_pdf.py <task-temp>\candidate-final.pdf --render-dir <task-temp>\rendered --pdftoppm <absolute-pdftoppm-executable>
+python -B <skill-root>\scripts\verify_xlsx.py source.xlsx --json-out <task-temp>\baseline.json
+python -B <skill-root>\scripts\patch_ooxml.py source.xlsx <task-temp>\draft.xlsx --spec <task-temp>\patch.json
+python -B <skill-root>\scripts\libreoffice_headless.py recalc <task-temp>\draft.xlsx <task-temp>\recalculated.xlsx
+python -B <skill-root>\scripts\merge_formula_caches.py <task-temp>\draft.xlsx <task-temp>\recalculated.xlsx <task-temp>\candidate-final.xlsx
+python -B <skill-root>\scripts\verify_xlsx.py <task-temp>\candidate-final.xlsx --baseline source.xlsx --policy <task-temp>\policy.json
+python -B <skill-root>\scripts\libreoffice_headless.py pdf <task-temp>\candidate-final.xlsx <task-temp>\candidate-final.pdf
+python -B <skill-root>\scripts\verify_pdf.py <task-temp>\candidate-final.pdf --render-dir <task-temp>\rendered --pdftoppm <absolute-pdftoppm-executable>
 python <skill-root>\scripts\publish_output.py <task-temp>\candidate-final.xlsx <formal-destination.xlsx>
 ```
 
@@ -232,7 +232,7 @@ Windows 下显式解析带 `.exe` 的 Poppler 程序，避免无扩展名命令�
 
 ```powershell
 $pdftoppm = (Get-Command pdftoppm.exe -ErrorAction Stop).Source
-python <skill-root>\scripts\verify_pdf.py final.pdf --render-dir rendered --pdftoppm $pdftoppm
+python -B <skill-root>\scripts\verify_pdf.py final.pdf --render-dir rendered --pdftoppm $pdftoppm
 ```
 
 Windows 下运行已保存的 `.py` 文件。不要把含中文路径或文本的 PowerShell here-string 管道到 `python -`。

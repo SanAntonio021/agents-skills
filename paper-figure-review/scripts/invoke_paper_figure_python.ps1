@@ -25,6 +25,7 @@ $metadataNames = @(
     "PAPER_FIGURE_REVIEW_SCIENCEPLOTS_VERSION",
     "PAPER_FIGURE_REVIEW_DRAFT_VARIANT",
     "PAPER_FIGURE_REVIEW_FORMAL_STYLE_SOURCE",
+    "PYTHONDONTWRITEBYTECODE",
     "PYTHONPATH"
 )
 
@@ -129,6 +130,7 @@ print('scienceplots=' + metadata.version('SciencePlots'))
     $env:PAPER_FIGURE_REVIEW_DRAFT_VARIANT = $DraftVariant
     $env:PAPER_FIGURE_REVIEW_FORMAL_STYLE_SOURCE = "ieee_plot_style.py"
 
+    $env:PYTHONDONTWRITEBYTECODE = "1"
     & $launcher $resolvedScript @ScriptArguments
     $exitCode = $LASTEXITCODE
     if ($null -eq $exitCode) {

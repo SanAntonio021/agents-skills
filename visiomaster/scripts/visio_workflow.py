@@ -10,6 +10,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+if __name__ == "__main__":
+    # Keep installed skill directories read-only even without -B.
+    sys.dont_write_bytecode = True
+
 ROOT = Path(__file__).resolve().parents[1]
 UPSTREAM = ROOT / "vendor" / "upstream"
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -175,7 +179,7 @@ def check_scene(path):
             raise ValueError(f"Font unavailable or substituted for {node['id']}: {font}")
     # These audits write no files unless explicitly passed a report path.
     for script in ("text_render_audit.py", "raster_policy_audit.py"):
-        result = subprocess.run([sys.executable, str(UPSTREAM / "scripts" / script),
+        result = subprocess.run([sys.executable, "-B", str(UPSTREAM / "scripts" / script),
                                  str(Path(path).resolve()), "--strict"],
                                 capture_output=True, text=True, encoding="utf-8")
         if result.returncode:
@@ -520,7 +524,7 @@ def compare(args):
         if unexpected:
             raise ValueError("Changes outside requested objects: " + ", ".join(unexpected))
         result = subprocess.run([
-            sys.executable, str(UPSTREAM / "scripts" / "round_noop_gate.py"),
+            sys.executable, "-B", str(UPSTREAM / "scripts" / "round_noop_gate.py"),
             "--before-scene", args.before_scene, "--after-scene", args.after_scene,
             "--before-png", args.before_png, "--after-png", args.after_png,
         ], capture_output=True, text=True, encoding="utf-8")

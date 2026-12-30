@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import shutil
+import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,6 +16,15 @@ SPEC = importlib.util.spec_from_file_location("visiomaster_workflow", ROOT / "sc
 workflow = importlib.util.module_from_spec(SPEC)
 assert SPEC.loader is not None
 SPEC.loader.exec_module(workflow)
+
+
+@pytest.mark.parametrize("script", ["visio_workflow.py", "visio_edit.py"])
+def test_cli_keeps_local_and_vendor_modules_free_of_bytecode(tmp_path: Path, script: str) -> None:
+    for folder in ("scripts", "vendor/upstream/scripts", "vendor/vsdx/vsdx"):
+        shutil.copytree(ROOT / folder, tmp_path / folder, ignore=shutil.ignore_patterns("__pycache__"))
+    subprocess.run([sys.executable, "-E", "-X", "utf8", str(tmp_path / "scripts" / script), "--help"],
+                   check=True, capture_output=True)
+    assert not list(tmp_path.rglob("__pycache__"))
 
 
 def test_templates_pass_scene_and_font_preflight() -> None:

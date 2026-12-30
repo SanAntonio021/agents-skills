@@ -9,6 +9,10 @@ import sys
 from pathlib import Path
 from typing import Any
 
+if __name__ == "__main__":
+    # Keep installed skill directories read-only even without -B.
+    sys.dont_write_bytecode = True
+
 from ooxml_common import json_write, sha256_file
 
 

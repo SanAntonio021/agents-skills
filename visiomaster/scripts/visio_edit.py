@@ -11,6 +11,10 @@ from pathlib import Path
 import sys
 import tempfile
 
+if __name__ == "__main__":
+    # Keep installed skill directories read-only even without -B.
+    sys.dont_write_bytecode = True
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'vendor' / 'vsdx'))
 from vsdx import VisioFile, namespace as NS

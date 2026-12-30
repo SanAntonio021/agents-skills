@@ -1113,6 +1113,20 @@ class PublishOutputTests(unittest.TestCase):
 
 
 class SkillStructureTests(unittest.TestCase):
+    def test_cli_keeps_xlsx_and_shared_runner_free_of_bytecode(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for skill in ("xlsx", "libreoffice-runner"):
+                shutil.copytree(SKILL_ROOT.parent / skill / "scripts", root / skill / "scripts",
+                                ignore=shutil.ignore_patterns("__pycache__"))
+            for name in ("verify_xlsx", "verify_pdf", "patch_ooxml", "merge_formula_caches",
+                         "libreoffice_headless"):
+                with self.subTest(script=name):
+                    script = root / "xlsx" / "scripts" / f"{name}.py"
+                    subprocess.run([sys.executable, "-E", "-X", "utf8", str(script), "--help"],
+                                   check=True, capture_output=True)
+            self.assertEqual(list(root.rglob("__pycache__")), [])
+
     def test_required_files_exist(self) -> None:
         required = [
             "SKILL.md",

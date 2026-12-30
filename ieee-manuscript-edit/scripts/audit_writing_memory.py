@@ -13,6 +13,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Sequence
 
+if __name__ == "__main__":
+    # Keep the installed skill read-only even when the caller omits -B.
+    sys.dont_write_bytecode = True
+
 import terminology_table
 
 

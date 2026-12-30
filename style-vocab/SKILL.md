@@ -88,7 +88,7 @@ GUI、网页和上位机的用户可见标题、按钮、字段名、状态、�
 优先检查 Markdown 或 LaTeX 源稿；DOCX 先由 `docx` 提取可审文本。使用：
 
 ```text
-python -X utf8 ../ieee-manuscript-edit/scripts/audit_writing_memory.py \
+python -B -X utf8 ../ieee-manuscript-edit/scripts/audit_writing_memory.py \
   --file <稿件> \
   --language zh|en \
   --document-kind general|proposal|research-report|paper|review-response|letter|other \

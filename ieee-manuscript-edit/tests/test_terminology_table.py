@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -10,6 +12,16 @@ SCRIPT_DIR = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import terminology_table as terms  # noqa: E402
+
+
+@pytest.mark.parametrize("script", ["audit_manuscript_conventions.py", "audit_writing_memory.py"])
+def test_audit_cli_leaves_installed_scripts_unchanged(tmp_path: Path, script: str) -> None:
+    for name in (script, "terminology_table.py"):
+        shutil.copyfile(SCRIPT_DIR / name, tmp_path / name)
+    # Ignore the caller's PYTHONDONTWRITEBYTECODE so a missing guard is observable.
+    subprocess.run([sys.executable, "-E", "-X", "utf8", str(tmp_path / script), "--help"],
+                   check=True, capture_output=True)
+    assert not (tmp_path / "__pycache__").exists()
 
 
 def write(path: Path, text: str) -> Path:

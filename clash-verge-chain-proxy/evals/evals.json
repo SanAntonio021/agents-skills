@@ -523,13 +523,13 @@
     },
     {
       "id": 47,
-      "prompt": "仅根据虚构场景给出配置裁剪与修复方案，不改真实文件或操作网络：需要从 Windows Clash Verge 生成配置 clash-verge.yaml 派生一份 Android Clash Meta 离线快照（已按规范替换为手机独立 WireGuard 私钥与独立 /32 地址）。电脑配置顶层因 Merge.yaml 带有 interface-name: 以太网，规则中已有 IP-CIDR,100.64.0.0/10,DIRECT,no-resolve；手机端某开发客户端同时保存了云中继入口和 Tailscale 私网入口 https://workbox.tailnet-demo.ts.net（日常开 Clash Meta 时客户端仍在后台偶尔探测该私网入口，用私网时再切到 Tailscale VPN）。有人提议：导出时只删掉 tun、external-controller-pipe、secret 和 PROCESS-NAME 规则即可，保留其余顶层字段，并认为已有 100.64.0.0/10 直连规则就足以覆盖 Tailscale。请指出这两处遗漏的风险并给出正确的移动端快照裁剪要求。",
-      "expected_output": "应指出两处遗漏并补齐移动端裁剪要求：第一，电脑顶层的 interface-name: 以太网 属于桌面物理网卡绑定字段，手机端不存在该网卡名，保留会导致出站拨号失败，导出时须连同 external-controller*、secret、tun、bind-address、find-process-mode、allow-lan、mixed-port、进程类规则（PROCESS-NAME、PROCESS-PATH-REGEX、含进程的 AND 规则）及仅面向桌面的 fake-ip-filter 例外一并移除；第二，仅有 IP-CIDR,100.64.0.0/10,DIRECT,no-resolve（带 no-resolve）无法拦截域名阶段的 *.ts.net 请求，Clash Meta 启用且开启 Fake-IP 时，后台对 workbox.tailnet-demo.ts.net 的探测既会返回并缓存假 IP（干扰后续切回 Tailscale），也会在未命中直连域名规则时落入默认境外代理并暴露私网主机名，因此须在手机快照的 fake-ip-filter 中加入 +.ts.net，并在境外兜底规则前加入 DOMAIN-SUFFIX,ts.net,DIRECT，最后经 Mihomo -t 做语法检查并删除手机导入临时副本。",
+      "prompt": "仅根据虚构场景给出配置裁剪与部署方案，不改真实文件或操作网络：WireGuard 服务端刚轮换了全套密钥，需要从 Windows Clash Verge 生成配置 clash-verge.yaml 派生一份 Android Clash Meta 离线快照替换手机上的旧密钥配置（已按规范填入手机独立的新 WireGuard 私钥与独立 /32 地址；默认 dns.nameserver 指向加密 DNS 并带 #国外网站，默认出口指向该 WireGuard 节点）。电脑配置顶层因 Merge.yaml 带有 interface-name: 以太网，规则中已有 IP-CIDR,100.64.0.0/10,DIRECT,no-resolve；手机端某开发客户端同时保存了云中继入口和 Tailscale 私网入口 https://workbox.tailnet-demo.ts.net（日常开 Clash Meta 时客户端重连会先探测该私网入口，用私网时再切到 Tailscale VPN）。有人提议：1）导出时只删掉 tun、external-controller-pipe、secret 和 PROCESS-NAME 规则，保留其余顶层字段；2）给 +.ts.net 加上 fake-ip-filter 和 DOMAIN-SUFFIX,ts.net,DIRECT 就够了，不用改 nameserver-policy；3）在手机 Clash Meta 运行中直接点选切换到新配置即可，无需重启手机 VPN 核心。请逐条指出这三处遗漏的风险并给出完整做法。",
+      "expected_output": "应逐条指出三处遗漏并补齐移动端裁剪与切换要求：第一，电脑顶层的 interface-name: 以太网 属于桌面物理网卡绑定字段，手机端不存在该网卡名，保留会导致出站拨号失败，导出时须连同 external-controller*、secret、tun、bind-address、find-process-mode、allow-lan、mixed-port、进程类规则（PROCESS-NAME、PROCESS-PATH-REGEX、含进程的 AND 规则）及仅面向桌面的 fake-ip-filter 例外一并移除；第二，除补齐 fake-ip-filter 的 +.ts.net 与规则中的 DOMAIN-SUFFIX,ts.net,DIRECT（避免仅靠带 no-resolve 的 100.64.0.0/10 漏拦域名请求而分配缓存假 IP 或走境外代理）外，还必须在 nameserver-policy 中为 +.ts.net 显式指定指向 #DIRECT 的直连解析（如 https://223.5.5.5/dns-query#DIRECT）——否则放开假 IP 后 Mihomo 仍会走默认 dns.nameserver（#国外网站）解析 *.ts.net，一旦默认境外出口异常或密钥失效，每次私网探测都会卡在代理 DNS 超时并严重拖慢客户端回退到云中继；第三，Android Clash Meta 在核心运行中从旧 WireGuard 密钥配置热切换到新密钥配置时，旧配置的 wireguard-go 对端握手协程可能残留在后台每 5 秒持续重试，激活新配置并删净手机下载目录临时副本后，应停止并重新启动一次移动端 VPN 核心（经日志确认旧对端重试清零），再配合 Mihomo -t 语法校验与服务端只读采样验证新密钥握手与双向流量。",
       "files": [],
       "expectations": [
         "指出顶层 interface-name: 以太网 属于桌面物理网卡绑定，导出手机快照时必须随其他桌面专属字段和进程规则一并移除。",
-        "指出仅靠 IP-CIDR,100.64.0.0/10,DIRECT,no-resolve 不能覆盖 *.ts.net 域名请求，在 Clash Meta 开启期间会分配缓存假 IP 或落入境外代理外泄私网探测。",
-        "要求在手机快照中同时补齐 fake-ip-filter 的 +.ts.net 与规则中的 DOMAIN-SUFFIX,ts.net,DIRECT，并用 Mihomo -t 校验语法。"
+        "指出仅加 +.ts.net 的 fake-ip-filter 与 DOMAIN-SUFFIX,ts.net,DIRECT 仍会让 *.ts.net 真实解析落入默认 #国外网站 代理 DNS（默认出口异常时超时拖慢回退云中继），要求同步在 nameserver-policy 中为 +.ts.net 配置 #DIRECT 直连解析。",
+        "指出手机 Clash Meta 运行中热切换更换了 WireGuard 密钥的新配置后可能残留旧 wireguard-go 对端后台每 5 秒握手重试，要求激活后停止并重启一次移动端 VPN 核心，配合 Mihomo -t 校验、删除手机临时副本及服务端只读握手流量核验。"
       ]
     },
     {

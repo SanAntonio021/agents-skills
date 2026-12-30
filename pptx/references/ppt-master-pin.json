@@ -19,6 +19,26 @@
         "repository": "https://github.com/hugohe3/ppt-master",
         "version": "6.11.0"
       }
+    },
+    {
+      "codeload": {
+        "members": 1352,
+        "sha256": "06a076a46eff4c8ada7776fdadb409734d8b76f6622bece30a04629f90ce19dc",
+        "size": 53375312
+      },
+      "distribution_manifest": {
+        "bytes": 46140438,
+        "files": 1084,
+        "sha256": "ad0a943242b3fc24a6bbf6072750b5eee6179b7f212056eafccebb11acb09549"
+      },
+      "fork_commit": "04df1200028d4325b1bb32cd7be58ca2e8c17f42",
+      "release_tag": "v6.11.0-ccswitch.2",
+      "role": "candidate",
+      "upstream": {
+        "commit": "f2f03da8f81bea8eec6ab680809fcf106cb20041",
+        "repository": "https://github.com/hugohe3/ppt-master",
+        "version": "6.11.0"
+      }
     }
   ],
   "policy": {
@@ -31,5 +51,5 @@
     "branch": "main",
     "repository": "https://github.com/SanAntonio021/ppt-master"
   },
-  "state": "stable"
+  "state": "transition"
 }

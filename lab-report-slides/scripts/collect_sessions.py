@@ -9,6 +9,7 @@ with the current model and reuse an already agreed report scope.
 from __future__ import annotations
 
 import argparse
+import sys
 import json
 import os
 import re
@@ -1019,11 +1020,11 @@ def main() -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     # Keep redirected PowerShell output UTF-8 independently of its codepage.
-    import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from runtime_config import emit_json
     emit_json(result["stats"])
 
 
 if __name__ == "__main__":
+    sys.dont_write_bytecode = True
     main()

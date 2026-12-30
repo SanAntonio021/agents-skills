@@ -32,9 +32,9 @@ Use this note when deciding whether a newly provided Word sample should become a
 ## Maintenance rules
 
 - Maintain the template workflow inside `docx`; do not split it back into a parallel Word skill.
-- With existing authorization and proven Office isolation, regenerate a synthesized preset with `python scripts/template/build_master_template.py --allow-office-com` when changing that preset.
+- With existing authorization and proven Office isolation, regenerate a synthesized preset with `python -B scripts/template/build_master_template.py --allow-office-com` when changing that preset.
 - Re-extract the profile after any template change and review `references/template/master-default-template-profile.md`.
-- With existing authorization and proven Office isolation, run `python scripts/template/validate_master_default.py --allow-office-com` after changing the master preset or its builder.
+- With existing authorization and proven Office isolation, run `python -B scripts/template/validate_master_default.py --allow-office-com` after changing the master preset or its builder.
 - Both scripts refuse to run while `WINWORD.EXE` already exists; do not connect to or close the existing instance.
 
 Use the ten canonical names in [Template presets](template-presets.md). Legacy aliases remain accepted.

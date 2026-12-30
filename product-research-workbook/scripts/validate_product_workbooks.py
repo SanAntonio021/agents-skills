@@ -15,6 +15,9 @@ from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 from openpyxl.utils.cell import coordinate_to_tuple, range_boundaries
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from workbook_contract import (
     ADOPTION_STATES,
     CANDIDATE_ID_PATTERN,

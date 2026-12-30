@@ -11,6 +11,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from opju_review import prepare_opju_review, review_opju
 
 from editaplot_core import (

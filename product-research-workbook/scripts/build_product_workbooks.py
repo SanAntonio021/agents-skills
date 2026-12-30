@@ -11,6 +11,9 @@ from typing import Any
 
 from openpyxl import Workbook
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from validate_product_workbooks import ValidationReport, validate_contract, validate_process_workbook
 from workbook_contract import (
     IDENTITY_FIELDS,

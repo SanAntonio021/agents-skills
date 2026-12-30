@@ -20,6 +20,9 @@ from typing import Iterable
 
 from lxml import etree
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 try:
     from styles_normalizer import StylesNormalizationError, replace_styles_entry
 except ImportError:  # pragma: no cover - package-style imports

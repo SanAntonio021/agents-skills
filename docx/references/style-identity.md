@@ -8,7 +8,7 @@ AI-created styles must be consolidated into identities already present in a name
 Keep the pre-edit DOCX as the baseline. After changing content, run:
 
 ```powershell
-python scripts/style_guard.py audit `
+python -B scripts/style_guard.py audit `
   --baseline C:\path\before.docx `
   --candidate C:\path\after.docx `
   --json-out C:\path\style-audit.json
@@ -47,7 +47,7 @@ and UI metadata from the named template. It rewrites style references throughout
 sets the requested next-paragraph styles, then removes the old definitions.
 
 ```powershell
-python scripts/style_guard.py remap `
+python -B scripts/style_guard.py remap `
   --input C:\path\input.docx `
   --template C:\path\style-source.docx `
   --output C:\path\output.docx `

@@ -32,6 +32,9 @@ from pathlib import Path
 
 import defusedxml.minidom
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from office.helpers import XML_SPACE, rendered_text, rezip, safe_extract
 
 WORDML_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"

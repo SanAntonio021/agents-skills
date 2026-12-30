@@ -120,7 +120,7 @@ After cleanup:
 - Run the DOCX validator against the source:
 
 ```powershell
-python scripts/office/validate.py output.docx --original source.docx
+python -B scripts/office/validate.py output.docx --original source.docx
 ```
 
 On Windows, if the validator fails while decoding its own subprocess output, rerun with

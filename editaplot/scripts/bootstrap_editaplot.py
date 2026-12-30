@@ -21,6 +21,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from editaplot_core import (
     MANAGED_ENV_LOCK,
     managed_environment_status,

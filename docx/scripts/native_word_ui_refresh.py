@@ -8,6 +8,7 @@ only the task-owned Word window is closed through its normal window command.
 from __future__ import annotations
 
 import argparse
+import sys
 import ctypes
 import json
 from pathlib import Path
@@ -17,6 +18,9 @@ import subprocess
 import tempfile
 import time
 from typing import Any
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
 
 import reference_fields
 import office_native_gate as gate

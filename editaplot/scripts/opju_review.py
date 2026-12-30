@@ -21,6 +21,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from editaplot_core import EditaPlotError, bootstrap_engine
 
 

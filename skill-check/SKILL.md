@@ -235,9 +235,9 @@ cc-switch 的本地导入副本、单侧启用、更新链路等已知行为坑�
 `scripts/run_weekly_skill_review.py`。它复用本 skill 的三个审计入口，不另建职责重叠的技能。
 
 ```powershell
-python scripts/run_weekly_skill_review.py scan --date <YYYY-MM-DD> --json
-python scripts/run_weekly_skill_review.py next-question --json
-python scripts/run_weekly_skill_review.py approve-batch --selections <JSON> --json
+python -B scripts/run_weekly_skill_review.py scan --date <YYYY-MM-DD> --json
+python -B scripts/run_weekly_skill_review.py next-question --json
+python -B scripts/run_weekly_skill_review.py approve-batch --selections <JSON> --json
 ```
 
 周检覆盖公开、私有维护源码，以 `public:<name>` / `private:<name>` 隔离同名身份。

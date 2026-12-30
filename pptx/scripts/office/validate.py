@@ -22,6 +22,9 @@ from pathlib import Path
 import defusedxml.ElementTree as ET
 from defusedxml.common import DefusedXmlException
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from helpers import OOXML_FAMILY, rezip, safe_extract
 from validators import DOCXSchemaValidator, PPTXSchemaValidator, RedliningValidator
 

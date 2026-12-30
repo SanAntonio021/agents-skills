@@ -16,6 +16,9 @@ import tarfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from recovery_fs import (
     LINK_KINDS, canonical_path, canonical_rel, current_entry, inventory_tree,
     io_path, manifest_for_roots, package_files, path_within, plain_path, sha256_file,

@@ -4,11 +4,15 @@
 from __future__ import annotations
 
 import argparse
+import sys
 import gc
 import shutil
 import time
 from datetime import datetime
 from pathlib import Path
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
 
 import word_constants as constants
 from office_com_guard import add_office_com_argument, word_application

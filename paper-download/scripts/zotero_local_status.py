@@ -4,6 +4,9 @@ import json
 import sys
 from pathlib import Path
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 shared = Path(__file__).resolve().parents[2] / 'zotero-workspace-library' / 'scripts'
 if not (shared / 'zotero_library' / 'connection.py').is_file():
     if __name__ == '__main__':

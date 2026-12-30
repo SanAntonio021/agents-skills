@@ -267,7 +267,7 @@ to the public `libreoffice-runner`; do not call `soffice` directly.
 - **On a stacked bar or column chart, `dataLabelPosition` must be `ctr`, `inEnd`, or `inBase`.** `outEnd` **corrupts the file**.
 - **A combo series using `secondaryValAxis`/`secondaryCatAxis` needs both `valAxes` and `catAxes` on the chart options, two entries each.** Without them pptxgenjs writes axis *ids* it never declares, and PowerPoint **discards that chart** and reports the file as corrupt. Supplying only `valAxes` is not enough.
 - **Tables need a post-write shape-ID check.** PptxGenJS 4.0.1 can give a table's `p:cNvPr@id` the same value as another object on that slide. `objectName` changes `p:cNvPr@name`; it does not reserve or replace the numeric ID. Rebuild the deck with an unused per-slide ID rather than relying on the name.
-- **After `writeFile()`, run `python scripts/office/validate.py deck.pptx`.** It reports the two chart faults above, duplicate per-slide `p:cNvPr@id` values (including tables, charts, and grouped shapes), negative DrawingML extents, and the other slide-XML defects PowerPoint refuses. The diagnostics name the slide and the offending object/attribute where available. Fix them in your generator, not by hand-editing the packed XML.
+- **After `writeFile()`, run `python -B scripts/office/validate.py deck.pptx`.** It reports the two chart faults above, duplicate per-slide `p:cNvPr@id` values (including tables, charts, and grouped shapes), negative DrawingML extents, and the other slide-XML defects PowerPoint refuses. The diagnostics name the slide and the offending object/attribute where available. Fix them in your generator, not by hand-editing the packed XML.
 - **After `writeFile()`, run `python scripts/slide_size_audit.py deck.pptx --expected wide16x9`.** This checks the presentation-level `p:sldSz` against the standard PowerPoint Widescreen dimensions (`12192000 × 6858000` EMU). Run it before visual QA; do not accept a same-ratio `10" × 5.625"` deck as interchangeable with a standard wide deck.
 - **When a deck is derived from a real template, run `python scripts/slide_size_audit.py output.pptx --reference template.pptx` instead of relying on a generic 16:9 preset.** The reference gate compares the physical EMU width and height exactly.
 - **Never reorder the children of `<p:presentation>`.** pptxgenjs writes `<p:notesMasterIdLst>` right after `<p:sldIdLst>` and points both masters at one theme part. PowerPoint reads that happily — move the element and the same deck becomes unopenable.
@@ -281,7 +281,7 @@ directly or assemble those images into a contact sheet without rerendering the d
 section on the same title-and-bullets slide. If no current render exists, use the protected native
 export described in [Converting to Images](#converting-to-images).
 
-The retained optional `python scripts/thumbnail.py template.pptx template-thumbs` uses LibreOffice
+The retained optional `python -B scripts/thumbnail.py template.pptx template-thumbs` uses LibreOffice
 to produce a labeled grid (`template-thumbs.jpg`, split into `template-thumbs-N.jpg` past 12 slides).
 Use it only when LibreOffice rendering is in scope, not merely to obtain another preview. Always pass
 a unique deck-specific prefix; the default `thumbnails` can overwrite other grids. It accepts `.pptx`
@@ -290,18 +290,18 @@ pages for visual QA.
 
 ```bash
 python3 -c "import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall('unpacked')" deck.pptx
-python scripts/add_slide.py unpacked/ slide2.xml --after slide2.xml   # duplicate a slide (or slideLayoutN.xml); prints the new slide's path
+python -B scripts/add_slide.py unpacked/ slide2.xml --after slide2.xml   # duplicate a slide (or slideLayoutN.xml); prints the new slide's path
 # reorder / delete slides = edit <p:sldIdLst> in ppt/presentation.xml
-python scripts/clean.py unpacked/                                     # after deletions: removes orphaned slides, media, rels
+python -B scripts/clean.py unpacked/                                     # after deletions: removes orphaned slides, media, rels
 # edit slide content in ppt/slides/slideN.xml
 (cd unpacked && rm -f ../out.pptx && zip -Xr ../out.pptx .)           # zip from INSIDE the dir; rm first or deleted parts survive
-python scripts/office/validate.py out.pptx --original deck.pptx
+python -B scripts/office/validate.py out.pptx --original deck.pptx
 ```
 
 - **Do all structural work — add, delete, reorder — before editing any slide's content.** `add_slide.py` copies a slide file verbatim, so duplicating after you edit clones the edited content; and `clean.py` deletes any slide missing from `<p:sldIdLst>`, including one you just wrote.
 - **Never copy a slide file by hand** — `add_slide.py` does every registration a new slide needs and reports what it made (`Created ppt/slides/slide17.xml from slide2.xml`). It also works directly on a file: `add_slide.py deck.pptx slide2.xml -o out.pptx` — **pass `-o`, or it rewrites the input deck in place.** A duplicated slide still *references* its source's chart/SmartArt/embedded-object parts rather than cloning them, so editing one slide's chart changes the other's.
 - **If you use `python-pptx`**, three things it won't do: duplicate a slide (its only entry point is `add_slide(layout)`), preserve formatting through `text_frame.text = "..."` (that collapses the paragraph to a single unstyled run — assign `run.text` instead), or read the SVG/EMF most template art uses (`add_picture` raises `UnidentifiedImageError`).
-- Legacy `.ppt` must be converted first: `python scripts/office/soffice.py --headless --convert-to pptx file.ppt`. `.potx` templates unpack and pack identically — keep the `.potx` extension on the output.
+- Legacy `.ppt` must be converted first: `python -B scripts/office/soffice.py --headless --convert-to pptx file.ppt`. `.potx` templates unpack and pack identically — keep the `.potx` extension on the output.
 - To reuse a template icon or image, duplicate a slide or layout that already contains it.
 
 When filling in a template:
@@ -543,8 +543,8 @@ $report = Join-Path "<qa-evidence-dir>" "python-runtime-preflight.json"
 if ($LASTEXITCODE -ne 0) { throw "No verified Python runtime for PPTX static QA" }
 $qa_python = (Get-Content -LiteralPath $report -Raw -Encoding UTF8 | ConvertFrom-Json).selected_executable
 if ([string]::IsNullOrWhiteSpace($qa_python)) { throw "Preflight did not select an interpreter" }
-& $qa_python scripts/office/validate.py output.pptx                      # built from scratch
-& $qa_python scripts/office/validate.py output.pptx --original src.pptx  # built from a template
+& $qa_python -B scripts/office/validate.py output.pptx                      # built from scratch
+& $qa_python -B scripts/office/validate.py output.pptx --original src.pptx  # built from a template
 & $qa_python scripts/typography_audit.py output.pptx
 & $qa_python scripts/slide_size_audit.py output.pptx --expected wide16x9
 ```
@@ -632,7 +632,7 @@ Only when LibreOffice compatibility or a specific rendering difference is being 
 existing protected adapter and inspect its output separately:
 
 ```bash
-python scripts/office/soffice.py --headless --convert-to pdf output.pptx
+python -B scripts/office/soffice.py --headless --convert-to pdf output.pptx
 rm -f slide-*.jpg
 pdftoppm -jpeg -r 150 output.pdf slide
 ls -1 "$PWD"/slide-*.jpg

@@ -81,6 +81,9 @@ BENIGN_UPSTREAM_STATUSES = {
 }
 MISSED_USE_ALERT_WEEKS = 2
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 SCRIPT_PATH = Path(__file__).resolve()
 _discovery_spec = importlib.util.spec_from_file_location("weekly_discovery", SCRIPT_PATH.with_name("weekly_discovery.py"))
 DISCOVERY = importlib.util.module_from_spec(_discovery_spec)

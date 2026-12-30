@@ -19,6 +19,9 @@ import zipfile
 
 from lxml import etree
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 import document_versions as versions
 import style_guard as guard
 

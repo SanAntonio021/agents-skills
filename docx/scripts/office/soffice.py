@@ -15,6 +15,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 # ---------------------------------------------------------------------------
 # Runner path: parents[3] resolves to the shared "skills" root from either layout:
 #   source repo:  skills/docx/scripts/office/soffice.py  -> parents[3] = skills/

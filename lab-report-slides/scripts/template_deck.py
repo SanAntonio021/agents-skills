@@ -706,6 +706,7 @@ def main():
 
 if __name__ == "__main__":
     import sys
+    sys.dont_write_bytecode = True
     from runtime_config import emit_json
     try:
         main()

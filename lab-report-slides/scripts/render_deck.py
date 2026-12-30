@@ -24,6 +24,9 @@ from typing import Any, NamedTuple
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from runtime_config import load_config, emit_json, atomic_write_json
 
 from PIL import Image

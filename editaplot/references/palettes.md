@@ -4,7 +4,7 @@
 配色仍须满足下列兼容与可读性要求，不增加固定确认。只有用户想挑选或确有需要权衡的问题时，再运行：
 
 ```powershell
-python scripts/editaplot.py palettes --engine-home <root>
+python -B scripts/editaplot.py palettes --engine-home <root>
 ```
 
 向中文用户展示 `assets/palettes/palette-selector-public.zh-CN.png`，推荐不超过两套适用配色。

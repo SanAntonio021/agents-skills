@@ -191,8 +191,7 @@ tool; use a trustworthy available file library or existing tool instead of block
 | **Read** content | `pandoc --track-changes=all -t markdown file.docx`, plus package check for `word/comments.xml` and non-equation `word/embeddings/*` — see **Reading incoming DOCX files** below |
 
 > Script paths below are relative to this skill's directory. Run these Python scripts with
-> `python -B` (or `PYTHONDONTWRITEBYTECODE=1`): from an installed skill copy, a plain run writes
-> `__pycache__` into that copy and the next publication check then reports it as modified.
+> `python -B` (or `PYTHONDONTWRITEBYTECODE=1`) to keep bytecode caches out of the installed skill directory.
 
 ## Reading incoming DOCX files
 

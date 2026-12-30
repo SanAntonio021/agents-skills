@@ -20,6 +20,9 @@ from pathlib import Path
 
 from lxml import etree
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 import document_versions as versions
 import edit_paragraphs as paragraphs_tool
 import style_guard as guard

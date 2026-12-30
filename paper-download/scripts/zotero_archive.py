@@ -5,6 +5,9 @@ import json
 import sys
 from pathlib import Path
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from institutional_access.finalize import shared_modules
 
 

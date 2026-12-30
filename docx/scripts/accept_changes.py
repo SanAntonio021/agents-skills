@@ -4,6 +4,9 @@ import argparse
 import sys
 from pathlib import Path
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 # ---------------------------------------------------------------------------
 # Runner path: parents[2] resolves to the shared "skills" root:
 #   source repo:  skills/docx/scripts/accept_changes.py -> parents[2] = skills/

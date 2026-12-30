@@ -10,8 +10,8 @@ Accepted prose goes into the JSON exactly as approved; do not rewrite it during 
 The approved high-level source interface is:
 
 ```powershell
-python scripts/edit_paragraphs.py inspect source.docx --contains "Original paragraph"
-python scripts/edit_paragraphs.py finalize source.docx edits.json output.docx --allow-office-com
+python -B scripts/edit_paragraphs.py inspect source.docx --contains "Original paragraph"
+python -B scripts/edit_paragraphs.py finalize source.docx edits.json output.docx --allow-office-com
 ```
 
 `finalize` keeps two stages and two records when existing relevant fields need refresh:
@@ -31,9 +31,9 @@ The new interface is a source contract, not a claim that documentation changes p
 ## Lower-level apply and check
 
 ```powershell
-python scripts/edit_paragraphs.py inspect source.docx --contains "Original paragraph"
-python scripts/edit_paragraphs.py apply source.docx edits.json paragraph-stage.docx
-python scripts/edit_paragraphs.py check source.docx edits.json paragraph-stage.docx
+python -B scripts/edit_paragraphs.py inspect source.docx --contains "Original paragraph"
+python -B scripts/edit_paragraphs.py apply source.docx edits.json paragraph-stage.docx
+python -B scripts/edit_paragraphs.py check source.docx edits.json paragraph-stage.docx
 ```
 
 `inspect` returns full text and zero-based paragraph indices from the original `word/document.xml`.

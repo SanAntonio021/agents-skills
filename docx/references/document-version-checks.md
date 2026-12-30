@@ -17,10 +17,10 @@
 这里的输入快照是内容指纹，不要求复制整套材料。其他制作路径可复用同一工具，在生成前捕获指纹：
 
 ```powershell
-$snapshot = python <skill-root>\scripts\document_versions.py capture-inputs `
+$snapshot = python -B <skill-root>\scripts\document_versions.py capture-inputs `
   --source draft.md --template template.docx
 # Generate and check content using the existing document tools.
-$snapshot | python <skill-root>\scripts\document_versions.py record-generation output.docx `
+$snapshot | python -B <skill-root>\scripts\document_versions.py record-generation output.docx `
   --record output.docx.check.json
 ```
 
@@ -36,9 +36,9 @@ $snapshot | python <skill-root>\scripts\document_versions.py record-generation o
 以下命令仅示范需要 Word 原生渲染的情况，普通段落小改使用[段落编辑工具](paragraph-editing.md)：
 
 ```powershell
-python <skill-root>\scripts\document_versions.py run-check output.docx `
+python -B <skill-root>\scripts\document_versions.py run-check output.docx `
   --record output.docx.check.json --kind word-native -- `
-  python <skill-root>\scripts\office_native_gate.py check output.docx `
+  python -B <skill-root>\scripts\office_native_gate.py check output.docx `
   --format docx --json --require-render --allow-office-com
 ```
 
@@ -59,7 +59,7 @@ Office 检查的超时与清理由原有守护程序负责，版本包装层不�
 只读核对已有结果：
 
 ```powershell
-python <skill-root>\scripts\document_versions.py verify output.docx --record output.docx.check.json
+python -B <skill-root>\scripts\document_versions.py verify output.docx --record output.docx.check.json
 ```
 
 `verify` 不写文件、不调用检查器；可复用退出 `0`，需要重查退出 `2`。

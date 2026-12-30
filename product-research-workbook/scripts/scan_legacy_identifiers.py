@@ -10,6 +10,9 @@ from typing import Any
 
 from openpyxl import load_workbook
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from workbook_contract import CANDIDATE_ID_PATTERN, clean_text, sha256_file, write_json_no_overwrite
 
 

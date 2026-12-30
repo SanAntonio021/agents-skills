@@ -36,7 +36,7 @@ description: 建立和持续维护工程产品库，负责过程账本、分类�
 4. 用生成器创建过程账本。sample-first 期间只填写候选字段、候选产品和证据，不分配正式编号、不生成正式表：
 
 ```powershell
-python <skill-root>\scripts\build_product_workbooks.py init-process <new-process.xlsx>
+python -B <skill-root>\scripts\build_product_workbooks.py init-process <new-process.xlsx>
 ```
 
 5. 样本完成后核对分类、字段、单位和证据标准。沿用本次已有明确决定；仅实际歧义才询问。`已确认` 表示依据本次要求和样本核实可采用，不要求额外一轮用户批准。
@@ -44,9 +44,9 @@ python <skill-root>\scripts\build_product_workbooks.py init-process <new-process
 7. 先校验过程账本，再建立正式表。已有正式版本时必须传入上一版：
 
 ```powershell
-python <skill-root>\scripts\validate_product_workbooks.py <process.xlsx> --json-out <new-process-report.json>
-python <skill-root>\scripts\build_product_workbooks.py build-formal <process.xlsx> <new-formal.xlsx> --previous-formal <previous-formal.xlsx>
-python <skill-root>\scripts\validate_product_workbooks.py <process.xlsx> --formal <new-formal.xlsx> --previous-formal <previous-formal.xlsx> --json-out <new-formal-report.json>
+python -B <skill-root>\scripts\validate_product_workbooks.py <process.xlsx> --json-out <new-process-report.json>
+python -B <skill-root>\scripts\build_product_workbooks.py build-formal <process.xlsx> <new-formal.xlsx> --previous-formal <previous-formal.xlsx>
+python -B <skill-root>\scripts\validate_product_workbooks.py <process.xlsx> --formal <new-formal.xlsx> --previous-formal <previous-formal.xlsx> --json-out <new-formal-report.json>
 ```
 
 初版省略 `--previous-formal`，但仍必须通过 `1..N` 连续编号检查。所有输出路径必须不存在，命令拒绝覆盖。

@@ -8,6 +8,7 @@ separately. Injection arguments are the native gate's fake-COM test hooks.
 from __future__ import annotations
 
 import argparse
+import sys
 import hashlib
 import json
 import os
@@ -19,6 +20,9 @@ from typing import Any
 from zipfile import ZipFile
 
 from lxml import etree as ET
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
 
 import office_native_gate as gate
 

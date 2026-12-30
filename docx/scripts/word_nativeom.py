@@ -17,6 +17,9 @@ import tempfile
 import time
 import uuid
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 import office_native_gate as gate
 from reference_word import _NativeWordApplication, _registered_word_server
 

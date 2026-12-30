@@ -32,11 +32,11 @@ deliverables and passed records. `source` is a DOCX; Markdown first uses the exi
 Pandoc conversion, never raw-text reference rewriting.
 
 ```text
-python scripts/reference_fields.py inspect source
-python scripts/reference_fields.py prepare source output --mode full [--mapping mapping.json]
-python scripts/reference_fields.py refresh source output --allow-office-com
-python scripts/reference_fields.py check baseline candidate
-python scripts/reference_fields.py finalize source output --mode full|local --allow-office-com [--record path] [--mapping path]
+python -B scripts/reference_fields.py inspect source
+python -B scripts/reference_fields.py prepare source output --mode full [--mapping mapping.json]
+python -B scripts/reference_fields.py refresh source output --allow-office-com
+python -B scripts/reference_fields.py check baseline candidate
+python -B scripts/reference_fields.py finalize source output --mode full|local --allow-office-com [--record path] [--mapping path]
 ```
 
 Brackets and `full|local` denote optional arguments and a mode choice, not literal shell syntax.
@@ -167,9 +167,9 @@ Word, it must also enter `run_check`'s `office_entrypoints` so Office timeout/cl
 Record delivered-file native evidence separately under `word-native` (no render flag for refresh):
 
 ```powershell
-python scripts/document_versions.py run-check output.docx `
+python -B scripts/document_versions.py run-check output.docx `
   --record output.docx.check.json --kind word-native -- `
-  python scripts/reference_word.py check output.docx --allow-office-com
+  python -B scripts/reference_word.py check output.docx --allow-office-com
 ```
 
 Use the actual final record path returned by the finalizer, or the explicit `--record` path. A

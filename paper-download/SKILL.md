@@ -63,7 +63,7 @@ $ia = Join-Path $skillRoot 'scripts/institutional_access/run.ps1'
 & $ia resume --session <唯一任务名> --doi <DOI> --output <新PDF路径>
 & $ia finalize --session <唯一任务名> --request <已核实归档请求.json>
 # 助手交接 key 时附 --parent-key-source assistant；版本明确时附 --required-version official 等
-python (Join-Path $skillRoot 'scripts/zotero_archive.py') --request <已核实归档请求.json>
+python -B (Join-Path $skillRoot 'scripts/zotero_archive.py') --request <已核实归档请求.json>
 # complete 保留为取消下载等已授权分支的会话收尾接口
 ```
 

@@ -7,12 +7,16 @@ Chinese font/spacing defaults. Word-native rendering remains a separate check.
 from __future__ import annotations
 
 import argparse
+import sys
 import hashlib
 import json
 import re
 from pathlib import Path
 
 from lxml import etree as E
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
 
 from style_guard import DocxPackage, _parse_xml
 

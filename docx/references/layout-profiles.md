@@ -30,7 +30,7 @@ Markdown 整稿导出 Word 前，先核对正文内容均已与用户确认，�
 `scripts/layout_audit.py` 只读检查 DOCX/DOTX，按文档系列自己的 JSON 规则核对格式；不提供通用字体或行距默认值。
 
 ```powershell
-python <skill-root>/scripts/layout_audit.py report.docx --rules family.rules.json --report audit.json
+python -B <skill-root>/scripts/layout_audit.py report.docx --rules family.rules.json --report audit.json
 ```
 
 已有报告不覆盖。退出码 0 表示声明的静态项目通过，1 表示发现差异，2 表示输入或规则错误。报告记录源文件和规则 SHA-256、检查范围、文字定位和 XML XPath；`layout_status` 始终为 `NOT_CHECKED`。不能据此声称分页、渲染或字段已通过。
@@ -70,7 +70,7 @@ python <skill-root>/scripts/layout_audit.py report.docx --rules family.rules.jso
 沿用现有校验器做只读基线对照，不加 `--auto-repair`：
 
 ```powershell
-python <skill-root>/scripts/office/validate.py output.docx --original template.docx --verbose
+python -B <skill-root>/scripts/office/validate.py output.docx --original template.docx --verbose
 ```
 
 该工具按部件比较 XSD 错误消息集合，并执行其已有的结构检查；“未新增 XSD 错误”不等于原模板全部合规，也不证明正文、样式或分页相同。模板和输出均有问题时，分别运行无 `--original` 的检查保留原有问题，再结合变化部件与错误位置判断，不能只比较错误总数。重复错误数量及位置变化可能被消息集合合并，相关部件有改动时需另行核实。保留原模板，修复本次引入的问题，不为消除继承错误擅自重建整套样式。

@@ -25,6 +25,10 @@ from pathlib import Path
 
 import defusedxml.minidom
 from defusedxml import ElementTree
+
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from office.helpers import SLIDE_REL_TYPE, opc_target
 from office.soffice import run_soffice
 from PIL import Image, ImageDraw, ImageFont

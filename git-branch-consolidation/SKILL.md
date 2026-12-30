@@ -69,7 +69,7 @@ git -C <worktree> status --porcelain=v1 --untracked-files=normal --ignored=match
 恢复路径必须不存在、彼此独立，并位于仓库及所有 worktree 之外。准备 ignored-disposition.json 后运行：
 
 ~~~powershell
-python <skill>\scripts\capture_recovery.py --repo <repo> --remote <remote> --primary <primary-package> --mirror <mirror-package> --stamp <safe-unique-stamp> --ignored-disposition <ignored-disposition.json>
+python -B <skill>\scripts\capture_recovery.py --repo <repo> --remote <remote> --primary <primary-package> --mirror <mirror-package> --stamp <safe-unique-stamp> --ignored-disposition <ignored-disposition.json>
 ~~~
 
 即使没有 ignored 内容，也可以省略最后一个参数。嵌套独立仓库必须先单独封包和验证，再用 --nested-recovery-map 登记其准确路径与包摘要；父包嵌入已验证的子包，不替子仓库合并、推送或删除分支。同一 common Git 目录的 checkout 按 linked worktree 核对。未登记嵌套仓库仍拒绝封包，首版仅支持一层组合。当大型工作区挂有大量无关 ignored 本地目录/忽略内嵌套仓库（本次仅收口分支与主工作区、不动这些目录），或存在目标目录已缺失的 `prunable` worktree 登记导致整仓捕获受阻时，按 [定向恢复包与失效 worktree 登记](references/recovery-contract.md#定向恢复包与失效-worktree-登记) 制作双份定向恢复包并完成隔离重放，不强行整仓复制无关大目录，也不执行全局 `git worktree prune`。
@@ -162,7 +162,7 @@ git push --atomic --force-with-lease=refs/heads/<branch-a>:<frozen-a-40-sha> --f
 运行只读验收：
 
 ~~~powershell
-python <skill>\scripts\verify_acceptance.py --repo <repo> --remote <remote> --snapshot <primary-package> --expected-commit <final-40-sha> --output <acceptance.json>
+python -B <skill>\scripts\verify_acceptance.py --repo <repo> --remote <remote> --snapshot <primary-package> --expected-commit <final-40-sha> --output <acceptance.json>
 ~~~
 
 最终验收允许经 --integration-records 精确核验的 retained-local 项；已提交源码和索引仍必须完整，不放宽未知文件、未经确认的 dirty 源码或漂移。

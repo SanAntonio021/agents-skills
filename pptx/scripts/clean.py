@@ -22,6 +22,9 @@ from pathlib import Path
 
 import defusedxml.minidom
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from office.helpers import SLIDE_REL_TYPE, opc_target, rels_source_part
 
 

@@ -16,9 +16,9 @@
 定时任务在当前任务中运行：
 
 ```powershell
-python scripts/run_weekly_skill_review.py scan `
+python -B scripts/run_weekly_skill_review.py scan `
   --date <YYYY-MM-DD> --json
-python scripts/run_weekly_skill_review.py next-question --json
+python -B scripts/run_weekly_skill_review.py next-question --json
 ```
 
 维护任务应使用正式源码入口；若从运行副本调用，`scan` 显式传入 `--agents-root`、
@@ -32,7 +32,7 @@ python scripts/run_weekly_skill_review.py next-question --json
 可做纯源码检查。独立运行 `audit_skill_tree.py scan` 时没有默认依赖目录，需显式传同名参数。
 
 ```powershell
-python scripts/run_weekly_skill_review.py scan `
+python -B scripts/run_weekly_skill_review.py scan `
   --date <YYYY-MM-DD> --dependency-root <installed-skills-root> --json
 ```
 
@@ -113,13 +113,13 @@ finding ID 由类型、技能和独立修改目的稳定生成。证据、方案
 所有队列项完成逐条决定后：
 
 ```powershell
-python scripts/run_weekly_skill_review.py prepare-execution --json
+python -B scripts/run_weekly_skill_review.py prepare-execution --json
 ```
 
 还有无关未决问题时，可精确选择已批准独立项，不必关闭其他队列项：
 
 ```powershell
-python scripts/run_weekly_skill_review.py prepare-execution `
+python -B scripts/run_weekly_skill_review.py prepare-execution `
   --finding-id <approved-finding-1> --finding-id <approved-finding-2> --json
 ```
 
@@ -152,7 +152,7 @@ python scripts/run_weekly_skill_review.py prepare-execution `
 示例：
 
 ```powershell
-python scripts/run_weekly_skill_review.py record-execution `
+python -B scripts/run_weekly_skill_review.py record-execution `
   --batch-id <batch-id> --finding-id <finding-id> `
   --expected-proposal-fingerprint <fingerprint> `
   --outcome success --details "tests, commit and two sync checks passed" `
@@ -262,7 +262,7 @@ run 的时间、范围和报告引用一致。`semantic_review_evidence` 按技�
 ```
 
 ```powershell
-python scripts/run_weekly_skill_review.py scan --date <YYYY-MM-DD> --discovery-input <input.json> --json
+python -B scripts/run_weekly_skill_review.py scan --date <YYYY-MM-DD> --discovery-input <input.json> --json
 ```
 
 从 `discovery.research_tasks` 取真实 `id` 与 `evidence_fingerprint`，完成研究后按原值回填。下例的候选
@@ -298,7 +298,7 @@ python scripts/run_weekly_skill_review.py scan --date <YYYY-MM-DD> --discovery-i
 ```
 
 ```powershell
-python scripts/run_weekly_skill_review.py scan --date <同轮日期> --reuse-reports --discovery-input <results.json> --json
+python -B scripts/run_weekly_skill_review.py scan --date <同轮日期> --reuse-reports --discovery-input <results.json> --json
 ```
 
 没有值得吸收的内容时用 `outcome: "no_benefit"`；联网、访问或证据受阻时用 `outcome: "blocked"`。
@@ -317,7 +317,7 @@ python scripts/run_weekly_skill_review.py scan --date <同轮日期> --reuse-rep
 证据，不让用户代读代码。确认无需修改可复用既有事实关闭接口：
 
 ```powershell
-python scripts/run_weekly_skill_review.py record-decision --finding-id <finding-id> `
+python -B scripts/run_weekly_skill_review.py record-decision --finding-id <finding-id> `
   --expected-evidence-fingerprint <本项当前值> --expected-proposal-fingerprint none `
   --classification auto --facts-outcome close --answer "具体人工核对结论和评测证据；无需修改。" --json
 ```

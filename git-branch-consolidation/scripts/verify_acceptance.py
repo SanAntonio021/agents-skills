@@ -13,6 +13,9 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
+if __name__ == "__main__":
+    sys.dont_write_bytecode = True
+
 from recovery_fs import package_files, canonical_path, canonical_rel, current_entry, path_within, kind_at, manifest_for_roots, inventory_tree
 from capture_recovery import assert_supported_worktree, validate_nested_entry
 from git_layout import discover_worktrees

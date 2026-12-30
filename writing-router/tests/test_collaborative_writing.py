@@ -65,7 +65,7 @@ def test_local_review_marks_changes_in_the_file_and_tracks_reading_order():
         "取消该位置之前、本轮没有再提异议", "保留后文标记", "重叠的加粗合并，不嵌套",
         "只加粗新增、改写的文字和改动的标点", "保留原有强调", "单元格内",
         "公式及其定界符、缩写定义", "中文图表题的行首编号", "中英文分开判断",
-        "来源不明的加粗先保留", "只给一句带定位的", "纯删除", "不重贴正文",
+        "来源不明的加粗先保留", "先用一句话说清是哪篇文稿、接下来这段讲什么", "再给一句带定位的", "纯删除", "不重贴正文",
     ]:
         assert fragment in local
 
@@ -79,7 +79,9 @@ def test_local_markdown_auto_scan_and_reading_pointer_rules_are_explicit():
     common = COMMON.read_text(encoding="utf-8")
     local = common.split("### 本地通读", 1)[1].split("\n### ", 1)[0]
     for fragment in [
-        "首次只点一处时，只改当前处并加粗", "不主动通篇搜改同类，也不请另一家模型",
+        "用户指出[六类常见毛病](#六类常见毛病)中的一处，就查一次全文",
+        "其他写法问题首次只点一处时，只改当前处并加粗", "不主动通篇搜改同类，也不请另一家模型",
+        "先对本次写好或改过的章节合并查一次[六类常见毛病](#六类常见毛病)", "不占用用户指出后的那一次",
         "不同位置累计出现两处", "同一句或同一段算一处", "同一处反复改不算第二处",
         "明确要求把该类问题全文改掉", "不再自动重复", "不另建计数文件",
         "不计入同类次数", "首次与本轮相关用户原话", "本轮应请另一家模型却未执行",
@@ -104,8 +106,19 @@ def test_local_markdown_auto_scan_and_reading_pointer_rules_are_explicit():
     assert "<主稿名>_来回修改.md" in delivery and "该记录不进入交付稿" in delivery
 
     ieee = (SKILLS_ROOT / "ieee-manuscript-edit" / "SKILL.md").read_text(encoding="utf-8")
-    assert "只回复定位链接" in ieee
+    assert "再给定位链接" in ieee
     assert "不列后文全部改动行号" in ieee
+
+
+def test_six_common_problems_are_listed_with_what_not_to_change():
+    section = COMMON.read_text(encoding="utf-8").split("### 六类常见毛病", 1)[1].split("\n### ", 1)[0]
+    rows = [line for line in section.splitlines() if line.startswith("| ")][1:]
+    assert [row.split("|")[1].strip() for row in rows] == [
+        "写得绕", "数字太多", "括号太多", "让人来回翻", "词语重复", "说法太省",
+    ]
+    assert "不按出现次数机械改" in section
+    assert "不给术语换叫法" in section
+    assert "做不到就保留原文" in section
 
 
 def test_shared_rules_scope_the_exception_to_local_markdown():
@@ -113,9 +126,10 @@ def test_shared_rules_scope_the_exception_to_local_markdown():
     if not shared.exists():
         pytest.skip("Host shared-rule file is not part of the standalone skills repository")
     text = shared.read_text(encoding="utf-8")
-    assert "本地 Markdown 长文稿通读中，用户指出的同一类写法毛病在不同位置累计出现两处" in text
+    assert "用户指出 `writing-router` 所列六类常见毛病中的一处、其他同一类写法毛病在不同位置累计出现两处" in text
     assert "或用户明确要求把该类问题全文改掉时" in text
-    assert "首次只点一处" in text
+    assert "也按该技能合并查一次六类常见毛病" in text
+    assert "其他毛病首次只点一处" in text
     assert "只改当前处" in text
     assert "每类问题达到触发条件后最多自动查一次，改完不自动复查" in text
 

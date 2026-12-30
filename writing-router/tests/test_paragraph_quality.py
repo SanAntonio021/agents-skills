@@ -366,7 +366,7 @@ class ParagraphQualityTests(unittest.TestCase):
         self.assertIn('默认只交付正文或审查意见，不附检查记录和改写理由', router)
         self.assertIn('本地主稿整章写完或集中改稿后、完整正式稿交付前都运行词表审计', paper)
         self.assertIn('对话中改句只给修改稿', paper)
-        self.assertIn('只回复定位链接', paper)
+        self.assertIn('再给定位链接', paper)
         self.assertIn('不为这些操作启动完整报告审计', report)
         self.assertIn('不能把未验收自动接成该交期结论的转折', report)
         self.assertIn('不要求在交付正文时宣布结果', vocab)

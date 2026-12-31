@@ -242,13 +242,61 @@ def test_apply_ieee_grid_keeps_caller_minor_locators(grid_mode):
         assert ticks[1] - ticks[0] == pytest.approx(step)
 
 
-def test_apply_ieee_grid_still_enables_minor_ticks_when_unset():
-    fig, ax = plt.subplots(figsize=(3.5, 2.4))
-    ax.plot([0.0, 1.0], [0.0, 1.0])
+@pytest.mark.parametrize("mode", ["major_xy", "none", "legacy_pre_template"])
+def test_apply_ieee_grid_keeps_minor_ticks_off_when_unset(mode):
+    fig, ax = plt.subplots()
+    style.apply_ieee_grid(ax, grid_mode=mode)
     assert isinstance(ax.xaxis.get_minor_locator(), mticker.NullLocator)
-    style.apply_ieee_grid(ax, grid_mode="major_xy")
-    assert not isinstance(ax.xaxis.get_minor_locator(), mticker.NullLocator)
-    assert not isinstance(ax.yaxis.get_minor_locator(), mticker.NullLocator)
+    assert isinstance(ax.yaxis.get_minor_locator(), mticker.NullLocator)
+
+
+def test_exact_size_mixed_double_column(tmp_path, capsys):
+    fig, panels = plt.subplots(2, 2, figsize=(style.IEEE_DOUBLE_COLUMN_IN, 3.8))
+    solid, horizontal, bare, photo = panels.flat
+    for ax in (solid, horizontal, bare):
+        ax.plot([0, 1, 2], [1, 3, 2])
+        ax.set_ylabel("Signal", fontsize=10)
+        ax.tick_params(pad=5, top=False, right=False)
+    solid.grid(True, linestyle="-")
+    horizontal.grid(True, axis="y", linestyle="-")
+    horizontal.xaxis.set_minor_locator(mticker.MultipleLocator(0.25))
+    photo.imshow([[0, 1], [1, 0]], cmap="gray")
+    photo.set(xticks=[], yticks=[])
+    photo.spines["top"].set_linewidth(2)
+    overlay = fig.add_axes([0, 0, 1, 1], facecolor="none")
+    overlay.set_axis_off()
+    note = overlay.text(0.5, 0.97, "Overview", fontsize=10, ha="center", va="top")
+    fig.subplots_adjust(hspace=0.35)
+    fig.canvas.draw()
+    bounds = [ax.get_position().bounds for ax in fig.axes]
+    axes = [axis for ax in fig.axes for axis in (ax.xaxis, ax.yaxis)]
+    locators = [axis.get_minor_locator() for axis in axes]
+    pads = [tick.get_pad() for axis in axes for tick in axis.get_major_ticks()]
+
+    style.save_exact_size_figure(fig, "original", tmp_path, formats=("png",), dpi=150, ieee_style=False)
+    assert solid.get_xgridlines()[0].get_linestyle() == "-"
+    assert not style._visible_axis_gridlines(horizontal.xaxis, "major")
+    style.save_exact_size_figure(fig, "mixed", tmp_path, formats=("png",), dpi=150)
+    assert "resized text=True, axes without grid=[2]" in capsys.readouterr().out
+    assert fig.get_figwidth() == style.IEEE_DOUBLE_COLUMN_IN
+    assert [ax.get_position().bounds for ax in fig.axes] == bounds
+    assert [axis.get_minor_locator() for axis in axes] == locators
+    assert [tick.get_pad() for axis in axes for tick in axis.get_major_ticks()] == pads
+    for ax in (solid, horizontal):
+        for axis in (ax.xaxis, ax.yaxis):
+            lines = style._visible_axis_gridlines(axis, "major")
+            assert lines and all(style._gridline_style_matches(line, style.IEEE_MAJOR_GRID) for line in lines)
+            assert not axis.get_major_ticks()[0].tick2line.get_visible()
+        assert ax.yaxis.label.get_fontsize() == 8
+    assert not style._visible_gridlines(bare, "major")
+    assert photo.spines["top"].get_linewidth() == 2
+    assert note.get_fontsize() == 10 and not overlay.axison
+    reports = style.apply_ieee_figure_style(fig)
+    assert [r["axes"] for r in reports] == [0, 1, 2]
+    assert reports[0]["fonts"] == [style.resolve_ieee_serif_font().family]
+    assert reports[0]["sizes_pt"] == [8]
+    assert reports[1]["grid"]["x_major"]["dashes"] == (5, 3)
+    assert not reports[2]["grid"]
 
 
 def test_legacy_pre_template_reproduces_pre_baseline_grid_exactly():

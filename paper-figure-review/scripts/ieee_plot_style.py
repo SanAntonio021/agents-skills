@@ -557,9 +557,13 @@ def save_exact_size_figure(
     output_dir: str | Path = ".",
     formats: Sequence[str] = ("pdf", "png"),
     dpi: int = 600,
+    *,
+    ieee_style: bool = True,
 ) -> list[Path]:
-    """Export an exact-size figure after checking visible glyph coverage."""
+    """Keep the canvas and layout. Disable styling for archival or non-IEEE figures."""
 
+    if ieee_style:
+        apply_ieee_figure_style(fig)
     fig.canvas.draw()
     glyph_report = _check_visible_glyph_coverage(fig)
     if glyph_report["errors"]:
@@ -568,11 +572,12 @@ def save_exact_size_figure(
     out_dir = Path(output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     saved: list[Path] = []
-    for fmt in formats:
-        suffix = fmt.lower().lstrip(".")
-        path = out_dir / f"{stem}.{suffix}"
-        fig.savefig(path, dpi=dpi, bbox_inches=None, pad_inches=0.0)
-        saved.append(path)
+    with mpl.rc_context({"savefig.bbox": None}):
+        for fmt in formats:
+            suffix = fmt.lower().lstrip(".")
+            path = out_dir / f"{stem}.{suffix}"
+            fig.savefig(path, dpi=dpi, bbox_inches=None, pad_inches=0.0)
+            saved.append(path)
     return saved
 
 
@@ -599,17 +604,26 @@ def apply_compact_axis_spacing(
     ax.tick_params(axis="y", which="minor", direction=tick_direction, right=right_ticks, length=minor_tick_length)
 
 
-def apply_single_column_axes(ax) -> None:
-    """Apply the four-sided frame and inward ticks used by the strict profile."""
-
+def _style_frame_and_ticks(ax) -> None:
     for spine in ax.spines.values():
         spine.set_color("black")
         spine.set_linewidth(0.7)
+    ax.tick_params(which="major", direction="in", color="black", width=0.7, length=3.0)
+    ax.tick_params(which="minor", direction="in", color="black", width=0.6, length=2.2)
+
+
+def apply_single_column_axes(ax) -> None:
+    """Apply the four-sided frame and inward ticks used by the strict profile."""
+
+    _style_frame_and_ticks(ax)
+    _single_column_spacing(ax)
+
+
+def _single_column_spacing(ax) -> None:
+    for spine in ax.spines.values():
         spine.set_visible(True)
-    ax.tick_params(axis="x", which="major", bottom=True, top=True, direction="in", width=0.7, length=3.0, pad=1.5)
-    ax.tick_params(axis="y", which="major", left=True, right=True, direction="in", width=0.7, length=3.0, pad=0.6)
-    ax.tick_params(axis="x", which="minor", bottom=True, top=True, direction="in", width=0.6, length=2.2)
-    ax.tick_params(axis="y", which="minor", left=True, right=True, direction="in", width=0.6, length=2.2)
+    ax.tick_params(axis="x", which="major", pad=1.5)
+    ax.tick_params(axis="y", which="major", pad=0.6)
     if ax.get_xscale() == "log":
         ax.tick_params(axis="x", which="minor", bottom=False, top=False)
     if ax.get_yscale() == "log":
@@ -642,8 +656,8 @@ def apply_ieee_grid(
     before the 2026-08-13 baseline (solid major, dotted minor).
 
     Minor tick locators already set by the caller (for example
-    ``MultipleLocator``) are kept; minor ticks are only switched on for axes
-    that still have no minor locator.  Omitted style arguments use the profile
+    ``MultipleLocator``) are kept. Only legacy_major_minor_xy enables missing
+    minor locators. Omitted style arguments use the profile
     of the selected ``grid_mode``.
     """
 
@@ -656,7 +670,7 @@ def apply_ieee_grid(
     major_alpha = major_profile["alpha"] if major_alpha is None else major_alpha
     minor_alpha = minor_profile["alpha"] if minor_alpha is None else minor_alpha
     ax.set_axisbelow(True)
-    if grid_mode != "legacy_pre_template":
+    if grid_mode == "legacy_major_minor_xy":
         for axis in (ax.xaxis, ax.yaxis):
             if isinstance(axis.get_minor_locator(), mticker.NullLocator):
                 axis.minorticks_on()
@@ -1381,6 +1395,65 @@ def _ensure_marker_headroom(axes: tuple, *, locked_limits: bool) -> list[str]:
     return actions
 
 
+def apply_ieee_figure_style(
+    fig, axes=None, *, font_resolution: FontResolution | None = None,
+    grid_mode: str | Sequence[str] | None = None,
+) -> list[dict[str, Any]]:
+    """Style data axes at any width and return their observed styles in figure order.
+
+    Without an explicit mode, only normalize existing grids. The strict
+    single-column path supplies its chosen modes.
+    """
+
+    axes = _axes_tuple(fig.axes if axes is None else axes)
+    modes = _grid_modes_for_axes(axes, grid_mode)
+    family = (font_resolution or resolve_ieee_serif_font()).family
+    reports = []
+    resized = False
+    ungridded = []
+    for index, (ax, mode) in enumerate(zip(axes, modes)):
+        if (ax.name != "rectilinear" or not ax.axison or not ax.get_visible()
+                or getattr(ax, "_colorbar", None) is not None
+                or not (len(ax.get_xticks()) or len(ax.get_yticks()))):
+            continue
+        if grid_mode is not None:
+            apply_ieee_grid(ax, grid_mode=mode)
+        elif mode == "major_xy" and (_visible_gridlines(ax, "major") or _visible_gridlines(ax, "minor")):
+            apply_ieee_grid(ax)
+        _style_frame_and_ticks(ax)
+
+        fonts, sizes = set(), set()
+        for text in ax.findobj(Text):
+            value = text.get_text()
+            if text.get_visible() and value.strip() and text.get_fontsize() != 8:
+                resized = True
+            if re.search(r"[\u3400-\u9fff]", value):
+                text.set_fontfamily("SimSun")
+            else:
+                text.set_fontfamily(family)
+            text.set_fontsize(8)
+            if text.get_visible() and value.strip():
+                fonts.add(text.get_fontname())
+                sizes.add(text.get_fontsize())
+
+        grid = {}
+        for name, axis in (("x", ax.xaxis), ("y", ax.yaxis)):
+            for level in ("major", "minor"):
+                lines = _visible_axis_gridlines(axis, level)
+                if lines:
+                    line = lines[0]
+                    grid[f"{name}_{level}"] = {
+                        "color": to_hex(line.get_color()), "linewidth": line.get_linewidth(),
+                        "alpha": line.get_alpha(), "dashes": line._unscaled_dash_pattern[1],
+                    }
+        if not grid:
+            ungridded.append(index)
+        reports.append({"axes": index, "grid": grid, "fonts": sorted(fonts), "sizes_pt": sorted(sizes)})
+    if resized or ungridded:
+        print(f"IEEE visual review: resized text={resized}, axes without grid={ungridded}")
+    return reports
+
+
 def repair_single_column_figure(
     fig,
     axes: Iterable,
@@ -1402,22 +1475,17 @@ def repair_single_column_figure(
         fig.set_size_inches(IEEE_SINGLE_COLUMN_IN, float(fig.get_figheight()), forward=True)
         actions.append("figure width set to 3.5 in")
     _apply_rcparams(family=resolution.family, base_font_size=8.0, marker_size=3.8, color_cycle=TOL_BRIGHT)
-    fig.canvas.draw()
-    for text in fig.findobj(Text):
-        text.set_fontfamily(resolution.family)
-        text.set_fontsize(8.0)
-    for ax, mode in zip(axes, grid_modes):
-        apply_single_column_axes(ax)
-        apply_ieee_grid(ax, grid_mode=mode)
+    styles = apply_ieee_figure_style(fig, axes, font_resolution=resolution, grid_mode=grid_modes)
+    for report in styles:
+        _single_column_spacing(axes[report["axes"]])
     actions.append("grid modes applied: " + ", ".join(grid_modes))
     fig.canvas.draw()
-    for text in fig.findobj(Text):
-        text.set_fontfamily(resolution.family)
-        text.set_fontsize(8.0)
     actions.extend(_ensure_marker_headroom(axes, locked_limits=locked_limits))
     active_panel_labels: Sequence[str] | None = panel_labels
     if panel_labels:
-        place_panel_labels_below(axes, panel_labels)
+        for label in place_panel_labels_below(axes, panel_labels):
+            label.set_fontfamily(resolution.family)
+            label.set_fontsize(8)
 
     def reflow() -> None:
         align_y_tick_labels(axes)
@@ -1440,15 +1508,13 @@ def repair_single_column_figure(
         conflicts.append(f"outer-margin repair failed: {exc}")
         margins = _measure_rendered_ink(fig)
     reflow()
-    for text in fig.findobj(Text):
-        text.set_fontfamily(resolution.family)
-        text.set_fontsize(8.0)
     fig.canvas.draw()
     result = {
         "font": resolution.to_dict(),
         "outer_ink_margin_pt": margins,
         "stacked_panel_gaps": stacked_gaps,
         "grid_modes": list(grid_modes),
+        "styles": styles,
         "actions": actions,
         "conflicts": conflicts,
     }
@@ -2155,6 +2221,7 @@ __all__ = [
     "apply_compact_axis_spacing",
     "apply_compact_grid",
     "apply_compact_single_column_axes",
+    "apply_ieee_figure_style",
     "apply_ieee_grid",
     "apply_single_column_axes",
     "compute_panel_size",

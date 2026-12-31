@@ -6,70 +6,26 @@ from pathlib import Path
 
 SKILLS_ROOT = Path(__file__).resolve().parents[2]
 REFERENCE = SKILLS_ROOT / "writing-router" / "references" / "document-version-protection.md"
-SKILL_PATHS = {
-    "writing-router": SKILLS_ROOT / "writing-router" / "SKILL.md",
-    "project-writing": SKILLS_ROOT / "project-writing" / "SKILL.md",
-    "ieee-manuscript-edit": SKILLS_ROOT / "ieee-manuscript-edit" / "SKILL.md",
-    "latex-paper": SKILLS_ROOT / "latex-paper" / "SKILL.md",
-}
-EVAL_PATHS = {
-    name: path.parent / "evals" / "evals.json" for name, path in SKILL_PATHS.items()
-}
+SKILLS = ["writing-router", "project-writing", "ieee-manuscript-edit", "latex-paper"]
 
 
-def require(text: str, fragment: str, location: Path) -> None:
-    if fragment not in text:
-        raise AssertionError(f"{location} missing required fragment: {fragment}")
+def test_reference_protects_user_edits_without_forcing_git():
+    text = REFERENCE.read_text(encoding="utf-8")
+    for fragment in [
+        "保护用户手工修改", "保持原路径并原位更新", "再次核对文件哈希与本轮读取时一致",
+        "保留无关暂存、未提交和未跟踪内容", "只停止该 Git 操作",
+        "不为普通文稿默认初始化仓库", "只有当前请求或项目约定要求版本记录时才提交",
+        "先确定目标版本和文件", "不强制改写历史",
+    ]:
+        assert fragment in text
 
 
-def main() -> None:
-    reference_text = REFERENCE.read_text(encoding="utf-8")
-    reference_fragments = [
-        "git init -b main",
-        "D:\\BaiduSyncdisk\\Paper",
-        "被误初始化的公共父目录",
-        "修改前 baseline",
-        "git diff --cached --check -- <本轮文件清单>",
-        "禁止 `git add .`",
-        "文稿：<文件或章节>｜<修改目的>",
-        "milestone/YYYYMMDD-HHmmss-<类型>",
-        "验证失败时不创建正常 commit",
-        "不执行 `git remote add`、`git push`",
-        "不得使用 `git reset --hard`、`git checkout --`",
-    ]
-    for fragment in reference_fragments:
-        require(reference_text, fragment, REFERENCE)
-
-    combined_eval_text = ""
-    for skill_name, skill_path in SKILL_PATHS.items():
-        skill_text = skill_path.read_text(encoding="utf-8")
-        require(skill_text, "document-version-protection.md", skill_path)
-        require(skill_text, "里程碑", skill_path)
-
-        eval_path = EVAL_PATHS[skill_name]
-        payload = json.loads(eval_path.read_text(encoding="utf-8"))
-        if payload.get("skill_name") != skill_name:
-            raise AssertionError(f"{eval_path} skill_name mismatch")
-        if not payload.get("evals"):
-            raise AssertionError(f"{eval_path} has no evals")
-        combined_eval_text += json.dumps(payload, ensure_ascii=False)
-
-    eval_fragments = [
-        "git init -b main",
-        "baseline",
-        "只读任务不触发",
-        "无关",
-        "每轮只创建一个本地 commit",
-        "annotated",
-        "不 push",
-        "git reset --hard",
-        "旧版本",
-    ]
-    for fragment in eval_fragments:
-        require(combined_eval_text, fragment, Path("combined writing evals"))
-
-    print("document version protection static tests passed")
-
-
-if __name__ == "__main__":
-    main()
+def test_writing_skills_use_the_reference_and_evals_match_it():
+    for name in SKILLS:
+        root = SKILLS_ROOT / name
+        assert "document-version-protection.md" in (root / "SKILL.md").read_text(encoding="utf-8")
+        payload = json.loads((root / "evals" / "evals.json").read_text(encoding="utf-8"))
+        assert payload["skill_name"] == name and payload["evals"]
+        text = json.dumps(payload, ensure_ascii=False)
+        for outdated in ["git init -b main", "询问是否初始化", "先询问 baseline", "保存目标稿 baseline"]:
+            assert outdated not in text

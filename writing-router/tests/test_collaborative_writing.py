@@ -65,7 +65,8 @@ def test_local_review_marks_changes_in_the_file_and_tracks_reading_order():
         "取消该位置之前、本轮没有再提异议", "保留后文标记", "重叠的加粗合并，不嵌套",
         "只加粗新增、改写的文字和改动的标点", "保留原有强调", "单元格内",
         "公式及其定界符、缩写定义", "中文图表题的行首编号", "中英文分开判断",
-        "来源不明的加粗先保留", "先用一句话说清是哪篇文稿、接下来这段讲什么", "再给一句带定位的", "纯删除", "不重贴正文",
+        "来源不明的加粗先保留", "先用一句话说清是哪篇文稿、这部分讲什么", "再给定位链接", "纯删除",
+        "只挑讲方法怎么定、结果说明什么、结论怎么下的关键段落讨论", "在对话里给出改好的完整段落",
     ]:
         assert fragment in local
 
@@ -81,9 +82,9 @@ def test_local_markdown_auto_scan_and_reading_pointer_rules_are_explicit():
     common = COMMON.read_text(encoding="utf-8")
     local = common.split("### 本地通读", 1)[1].split("\n### ", 1)[0]
     for fragment in [
-        "用户指出[六类常见毛病](#六类常见毛病)中的一处，就查一次全文",
+        "用户指出[常见毛病](#常见毛病)中的一处，就查一次全文",
         "其他写法问题首次只点一处时，只改当前处并加粗", "不主动通篇搜改同类，也不请另一家模型",
-        "先对本次写好或改过的章节合并查一次[六类常见毛病](#六类常见毛病)", "不占用用户指出后的那一次",
+        "先对本次写好或改过的章节合并查一次[常见毛病](#常见毛病)", "不占用用户指出后的那一次",
         "不同位置累计出现两处", "同一句或同一段算一处", "同一处反复改不算第二处",
         "明确要求把该类问题全文改掉", "不再自动重复", "不另建计数文件",
         "不计入同类次数", "首次与本轮相关用户原话", "本轮应请另一家模型却未执行",
@@ -95,9 +96,9 @@ def test_local_markdown_auto_scan_and_reading_pointer_rules_are_explicit():
         "未公开专利", "不外发外部模型",
         "<主稿名>_来回修改.md", "实际冲突时才新建或更新",
         "待拍板", "已定", "用户点名重改仍照改",
-        "请继续从第 X 节（第 Y 行）往下看", "不列后文改动行号",
+        "再给定位链接，标明小节和起止行", "不列后文其他改动行号",
         "单处反馈（含扩展改完全文同类）指向用户指出的那处",
-        "回复完全跟着用户的阅读位置走，绝不在聊天里提前剧透、评价或追问尚未读到的后文",
+        "不提前透露、评价或追问未读后文",
         "未读后文若涉及事实存疑或整句纯删（无法靠加粗标示），保留原文不动",
         "顺手改到起点之前的已读前文",
     ]:
@@ -112,14 +113,27 @@ def test_local_markdown_auto_scan_and_reading_pointer_rules_are_explicit():
     assert "不列后文全部改动行号" in ieee
 
 
-def test_six_common_problems_are_listed_with_what_not_to_change():
-    section = COMMON.read_text(encoding="utf-8").split("### 六类常见毛病", 1)[1].split("\n### ", 1)[0]
+def test_read_by_part_checks_each_paragraph_before_discussion():
+    section = COMMON.read_text(encoding="utf-8").split("**继续阅读。**", 1)[1].split("\n### ", 1)[0]
+    for fragment in [
+        "一般 3 到 5 段", "短小节不拆", "逐段看", "开头有没有说清", "只讲一件事",
+        "要读两遍才懂", "和前后段有没有重复", "加粗改动处", "没问题的段落不动", "专利稿只提意见，用户同意后再改",
+        "每段用一句话", "没改的合起来说一句", "没有就不挑", "建议稿先按下表逐类自查",
+        "一次只问一件事", "“继续”只表示往下读", "章末再列一次", "不逐节请另一家模型检查",
+    ]:
+        assert fragment in section
+
+
+def test_common_problems_are_listed_with_what_not_to_change():
+    section = COMMON.read_text(encoding="utf-8").split("### 常见毛病", 1)[1].split("\n### ", 1)[0]
     rows = [line for line in section.splitlines() if line.startswith("| ")][1:]
     assert [row.split("|")[1].strip() for row in rows] == [
-        "写得绕", "数字太多", "括号太多", "让人来回翻", "词语重复", "说法太省",
+        "写得绕", "数字太多", "括号太多", "让人来回翻", "词语重复", "说法太省", "没必要写的内容",
     ]
     assert "不按出现次数机械改" in section
     assert "不给术语换叫法" in section
+    assert "按行号说明删了什么" in rows[-1] and "留给用户定" in rows[-1]
+    assert "复现必需的条件、影响结论是否成立的限定、读者一定会问的选择理由" in rows[-1]
     assert "做不到就保留原文" in section
 
 
@@ -128,9 +142,9 @@ def test_shared_rules_scope_the_exception_to_local_markdown():
     if not shared.exists():
         pytest.skip("Host shared-rule file is not part of the standalone skills repository")
     text = shared.read_text(encoding="utf-8")
-    assert "用户指出 `writing-router` 所列六类常见毛病中的一处、其他同一类写法毛病在不同位置累计出现两处" in text
+    assert "用户指出 `writing-router` 所列常见毛病中的一处、其他同一类写法毛病在不同位置累计出现两处" in text
     assert "或用户明确要求把该类问题全文改掉时" in text
-    assert "也按该技能合并查一次六类常见毛病" in text
+    assert "也按该技能合并查一次常见毛病" in text
     assert "其他毛病首次只点一处" in text
     assert "只改当前处" in text
     assert "每类问题达到触发条件后最多自动查一次，改完不自动复查" in text
@@ -143,6 +157,7 @@ def test_batch_confirmation_is_scoped_to_online_and_chat_drafts():
                      "用户的新改动", "直接给出后续正文", "写入受阻", "完整段落或表格片段",
                      "审阅加粗只在对话中显示", "暂不写文件时只展示"]:
         assert fragment in online
+    assert "投稿或交专利代理人前，请用户完整通读一次" in text
     assert "不要求用户再审一遍完整稿" in text
     assert "独立读者检查按用户要求或明显理解风险" in text
 

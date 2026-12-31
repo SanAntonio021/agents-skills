@@ -143,7 +143,7 @@ class OpjuReviewTests(unittest.TestCase):
             self.prepare(output_dir=self.source)
         self.assertEqual(context.exception.code, "opju_workspace_contains_source")
 
-    def test_review_worker_opens_readonly_and_never_attaches_or_saves(self) -> None:
+    def test_review_worker_opens_normally_and_never_attaches_or_saves(self) -> None:
         result = self.prepare()
         workspace = Path(str(result["workspace_path"]))
         review_dir = workspace / "review" / "run"
@@ -159,7 +159,7 @@ class OpjuReviewTests(unittest.TestCase):
         self.assertTrue(payload["ok"])
         self.assertEqual(payload["graph_page_count"], 1)
         session = FakeSession.instances[-1]
-        self.assertEqual(session.op.open_calls[0], (str(snapshot.resolve()), True, False))
+        self.assertEqual(session.op.open_calls[0], (str(snapshot.resolve()), False, False))
         self.assertFalse(session.op.attach_called)
         self.assertFalse(session.op.save_called)
         self.assertTrue(session.exited)

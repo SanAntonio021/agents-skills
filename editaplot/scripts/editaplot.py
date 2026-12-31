@@ -186,7 +186,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     review_opju_parser = subparsers.add_parser(
         "review-opju",
-        help="Review a saved figure_edit.opju through an isolated read-only Origin snapshot",
+        help="Review a saved figure_edit.opju through an isolated Origin snapshot",
     )
     review_opju_parser.add_argument("figure_edit_opju")
     review_opju_parser.add_argument("--python", dest="python_executable")

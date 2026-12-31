@@ -4,7 +4,8 @@
 The public functions in this module deliberately separate filesystem evidence
 from Origin Automation.  The caller first creates a stable snapshot; the
 worker then opens only that snapshot in a fresh, EditaPlot-owned Origin
-instance with ``readonly=True``.
+instance. It uses a normal open because read-only opens export without curves,
+and it never saves the snapshot.
 """
 
 from __future__ import annotations
@@ -433,14 +434,14 @@ def _export_graph_page(graph: Any, path: Path, *, artifact: str) -> dict[str, An
     except Exception as exc:  # noqa: BLE001 - Origin exceptions are intentionally redacted
         raise EditaPlotError(
             "opju_export_failed",
-            "Origin could not export one Graph Page from the read-only snapshot.",
+            "Origin could not export one Graph Page from the snapshot.",
             artifact=artifact,
             path=str(path),
         ) from exc
     if not result:
         raise EditaPlotError(
             "opju_export_failed",
-            "Origin could not export one Graph Page from the read-only snapshot.",
+            "Origin could not export one Graph Page from the snapshot.",
             artifact=artifact,
             path=str(path),
         )
@@ -500,7 +501,7 @@ def run_review_worker(
     *,
     session_factory: Callable[..., Any] | None = None,
 ) -> dict[str, Any]:
-    """Open an OPJU snapshot read-only in an EditaPlot-owned Origin process.
+    """Open an OPJU snapshot without saving it in an EditaPlot-owned Origin process.
 
     This function must never attach to a user session or save an Origin project.
     ``GPage.save_fig`` is the only Origin write operation and writes only new
@@ -554,11 +555,12 @@ def run_review_worker(
                     "opju_origin_session_invalid",
                     "The isolated Origin session did not initialize correctly.",
                 )
-            opened = origin.open(str(snapshot), readonly=True, asksave=False)
+            # Origin drops the curves from exports when a project is opened read-only.
+            opened = origin.open(str(snapshot), readonly=False, asksave=False)
             if not opened:
                 raise EditaPlotError(
                     "opju_snapshot_open_failed",
-                    "Origin could not open the isolated OPJU snapshot in read-only mode.",
+                    "Origin could not open the isolated OPJU snapshot.",
                     snapshot_path=str(snapshot),
                 )
             graphs = list(origin.graph_list("p", True))
@@ -585,7 +587,7 @@ def run_review_worker(
             return {
                 "schema_version": REVIEW_REPORT_SCHEMA_VERSION,
                 "ok": True,
-                "review_mode": "isolated_readonly_snapshot",
+                "review_mode": "isolated_snapshot",
                 "origin": _environment_payload(environment),
                 "graph_page_count": len(pages),
                 "graph_pages": pages,
@@ -788,7 +790,7 @@ def prepare_opju_review(
             "review_policy": {
                 "source_overwrite": False,
                 "edit_overwrite": False,
-                "origin_open_mode": "readonly_snapshot_only",
+                "origin_open_mode": "isolated_snapshot_only",
                 "origin_attachment": "forbidden",
                 "origin_project_save": "forbidden",
                 "review_subdirectory": REVIEW_DIRECTORY_NAME,
@@ -929,7 +931,7 @@ def review_opju(
         "graph_pages": worker_payload.get("graph_pages"),
         "review_scope": {
             "opens_user_project": False,
-            "open_mode": "readonly=True",
+            "open_mode": "readonly=False",
             "connection_mode": "new_isolated",
             "attach_existing": False,
             "origin_project_save": False,

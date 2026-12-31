@@ -200,7 +200,7 @@ figures remain in PPT/SVG workflows.
    before and after copying and after the isolated review. A changed, locked, or baseline-tampered
    file stops with a structured error and never opens or overwrites the user file.
 4. The worker uses the fixed runtime's `OriginSession` with `new_isolated`, opens only the snapshot
-   using `readonly=True`, enumerates every Graph Page, and exports PNG/PDF/TIF below that review
+   using `readonly=False` (read-only opens lose the curves on export), enumerates every Graph Page, and exports PNG/PDF/TIF below that review
    directory. It must never attach to or save the user's Origin project; the session may initialize
    its own empty EditaPlot-owned instance, and it closes only that instance.
 5. Briefly report the reviewed figures, usable export paths, and any unresolved issue affecting use;

@@ -95,7 +95,8 @@
   and is ready for review. The command hashes the baseline and editable file, copies the editable
   file into a timestamped review directory, and rejects changes observed during or after copying.
 - The review worker must use `OriginSession(connection_mode=NEW_ISOLATED)` and
-  `originpro.open(snapshot, readonly=True, asksave=False)`. It must never attach to or save the
+  `originpro.open(snapshot, readonly=False, asksave=False)`. Read-only opens lose the curves on
+  export. It must never attach to or save the
   user project. The session may initialize its own empty EditaPlot-owned instance; its only
   review-side writes are new PNG/PDF/TIF export files below the isolated review directory.
 - A worker may close only the EditaPlot-owned instance it created. It must not attach to, save,

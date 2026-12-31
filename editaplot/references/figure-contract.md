@@ -24,9 +24,15 @@ Reviewer risk:
 - Keep the primary evidence visually dominant; make controls and context quieter.
 - If no conclusion is provided, state a provisional one and ask for confirmation before final styling.
 
+## IEEE 论文图
+
+新画的普通二维曲线图和散点图按 [IEEE 数据图样式](../../paper-figure-review/SKILL.md#ieee-数据图样式)处理。用[后处理脚本](../scripts/ieee_origin_style.py)把当前页宽除以目标栏宽，按这个倍数放大字号、框线宽度、网格线宽和刻度尺寸。缩到栏宽后，轴题、刻度数字和图例应为 Times New Roman 8 pt，四边黑框，刻度向内。保留曲线线宽和配色。
+
+横竖主网格用 Origin 原生虚线，浅灰色按白底合成。虚线间隔和导出线宽受 Origin 线型和精度限制。按最终栏宽看 PDF，检查文字是否重叠、图例是否遮住曲线。用户手调过的 OPJU 只提醒，不运行后处理。其他图种和普通科研图沿用下列默认值。
+
 ## Visual rules for Origin
 
-- Use a white background, Arial, restrained semantic colors, and no decorative grid by default.
+- For general figures, use a white background, Arial, restrained semantic colors, and no decorative grid by default.
 - Keep related conditions in one color family and reserve strong accents for the primary comparison.
 - Choose a stable palette ID before rendering when color is user-selectable. Record its exact HEX
   values, allowed mode, group limit, and accessibility warnings in the plan. If the group count

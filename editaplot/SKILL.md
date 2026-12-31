@@ -11,6 +11,17 @@ description: 单独科研数据绘图优先生成可手工微调的 Origin OPJU�
 
 论文任务已确定的字体、字号、尺寸等要求优先于下文及参考资料的 Origin 模板默认值；当前路线不能实现或回读验证时，报告缺口。跨技能继承已确定的任务输出目录，用现有输出参数传入，无需再次询问目录。
 
+新画的 IEEE 论文普通二维曲线图和散点图按 [IEEE 数据图样式](../paper-figure-review/SKILL.md#ieee-数据图样式)统一。普通科研图沿用 Origin 模板。已投稿、已发表的图保持原样，用户手工调过的 OPJU 只提醒样式差异。
+
+IEEE 图在第 15 步用 `editaplot.cmd render <plan> --close-origin`。生成单页工程后，在技能目录用下面的命令处理刚生成的 `result.opju`。脚本在独立后台会话里保存工程，并重新导出同名 PNG、PDF、TIF。单栏宽度默认 3.5 英寸，双栏传 `--width-in 7.16`。
+
+```powershell
+$engine = (Get-Content -LiteralPath .editaplot-local.json -Encoding UTF8 -Raw | ConvertFrom-Json).engine_home
+& (Join-Path $engine '.editaplot-venv\Scripts\python.exe') -B .\scripts\ieee_origin_style.py '<输出目录>\result.opju'
+```
+
+第 16 步核对样式时，用脚本输出的坐标轴和文字属性，按[论文图要求](references/figure-contract.md#ieee-论文图)看重新导出的图。原模板的验证报告只反映后处理前的样式。
+
 科研示意图走 PPT、SVG 等设计路线。仿真、实验程序运行时的自动出图保留现有实现；用户指定 Python/MATLAB 或沿用既有图源时遵循指定，不自动迁移。仅审查时给意见，不生成修改版。
 
 两个技能复用同一任务的数据含义、样式和授权，不各问一轮确认。用户保存后的当前 OPJU 是后续读取依据，按现有副本审查流程导出，不覆盖其手工调整；这不代表已提供任意 OPJU 原位编辑接口。
@@ -275,7 +286,7 @@ remain text, including leading zeros. Do not filter, align, center, normalize, i
 decode acquisition files. Direct names and the ruler live outside the true time-axis data range.
 
 - Make every chart defend one explicit conclusion or evidence role.
-- Use a white background, Arial, restrained color families, clear hierarchy, and no rainbow palette,
+- For general figures, use a white background, Arial, restrained color families, clear hierarchy, and no rainbow palette,
   decorative 3D, or unjustified grid.
 - Derive physical Origin dimensions from chart type, data density, series count, and label length.
   Keep fixed size only for a profile that explicitly requires it, such as legacy fixed C 1s.

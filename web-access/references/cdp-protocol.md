@@ -45,7 +45,7 @@
 
 ### `GET /capabilities`
 
-返回协议版本、snapshot/action/wait、`download`、`access`、iframe 能力、任务上限、Broker 版本、Profile 模式和明确不支持项。`userTabsVisible` 保持为 `false`。`tabClaim.enabled` 在 `existing` 模式为 `true`，在 `managed` 模式为 `false`。iframe 能力包含 `/frames`、只读 `/frame-text`、带可选 `frameId` 的 `/eval`、坐标 `/click-at` 及最大嵌套层数。调用方必须确认 `protocolVersion === 2`、浏览器身份为请求目标且 `profileMode` 与请求模式一致，默认是 `existing`。`brokerVersion` 表示运行中的 Broker 版本。版本与安装文件不同时，`existing` 模式按运行版本实际声明的能力工作。`managed` 模式仍要求使用该模式预期的 Broker 版本。新增接口须先核对能力声明。接口缺失时报告环境或版本缺口。
+返回协议版本、snapshot/action/wait、`screenshot`、`download`、`access`、iframe 能力、任务上限、Broker 版本、Profile 模式和明确不支持项。`userTabsVisible` 保持为 `false`。`tabClaim.enabled` 在 `existing` 模式为 `true`，在 `managed` 模式为 `false`。iframe 能力包含 `/frames`、只读 `/frame-text`、带可选 `frameId` 的 `/eval`、坐标 `/click-at` 及最大嵌套层数。调用方必须确认 `protocolVersion === 2`、浏览器身份为请求目标且 `profileMode` 与请求模式一致，默认是 `existing`。`brokerVersion` 表示运行中的 Broker 版本。版本与安装文件不同时，`existing` 模式按运行版本实际声明的能力工作。`managed` 模式仍要求使用该模式预期的 Broker 版本。新增接口须先核对能力声明。接口缺失时报告环境或版本缺口。
 
 ## Task
 
@@ -239,7 +239,9 @@ Body 为 `{}`。只有 `handoff` task 可以恢复，且至少一个自建或已
 | 404 | `TARGET_NOT_FOUND` | 不探测其他 task；检查当前 task 的页面 |
 | 400 | `INVALID_FRAME` / `INVALID_FRAME_REQUEST` | 重新 `/frames`，只使用当前页面返回的 frameId |
 | 400 | `INVALID_COORDINATES` / `COORDINATE_OUT_OF_VIEWPORT` | 检查主页面视口坐标；拒绝时没有发出点击 |
+| 400 | `INVALID_FORMAT` / `INVALID_FULL_PAGE` | `format` 仅支持 `png`/`jpeg`，`fullPage` 仅支持 `true`/`false`/`1`/`0` |
 | 408 | `WAIT_TIMEOUT` | 重新判断条件或流程 |
+| 413 | `SCREENSHOT_TOO_LARGE` | 整页单边超过 `16384` CSS 像素上限，改为分段滚动截取 |
 | 409 | `TARGET_BUSY` | 等当前 target 操作结束 |
 | 409 | `TARGET_ALREADY_CLAIMED` / `TARGET_IDENTITY_CHANGED` | 重新筛选候选并核对页面身份 |
 | 409 | `STALE_REF` | 重新 snapshot；`details.reason:"obscured"` 表示命中检查未过（`details.obscuredBy` 非空时为覆盖层挡住，含 `extension` 标记；为 `null` 时常为视口外或屏幕外隐藏原生控件，见交互参考） |

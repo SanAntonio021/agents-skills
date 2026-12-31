@@ -1701,13 +1701,50 @@ main().catch(() => {
     const back = await postJson(edgeBase, `${targetPath}/back`, {}, { token: task.taskToken });
     assert.equal(back.status, 200, JSON.stringify(back.body));
 
+    const capabilitiesRes = await getJson(edgeBase, '/capabilities');
+    assert.equal(capabilitiesRes.status, 200);
+    assert.equal(capabilitiesRes.body?.screenshot?.fullPage, true);
+    assert.equal(capabilitiesRes.body?.screenshot?.defaultScope, 'viewport');
+    assert.equal(capabilitiesRes.body?.screenshot?.maxFullPageDimension, 16384);
+
+    const beforeShots = edgeMock.commands.length;
     const screenshot = await getJson(edgeBase, `${targetPath}/screenshot`, task.taskToken);
     assert.equal(screenshot.status, 200);
     assert.equal(screenshot.headers.get('content-type'), 'image/png');
     assert.ok(screenshot.raw.length > 0);
+    const viewportShotCmd = edgeMock.commands.slice(beforeShots).find((command) => command.method === 'Page.captureScreenshot');
+    assert.ok(viewportShotCmd);
+    assert.equal(viewportShotCmd.params.captureBeyondViewport, undefined);
+
+    edgeMock.setContentSize(tab.targetId, [1280, 3254]);
+    const beforeFullShots = edgeMock.commands.length;
+    const fullScreenshot = await getJson(edgeBase, `${targetPath}/screenshot?format=png&fullPage=1`, task.taskToken);
+    assert.equal(fullScreenshot.status, 200);
+    assert.equal(fullScreenshot.headers.get('content-type'), 'image/png');
+    assert.ok(fullScreenshot.raw.length > 0);
+    const fullShotCmds = edgeMock.commands.slice(beforeFullShots);
+    assert.ok(fullShotCmds.some((command) => command.method === 'Page.getLayoutMetrics'));
+    const fullCaptureCmd = fullShotCmds.find((command) => command.method === 'Page.captureScreenshot');
+    assert.ok(fullCaptureCmd);
+    assert.equal(fullCaptureCmd.params.captureBeyondViewport, true);
+    assert.deepEqual(fullCaptureCmd.params.clip, { x: 0, y: 0, width: 1280, height: 3254, scale: 1 });
+
+    const invalidFullPage = await getJson(edgeBase, `${targetPath}/screenshot?fullPage=maybe`, task.taskToken);
+    assert.equal(invalidFullPage.status, 400);
+    assert.equal(invalidFullPage.body?.code, 'INVALID_FULL_PAGE');
+
+    edgeMock.setContentSize(tab.targetId, [1280, 20000]);
+    const beforeTooLarge = edgeMock.commands.length;
+    const tooLargeShot = await getJson(edgeBase, `${targetPath}/screenshot?fullPage=true`, task.taskToken);
+    assert.equal(tooLargeShot.status, 413);
+    assert.equal(tooLargeShot.body?.code, 'SCREENSHOT_TOO_LARGE');
+    assert.equal(
+      edgeMock.commands.slice(beforeTooLarge).some((command) => command.method === 'Page.captureScreenshot'),
+      false,
+    );
+
     assert.ok(edgeMock.commands.some((command) => command.method === 'DOM.setFileInputFiles'));
-    assert.ok(edgeMock.commands.some((command) => command.method === 'Page.captureScreenshot'));
-    return { apiChecks: ['navigate', 'eval', 'click', 'set-files', 'scroll', 'back', 'screenshot'], screenshotBytes: screenshot.raw.length };
+    return { apiChecks: ['navigate', 'eval', 'click', 'set-files', 'scroll', 'back', 'screenshot', 'screenshot-fullpage'], screenshotBytes: screenshot.raw.length };
   });
 
   await runTest('iframe-eval-click-at-and-ownership-guards', async () => {

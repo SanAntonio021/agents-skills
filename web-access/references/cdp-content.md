@@ -16,7 +16,10 @@
 
 ### `GET /v2/tabs/{targetId}/screenshot`
 
-Query 可选 `format=png|jpeg`。响应是图片二进制；`file` query 被拒绝，保存位置由调用方决定。
+Query 可选 `format=png|jpeg`、`fullPage=1|0|true|false`。响应是图片二进制；`file` query 被拒绝，保存位置由调用方决定。
+
+- **默认只截当前视口**：不传 `fullPage`（或传 `0`/`false`）只截取当前可见视口。需要完整长表或整页留存时，传 `fullPage=1`（调用前先核对 `/capabilities` 中 `screenshot.fullPage === true`；常驻 `existing` Broker 尚未重启加载新版时仍按在用版本能力工作）。`fullPage=1` 按主文档排版尺寸一次截取整页，单边上限为 `16384` CSS 像素，超出时返回 `413 SCREENSHOT_TOO_LARGE`。
+- **局部滚动容器、超长页或旧版在用 Broker**：目标内容位于内部 `overflow` 滚动容器、页面单边超过 `16384` 像素，或在用 Broker 未声明 `screenshot.fullPage` 时，先用 `/eval` 读取目标滚动总高与视口高度，把遮挡正文的 `fixed`/`sticky` 栏临时改为随文档滚动定位，再分段滚动截取并按实际滚动位移拼接。保存长页面截图后核对图片像素宽高，确认底部内容未被截断。
 
 截图返回 `504` 时，先对同一标签页调用 `POST /v2/tabs/{targetId}/eval`，请求体为 `{"expression":"document.visibilityState"}`。标签页在后台、窗口被遮挡或最小化时，页面可能处于 `hidden` 状态，Chromium 的 `Page.captureScreenshot` 可能一直等待到超时。首次截图、诊断和重试共用[原有次数上限](../SKILL.md#失败处理)。
 

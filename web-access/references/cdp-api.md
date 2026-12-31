@@ -40,4 +40,4 @@ node "${CLAUDE_SKILL_DIR}/scripts/check-deps.mjs" --browser edge --json
 1. 按 [生命周期参考](cdp-lifecycle.md) 确认浏览器、Proxy、控制探针和 task 状态。
 2. 按 [协议参考](cdp-protocol.md) 核对健康、能力、task/tab 和错误码。
 3. 按 [交互参考](cdp-interaction.md) 读取页面并执行受限动作。
-4. 需要下载或提取内容时读 [内容提取参考](cdp-content.md)，先区分服务器字节、浏览器像素导出和视口截图。
+4. 需要下载或提取内容时读 [内容提取参考](cdp-content.md)，先区分服务器字节、浏览器像素导出和页面截图（视口或整页）。

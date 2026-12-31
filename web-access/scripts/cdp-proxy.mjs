@@ -134,6 +134,7 @@ const DOWNLOAD_MAX_BYTES_HARD = 200_000_000;
 const DOWNLOAD_CHUNK_CHARS = 262_144;
 const DOWNLOAD_MAX_WRAPPER_DEPTH = 2;
 const DOWNLOAD_ALLOWED_HOSTS_LIMIT = 10;
+const SCREENSHOT_MAX_FULLPAGE_PX = 16_384;
 const LOGIN_GUARD_WINDOW_MS = Math.min(15_000, parsePositiveInt(process.env.WEB_ACCESS_LOGIN_GUARD_MS, 5_000));
 const ACCESS_SETTLE_MS = Math.min(20_000, parsePositiveInt(process.env.WEB_ACCESS_ACCESS_SETTLE_MS, 10_000));
 const OVERLAY_SETTLE_MS = Math.min(2_000, parsePositiveInt(process.env.WEB_ACCESS_OVERLAY_SETTLE_MS, 300));
@@ -1094,6 +1095,13 @@ function capabilities() {
     actions: ['click', 'fill', 'type', 'press', 'check', 'uncheck', 'select', 'hover'],
     waits: ['selector', 'text', 'url', 'domcontentloaded', 'load'],
     fallbacks: ['eval', 'click', 'click-at', 'navigate', 'back', 'scroll', 'set-files'],
+    screenshot: {
+      endpoint: 'GET /v2/tabs/{targetId}/screenshot',
+      formats: ['png', 'jpeg'],
+      defaultScope: 'viewport',
+      fullPage: true,
+      maxFullPageDimension: SCREENSHOT_MAX_FULLPAGE_PX,
+    },
     iframe: {
       frames: 'GET /v2/tabs/{targetId}/frames',
       frameText: 'POST /v2/tabs/{targetId}/frame-text',
@@ -2655,11 +2663,41 @@ async function handleRoute(req, parsed, rawBody) {
     if (parsed.searchParams.has('file')) throw new ApiError(400, 'OUTPUT_PATH_DISABLED', 'Proxy does not accept local screenshot paths.');
     const format = parsed.searchParams.get('format') || 'png';
     if (!['png', 'jpeg'].includes(format)) throw new ApiError(400, 'INVALID_FORMAT', 'format must be png or jpeg.');
+    const rawFullPage = parsed.searchParams.get('fullPage');
+    let fullPage = false;
+    if (rawFullPage !== null) {
+      const normalizedFullPage = rawFullPage.trim().toLowerCase();
+      if (normalizedFullPage === '1' || normalizedFullPage === 'true') fullPage = true;
+      else if (normalizedFullPage === '0' || normalizedFullPage === 'false') fullPage = false;
+      else throw new ApiError(400, 'INVALID_FULL_PAGE', 'fullPage must be true, false, 1, or 0.');
+    }
     const release = acquireTarget(task, targetId);
     try {
       if (dialogs.has(targetId)) throw new ApiError(409, 'DIALOG_OPEN', 'Handle the JavaScript dialog before taking a screenshot.');
       const sessionId = await ensureSession(targetId);
-      const result = await sendCDP('Page.captureScreenshot', { format, ...(format === 'jpeg' ? { quality: 80 } : {}) }, sessionId);
+      const screenshotParams = { format, ...(format === 'jpeg' ? { quality: 80 } : {}) };
+      if (fullPage) {
+        const metrics = await sendCDP('Page.getLayoutMetrics', {}, sessionId);
+        const contentSize = metrics?.cssContentSize || metrics?.contentSize;
+        const viewport = metrics?.cssLayoutViewport || metrics?.cssVisualViewport || metrics?.layoutViewport || metrics?.visualViewport;
+        const originX = Number.isFinite(Number(contentSize?.x)) ? Math.max(0, Number(contentSize.x)) : 0;
+        const originY = Number.isFinite(Number(contentSize?.y)) ? Math.max(0, Number(contentSize.y)) : 0;
+        const width = Math.ceil(Math.max(Number(contentSize?.width) || 0, Number(viewport?.clientWidth) || 0));
+        const height = Math.ceil(Math.max(Number(contentSize?.height) || 0, Number(viewport?.clientHeight) || 0));
+        if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+          throw new ApiError(502, 'INVALID_LAYOUT_METRICS', 'Browser returned invalid layout dimensions for full-page screenshot.');
+        }
+        if (width > SCREENSHOT_MAX_FULLPAGE_PX || height > SCREENSHOT_MAX_FULLPAGE_PX) {
+          throw new ApiError(
+            413,
+            'SCREENSHOT_TOO_LARGE',
+            `Full-page dimensions (${width}x${height}) exceed ${SCREENSHOT_MAX_FULLPAGE_PX}px; scroll and capture sections instead.`,
+          );
+        }
+        screenshotParams.captureBeyondViewport = true;
+        screenshotParams.clip = { x: originX, y: originY, width, height, scale: 1 };
+      }
+      const result = await sendCDP('Page.captureScreenshot', screenshotParams, sessionId);
       return binaryResponse(200, Buffer.from(result.data || '', 'base64'), `image/${format}`);
     } finally { release(); }
   }

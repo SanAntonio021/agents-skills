@@ -474,6 +474,20 @@ function sanitizeCapabilities(value) {
     if (items) output[key] = items;
   }
 
+  if (value.screenshot && typeof value.screenshot === 'object' && !Array.isArray(value.screenshot)) {
+    output.screenshot = {};
+    if (typeof value.screenshot.endpoint === 'string') output.screenshot.endpoint = value.screenshot.endpoint.slice(0, 128);
+    const formats = sanitizeStringArray(value.screenshot.formats);
+    if (formats) output.screenshot.formats = formats;
+    if (typeof value.screenshot.defaultScope === 'string') {
+      output.screenshot.defaultScope = value.screenshot.defaultScope.slice(0, 64);
+    }
+    if (typeof value.screenshot.fullPage === 'boolean') output.screenshot.fullPage = value.screenshot.fullPage;
+    if (Number.isInteger(value.screenshot.maxFullPageDimension)) {
+      output.screenshot.maxFullPageDimension = value.screenshot.maxFullPageDimension;
+    }
+  }
+
   if (value.download && typeof value.download === 'object' && !Array.isArray(value.download)) {
     output.download = {};
     if (typeof value.download.endpoint === 'string') output.download.endpoint = value.download.endpoint.slice(0, 128);

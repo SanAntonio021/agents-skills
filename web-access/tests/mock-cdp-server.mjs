@@ -68,6 +68,7 @@ function createDocumentState(browserId, targetId, fixture = {}) {
     title: fixture.title || 'Mock Page',
     text: fixture.text || 'Mock page Ready Submit Remember Choice',
     viewport: fixture.viewport || [1280, 720],
+    contentSize: fixture.contentSize || [1280, 2400],
     iframes: fixture.iframes || [],
     focusedBackendNodeId: null,
     selectAll: false,
@@ -590,6 +591,16 @@ export async function startMockCdpServer(browserId, options = {}) {
         }
         return {};
       }
+      case 'Page.getLayoutMetrics': {
+        const document = targetDocument(sessionId);
+        const [vw, vh] = document?.viewport || [1280, 720];
+        const [cw, ch] = document?.contentSize || [vw, vh];
+        return {
+          cssLayoutViewport: { pageX: 0, pageY: 0, clientWidth: vw, clientHeight: vh },
+          cssVisualViewport: { offsetX: 0, offsetY: 0, pageX: 0, pageY: 0, clientWidth: vw, clientHeight: vh, scale: 1, zoom: 1 },
+          cssContentSize: { x: 0, y: 0, width: cw, height: ch },
+        };
+      }
       case 'Page.captureScreenshot':
         return { data: ONE_PIXEL_PNG };
       case 'Page.handleJavaScriptDialog': {
@@ -746,6 +757,11 @@ export async function startMockCdpServer(browserId, options = {}) {
       const document = documents.get(targetId);
       if (!document) throw new Error(`未知 target: ${targetId}`);
       document.text = text;
+    },
+    setContentSize(targetId, contentSize) {
+      const document = documents.get(targetId);
+      if (!document) throw new Error(`未知 target: ${targetId}`);
+      document.contentSize = contentSize;
     },
     setIframeFixture(targetId, fixture) {
       installIframeFixture(targetId, fixture);

@@ -419,6 +419,9 @@ def _apply_rcparams(
     )
 
 
+_base_font_size = 8.0
+
+
 def use_ieee_single_column_style(
     *,
     base_font_size: float = 8.0,
@@ -428,6 +431,8 @@ def use_ieee_single_column_style(
 ) -> FontResolution:
     """Apply the strict IEEE single-column defaults and return font metadata."""
 
+    global _base_font_size
+    _base_font_size = float(base_font_size)
     resolution = font_resolution or resolve_ieee_serif_font()
     _apply_rcparams(
         family=resolution.family,
@@ -1395,19 +1400,33 @@ def _ensure_marker_headroom(axes: tuple, *, locked_limits: bool) -> list[str]:
     return actions
 
 
+def _style_text(text: Text, family: str, size: float) -> None:
+    value = text.get_text()
+    if not re.search(r"[\u3400-\u9fff]", value):
+        text.set_fontfamily(family)
+    elif text._preprocess_math(value)[1]:
+        # Mathtext cannot fall back per glyph outside the math segments.
+        text.set_fontfamily("SimSun")
+    else:
+        text.set_fontfamily([family, "SimSun"])
+    text.set_fontsize(size)
+
+
 def apply_ieee_figure_style(
     fig, axes=None, *, font_resolution: FontResolution | None = None,
-    grid_mode: str | Sequence[str] | None = None,
+    grid_mode: str | Sequence[str] | None = None, font_size: float | None = None,
 ) -> list[dict[str, Any]]:
     """Style data axes at any width and return their observed styles in figure order.
 
     Without an explicit mode, only normalize existing grids. The strict
-    single-column path supplies its chosen modes.
+    single-column path supplies its chosen modes. Text defaults to the size
+    passed to use_ieee_single_column_style (8 pt).
     """
 
     axes = _axes_tuple(fig.axes if axes is None else axes)
     modes = _grid_modes_for_axes(axes, grid_mode)
     family = (font_resolution or resolve_ieee_serif_font()).family
+    size = _base_font_size if font_size is None else font_size
     reports = []
     resized = False
     ungridded = []
@@ -1425,15 +1444,11 @@ def apply_ieee_figure_style(
         fonts, sizes = set(), set()
         for text in ax.findobj(Text):
             value = text.get_text()
-            if text.get_visible() and value.strip() and text.get_fontsize() != 8:
+            if text.get_visible() and value.strip() and text.get_fontsize() != size:
                 resized = True
-            if re.search(r"[\u3400-\u9fff]", value):
-                text.set_fontfamily("SimSun")
-            else:
-                text.set_fontfamily(family)
-            text.set_fontsize(8)
+            _style_text(text, family, size)
             if text.get_visible() and value.strip():
-                fonts.add(text.get_fontname())
+                fonts.update(text.get_fontfamily())
                 sizes.add(text.get_fontsize())
 
         grid = {}
@@ -1475,7 +1490,9 @@ def repair_single_column_figure(
         fig.set_size_inches(IEEE_SINGLE_COLUMN_IN, float(fig.get_figheight()), forward=True)
         actions.append("figure width set to 3.5 in")
     _apply_rcparams(family=resolution.family, base_font_size=8.0, marker_size=3.8, color_cycle=TOL_BRIGHT)
-    styles = apply_ieee_figure_style(fig, axes, font_resolution=resolution, grid_mode=grid_modes)
+    styles = apply_ieee_figure_style(fig, axes, font_resolution=resolution, grid_mode=grid_modes, font_size=8.0)
+    for text in fig.findobj(Text):
+        _style_text(text, resolution.family, 8.0)
     for report in styles:
         _single_column_spacing(axes[report["axes"]])
     actions.append("grid modes applied: " + ", ".join(grid_modes))
@@ -1674,11 +1691,16 @@ def _check_visible_glyph_coverage(fig) -> dict[str, Any]:
                     if font.get_char_index(codepoint) == 0:
                         _append_unique(errors, f"{font.family_name} is missing U+{codepoint:04X} in {value!r}")
             else:
-                path = fontManager.findfont(text.get_fontproperties(), fallback_to_default=False)
-                if path not in cmaps:
-                    cmaps[path] = FT2Font(path).get_charmap()
+                paths = []
+                for name in text.get_fontfamily():
+                    prop = text.get_fontproperties().copy()
+                    prop.set_family(name)
+                    path = fontManager.findfont(prop, fallback_to_default=False)
+                    if path not in cmaps:
+                        cmaps[path] = FT2Font(path).get_charmap()
+                    paths.append(path)
                 for character in value:
-                    if not character.isspace() and ord(character) not in cmaps[path]:
+                    if not character.isspace() and not any(ord(character) in cmaps[path] for path in paths):
                         _append_unique(
                             errors,
                             f"{text.get_fontproperties().get_name()} is missing "

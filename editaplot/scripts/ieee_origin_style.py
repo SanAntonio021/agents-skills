@@ -20,7 +20,7 @@ def style_layer(op, layer, scale: float) -> dict:
         settings = {
             "color": 1, "ticks": 5, "thickness": 0.7 * scale,
             "tickthickness": 0.7 * scale, "ticklength": 3 * scale,
-            "mtickthickness": 0.6 * scale, "mticklength": 2.2 * scale,
+            "minorTicks": 0,
             "label.font": font, "label.pt": size,
         }
         if axis in ("x", "y"):

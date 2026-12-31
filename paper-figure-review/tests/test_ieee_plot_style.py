@@ -299,6 +299,27 @@ def test_exact_size_mixed_double_column(tmp_path, capsys):
     assert not reports[2]["grid"]
 
 
+def test_exact_size_keeps_chinese_fallback_and_requested_size(tmp_path):
+    if not any(font.name == "SimSun" for font in style.fontManager.ttflist):
+        pytest.skip("SimSun is required for mixed Chinese labels")
+    family = style.use_ieee_single_column_style(base_font_size=9).family
+    fig, ax = plt.subplots(figsize=(style.IEEE_DOUBLE_COLUMN_IN, 2.4))
+    ax.set_xlabel("频率 (GHz)")
+    ax.set_ylabel(r"磁场 $\mathit{B}$")
+    style.save_exact_size_figure(fig, "chinese", tmp_path, formats=("png",), dpi=100)
+    assert ax.xaxis.label.get_fontfamily() == [family, "SimSun"]
+    assert ax.yaxis.label.get_fontfamily() == ["SimSun"]
+    assert ax.xaxis.label.get_fontsize() == 9
+
+
+def test_single_column_repair_styles_figure_level_text():
+    fig, ax, resolution = _simple_figure()
+    fig.text(0.5, 0.5, "note", fontsize=10, family="DejaVu Sans")
+    style.repair_single_column_figure(fig, [ax], font_resolution=resolution, grid_mode="major_xy")
+    report = style.preflight_single_column_figure(fig, [ax], font_resolution=resolution)
+    assert report["ok"], report
+
+
 def test_legacy_pre_template_reproduces_pre_baseline_grid_exactly():
     fig, ax = plt.subplots(figsize=(3.5, 2.4))
     ax.plot([24.0, 33.0], [6.5, 15.2])

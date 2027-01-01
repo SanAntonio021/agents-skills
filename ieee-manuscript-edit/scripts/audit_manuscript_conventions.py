@@ -22,6 +22,7 @@ if __name__ == "__main__":
     # Keep the installed skill read-only even when the caller omits -B.
     sys.dont_write_bytecode = True
 
+import citation_checks
 import terminology_table
 
 
@@ -3385,6 +3386,37 @@ def final_residuals(document: StrictDocument) -> list[dict[str, object]]:
     return findings
 
 
+def citation_findings(documents: Sequence[StrictDocument]) -> dict[str, list[dict[str, object]]]:
+    """Check citation keys and body links to papers in Markdown inputs."""
+
+    result: dict[str, list[dict[str, object]]] = {
+        "blocking_findings": [], "review_candidates": [], "unresolved": [],
+    }
+    markdown = [d for d in documents if FORMAT_BY_SUFFIX[d.path.suffix.lower()] == "markdown"]
+    declared = {
+        d.path: citation_checks.declared_bibliographies(d.text, d.path.parent) for d in markdown
+    }
+    # A supplement without its own front matter shares the bibliography of the other inputs.
+    shared = list(dict.fromkeys(path for paths in declared.values() for path in paths))
+    for document in markdown:
+        visible = mask_markdown_code_spans(
+            mask_markdown_html_comments(mask_markdown_fences(document.text)[0])[0]
+        )
+        checks = [
+            ("blocking_findings" if issue.blocking else "unresolved", "CITATION_KEY_UNRESOLVED", issue)
+            for issue in citation_checks.key_issues(visible, declared[document.path] or shared)
+        ] + [
+            ("review_candidates", "PAPER_LINK_IN_BODY", issue)
+            for issue in citation_checks.paper_links(visible, parse_markdown_headings(visible))
+        ]
+        for category, rule, issue in checks:
+            result[category].append(make_finding(
+                rule, "citation", str(document.path), document.source_map, issue.offset,
+                "document", issue.message, issue.evidence,
+            ))
+    return result
+
+
 def audit_strict_paths(
     paths: Sequence[Path],
     language: str,
@@ -3469,10 +3501,12 @@ def audit_strict_paths(
     if final:
         for document in documents:
             acronym_categories["blocking_findings"].extend(final_residuals(document))
+    citations = citation_findings(documents)
+    acronym_categories["blocking_findings"].extend(citations["blocking_findings"])
     extra_safe: list[dict[str, object]] = []
-    extra_review: list[dict[str, object]] = []
+    extra_review: list[dict[str, object]] = citations["review_candidates"]
     extra_protected: list[dict[str, object]] = []
-    extra_unresolved = list(parser_unresolved)
+    extra_unresolved = parser_unresolved + citations["unresolved"]
     for document in documents:
         multiple = len(documents) > 1
         prefix = document.path.name + "#" if multiple else ""

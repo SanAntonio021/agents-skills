@@ -2,7 +2,7 @@
 name: ieee-manuscript-edit
 description: 起草、精修和审校中英文科学与工程论文，按期刊要求安排各节篇幅，初稿试排后再细改。也处理中文改英文、图注、投稿信、审稿回复和终稿文字检查。全文科学审查用 paper-review，LaTeX 排版用 latex-paper，投稿事务用 journal-submission。
 metadata:
-  version: "2.2.0"
+  version: "2.3.0"
 ---
 
 # 科学与工程论文写作
@@ -59,7 +59,7 @@ metadata:
 
 - 数值、单位、公式、变量、LaTeX 命令、设备、频率、带宽、误码率、EVM、SNR、相位噪声、样本量和统计量保持可回查。
 - 文献、DOI、citation key、实验条件和性能比较不得补造。先写后测时按下节标黄模拟数、注明来源，投稿前换成实测结果。
-- 引用与它支撑的论点保持相邻关系。
+- 引用与它支撑的论点保持相邻关系。Markdown 论文的引用按[文献引用](../writing-router/references/markdown-writing.md#文献引用)写，不用论文链接代替。
 - 结论强度跟数据一致。单一装置、单次实验或有限条件不能改成普遍结论。
 - 摘要、正文、图注和表注是不同缩写作用域；是否需要定义按当前作用域实际复用判断。
 - 术语先固定再润色，不为避重更换同一技术对象的名称。
@@ -99,7 +99,7 @@ metadata:
 
 本地通读时，审阅加粗避开缩写定义和中文图表题的行首编号，以便脚本识别定义与图注范围。
 
-无论正文由 Gemini、Claude、GPT 或其他模型起草，在写入或合并主稿前都要完成本批正文的写作检查，并运行 `scripts/audit_manuscript_conventions.py` 的严格缩写模式。单个文件使用对应语言；中英文混排按 `mixed`，多文件 LaTeX 显式传入主文件和本次涉及的子文件。项目内存在 `术语.md` 时传入 `--project-terms`，暂缺时使用技能自带公共表。`parse_error`、`blocked` 或尚未解决的缩写类 `unresolved` 均须先处理；表外缩写经用户确认登记后重新运行检查。非阻断的语言审阅候选仍按报告类别人工判断。
+无论正文由 Gemini、Claude、GPT 或其他模型起草，在写入或合并主稿前都要完成本批正文的写作检查，并运行 `scripts/audit_manuscript_conventions.py` 的严格缩写模式。单个文件使用对应语言；中英文混排按 `mixed`，多文件 LaTeX 显式传入主文件和本次涉及的子文件。项目内存在 `术语.md` 时传入 `--project-terms`，暂缺时使用技能自带公共表。`parse_error`、`blocked` 或尚未解决的缩写类 `unresolved` 均须先处理；表外缩写经用户确认登记后重新运行检查。引用键报错（`CITATION_KEY_UNRESOLVED`）须先改好。列出的正文论文链接（`PAPER_LINK_IN_BODY`）逐条判断，引用论文的改为引用键，指向数据集、标准等的正常链接保留。非阻断的语言审阅候选仍按报告类别人工判断。
 
 ```text
 python -B -X utf8 scripts/audit_manuscript_conventions.py --input <稿件路径> --language en --strict-acronyms --format json

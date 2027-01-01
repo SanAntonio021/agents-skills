@@ -33,6 +33,12 @@
 
 返回值只含 `consentType`（`attribute_release` 或 `terms_of_use`）、属性类别、服务提供商 ID 和 `spEvidence`，不含属性值；停下时也给出这些字段，便于判断原因。同一路径上的不同 Shibboleth 步骤（URL 的 `execution` 不同）各算一页，各自只尝试一次。
 
+## 从文章页进入学校认证
+
+1. 在日常 Edge 后台打开原文，先查机构授权提示和正文访问权限。需登录时从文章页选择 Institutional Sign In、Access through your institution 等机构入口，避开个人登录。IEEE 的入口见下方实测记录。
+2. 在出版商面板或发现服务中按已确认的学校名称检索，匹配时统一 `&` 与 `and`、`Tech` 与 `Technology`，核对完整校名和认证域名。多项有歧义时停下，不默认选择第一项。
+3. 到学校认证页后调用本标签的 `/access`，传 `maxSteps:6`。遇可见验证码或人机挑战交用户完成。返回后核对原文和机构权限，再由同一浏览器里的 `paper-download` 执行 `resume` 或 `acquire`。若已通过通用浏览器下载，核对 PDF 后用 `zotero_archive.py` 归档，不对未完成的会话执行 `finalize`。
+
 ## 链路与 `maxSteps`
 
 `POST /v2/tabs/{targetId}/access` 带 `maxSteps`（1–6，默认 1）时，Broker 在一次请求里依次处理：同意页 → 等页面跳转（含 SAML 自动提交页）→ 密码页（浏览器自动填充或[本机凭据助手](cdp-lifecycle.md#本机凭据助手)）→ 等页面跳转 → 回到服务提供商。每一步之后重新判断页面，所以同意页出现在密码页之前或之后都能处理。步数用完时只观察、不再动作。结果附 `steps`，列出每步的 `state` 和 `loginMethod`。
@@ -41,6 +47,8 @@ UESTC 的实际顺序（2026-11-23 真实页面核实）：IEEE 文章页 → In
 
 ## 名单维护
 
-名单在 [federated-providers.json](federated-providers.json)，分为 `serviceProviders`、`discoveryServices` 和 `identityProviders`，每项写 `id`、`names`（页面上显示的服务名）、`hosts`（主机，含子域），SP 可再写 `entityIds`。IEEE（`https://ieeexplore.ieee.org/shibboleth-sp`）、Elsevier、Springer、ACM 的 entityID 已于 2026-11-23 通过 InCommon 元数据查询服务（mdq.incommon.org）核实；其余出版商还没有核实，只靠导航历史取证，不要凭猜测补写。本机补充写在 `%LOCALAPPDATA%\web-access\federated-providers.local.json`，结构相同，条目追加到公开名单后。`autoConsentCategories` 只能从上述三类里选，写入其他类别会被忽略。
+名单在 [federated-providers.json](federated-providers.json)，分为 `serviceProviders`、`discoveryServices` 和 `identityProviders`，每项写 `id`、`names`（页面上显示的服务名）、`hosts`（主机，含子域），SP 可再写 `entityIds`。本机补充写在 `%LOCALAPPDATA%\web-access\federated-providers.local.json`。`autoConsentCategories` 只能缩小允许范围。
 
-新增出版商时，同时写它的显示名和主机；名称太泛（如单个常见词）时，靠主机历史约束，不必删名称。
+IEEE、Elsevier、Springer、ACM 的标识已通过 InCommon 核实。Wiley Online Library 使用 OpenAthens / SeamlessAccess 元数据中的 `https://onlinelibrary.wiley.com/shibboleth`，带 `sp.` 前缀的另一条属于 Cochrane。Optica、CNKI、IOP、Taylor & Francis、APS、ACS、RSC 和 SAGE 采用 eduGAIN 记录。AIP 与 INFORMS 暂只列域名，不猜标识。
+
+Clarivate 的服务标识为 `https://sp.tshhosting.com/shibboleth`，访问来源可为 `webofknowledge.com`，不得把共享托管域名 `tshhosting.com` 当成出版商来源。学校的 Web of Science 登录尚未跑通。同一会话已同意并回到出版商仍报机构登录错误时，记录 `access_unavailable`，停止重跳学校认证页。

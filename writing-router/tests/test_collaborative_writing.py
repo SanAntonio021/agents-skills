@@ -55,7 +55,7 @@ def test_router_loads_workflow_after_context_and_before_prose():
     assert "TRACE_WRITING_CONTEXT=1" in text
 
 
-def test_local_review_marks_changes_in_the_file_and_tracks_reading_order():
+def test_other_local_manuscripts_keep_inline_review_and_reading_order():
     text = COMMON.read_text(encoding="utf-8")
     local = text.split("### 本地通读", 1)[1].split("\n### ", 1)[0]
     for fragment in [
@@ -83,14 +83,14 @@ def test_local_markdown_auto_scan_and_reading_pointer_rules_are_explicit():
     local = common.split("### 本地通读", 1)[1].split("\n### ", 1)[0]
     for fragment in [
         "用户指出[常见毛病](#常见毛病)中的一处，就查一次全文",
-        "其他写法问题首次只点一处时，只改当前处并加粗", "不主动通篇搜改同类，也不请另一家模型",
+        "其他写法问题首次只点一处时，只改当前处", "不主动通篇搜改同类，也不请另一家模型",
         "先对本次写好或改过的章节合并查一次[常见毛病](#常见毛病)", "不占用用户指出后的那一次",
         "不同位置累计出现两处", "同一句或同一段算一处", "同一处反复改不算第二处",
         "明确要求把该类问题全文改掉", "不再自动重复", "不另建计数文件",
         "不计入同类次数", "首次与本轮相关用户原话", "本轮应请另一家模型却未执行",
         "自动请另一家厂商的首选模型只读查一次全文同类问题",
-        "用户点名的那一处与顺带查出的后文同类改动一样",
-        "连同用户点名处一起加粗写入",
+        "其他长稿在主稿里标出用户点名处和顺带改动处",
+        "连同用户点名处一起写入",
         "严格只读、只查找用户指出的这一类写法问题、不得修改文件、不得继续委派其他模型",
         "触发句位置",
         "未公开专利", "不外发外部模型",
@@ -108,16 +108,40 @@ def test_local_markdown_auto_scan_and_reading_pointer_rules_are_explicit():
     delivery = common.split("## 主稿与交付", 1)[1]
     assert "<主稿名>_来回修改.md" in delivery and "该记录不进入交付稿" in delivery
 
-    ieee = (SKILLS_ROOT / "ieee-manuscript-edit" / "SKILL.md").read_text(encoding="utf-8")
-    assert "再给定位链接" in ieee
-    assert "不列后文全部改动行号" in ieee
+
+def test_paper_pass_starts_after_layout_and_preserves_reading_position():
+    common = COMMON.read_text(encoding="utf-8")
+    assert "中英文论文正文的加粗和回复按[论文通读]" in common
+    assert "审稿回复、项目书" in common
+    assert "论文正文按“论文通读”决定在哪里加粗" in common
+    paper = (SKILLS_ROOT / "ieee-manuscript-edit" / "SKILL.md").read_text(encoding="utf-8")
+    before, review = paper.split("## 论文通读", 1)
+    assert "运行词表和严格缩写检查，通过后写入或合并主稿" in before
+    assert "直接从文首开始[论文通读]" in before
+    assert "全文看完或清掉加粗都不算定稿" in before
+    assert "用户明确确认中文全文完成后" in before
+    first, second = review.split("\n## ", 1)[0].split("**第二步", 1)
+    for fragment in [
+        "不重复排查同类问题", "再核对内容和行号", "主稿不加审阅加粗", "小节和起止行",
+        "改后的完整段落", "只在对话里加粗新增、改写的文字和改动的标点", "为什么改",
+        "“继续”就看下一部分", "提前改过的后文", "展示完整段落和理由", "主稿文首链接",
+    ]:
+        assert fragment in first
+    for fragment in [
+        "不再主动发正文", "只在顺带改到的未读后文加粗改动处", "取消此前无异议的审阅加粗",
+        "从第几行接着读", "已完整展示的段落之后", "最靠后的明确顺读位置",
+        "指回原阅读位置", "顺带修改不推进进度", "从原位置进入第二步", "不另建进度文件",
+    ]:
+        assert fragment in second
+    assert "未明确回答的事保留原文，章末再列一次" in common
+    assert "在原稿标出改动" not in paper.split("## 输出", 1)[1]
 
 
 def test_read_by_part_checks_each_paragraph_before_discussion():
     section = COMMON.read_text(encoding="utf-8").split("**继续阅读。**", 1)[1].split("\n### ", 1)[0]
     for fragment in [
         "一般 3 到 5 段", "短小节不拆", "逐段看", "开头有没有说清", "只讲一件事",
-        "要读两遍才懂", "和前后段有没有重复", "加粗改动处", "没问题的段落不动", "专利稿只提意见，用户同意后再改",
+        "要读两遍才懂", "和前后段有没有重复", "文字问题直接改", "没问题的段落不动", "专利稿只提意见，用户同意后再改",
         "每段用一句话", "没改的合起来说一句", "没有就不挑", "建议稿先按下表逐类自查",
         "一次只问一件事", "“继续”只表示往下读", "章末再列一次", "不逐节请另一家模型检查",
     ]:
@@ -142,6 +166,7 @@ def test_shared_rules_scope_the_exception_to_local_markdown():
     if not shared.exists():
         pytest.skip("Host shared-rule file is not part of the standalone skills repository")
     text = shared.read_text(encoding="utf-8")
+    assert "中英文论文正文按 `ieee-manuscript-edit` 分两步通读" in text
     assert "用户指出 `writing-router` 所列常见毛病中的一处、其他同一类写法毛病在不同位置累计出现两处" in text
     assert "或用户明确要求把该类问题全文改掉时" in text
     assert "也按该技能合并查一次常见毛病" in text
@@ -206,7 +231,7 @@ def test_eval_suite_is_synthetic_and_covers_multiturn_and_exceptions():
     suite = json.loads(SUITE.read_text(encoding="utf-8"))
     assert suite["fixture_policy"] == "synthetic-only"
     assert len({case["id"] for case in suite["evals"]}) == len(suite["evals"])
-    multi = {"remote-authoring", "direct-entry-and-exceptions", "local-inline-review"}
+    multi = {"remote-authoring", "direct-entry-and-exceptions", "local-inline-review", "paper-reading"}
     assert multi | {"markdown-batch-before-file-backfill"} <= {case["id"] for case in suite["evals"]}
     for case in suite["evals"]:
         if case["id"] in multi:

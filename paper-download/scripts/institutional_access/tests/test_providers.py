@@ -11,6 +11,7 @@ from institutional_access.providers import (
     candidate_pdf_urls,
     get_provider,
     normalize_doi,
+    page_state_expression,
     pdf_button_node,
     resolve_article_url,
     safe_url,
@@ -182,6 +183,11 @@ class ProviderTests(unittest.TestCase):
             ),
             "https://ieeexplore.ieee.org/document/123/",
         )
+
+    def test_page_state_expression_covers_optica_denial_wording(self):
+        expr = page_state_expression()
+        self.assertIn(r"/\bnot accessible\b/i", expr)
+        self.assertIn(r"/your library or personal account may give you access/i", expr)
 
 
 if __name__ == "__main__":

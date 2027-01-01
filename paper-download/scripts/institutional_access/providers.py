@@ -247,7 +247,9 @@ def page_state_expression() -> str:
           /you do not have access/i.test(text),
           /purchase pdf/i.test(text),
           /get access/i.test(text),
-          /sign in to access/i.test(text)
+          /sign in to access/i.test(text),
+          /\bnot accessible\b/i.test(text),
+          /your library or personal account may give you access/i.test(text)
         ],
         openAccessSignals: [
           /open access/i.test(text),

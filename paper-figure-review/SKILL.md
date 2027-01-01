@@ -229,7 +229,7 @@ figure_id: Fig. X
 2. 明确同一行子图数量、子图间距、是否要给外部图题或手动标注留空间。
 3. 用 `compute_panel_size(total_width, ncols, total_gutter_in, height_ratio)` 计算单张子图尺寸；`height_ratio` 根据数据密度和最终可读性决定。
 4. 如果子图要在 PPT、Illustrator 或 LaTeX 中精确拼版，保存时用 `save_exact_size_figure()`，它使用 `bbox_inches=None` 和 `pad_inches=0.0`，并在写出前核对实际数学字形覆盖，缺字即拦截。不要用 `bbox_inches="tight"` 做最终拼版图，因为它会改变真实外框尺寸。
-5. 用 `apply_axes_box()`、`apply_compact_axis_spacing()` 和带显式 `grid_mode` 的 `apply_ieee_grid()` 统一坐标轴区域、轴题距离、刻度数字距离和网格样式。
+5. 用 `apply_axes_box()`、`apply_compact_axis_spacing()` 和带显式 `grid_mode` 的 `apply_ieee_grid()` 统一坐标轴区域、轴题距离、刻度数字距离和网格样式。子图名用 `place_panel_labels_below()` 放在横轴名下方，间距默认 2 pt，不手写位置。
 6. 在项目内保存 plot profile。profile 至少记录 `figsize`、`subplots_adjust`、`labelpad`、tick pad、legend anchor、线宽、字体、坐标范围、输出格式、dpi、源脚本、数据文件和输出文件。
 
 上下堆叠图不固定某个 `hspace`。`repair_single_column_figure()` 按显示坐标测量上方面板最低可见内容（横轴刻度、轴题和面板编号）到下一坐标框上边界的距离，并自动收敛到 `4 pt`；这样图高或标签长度变化时仍保持紧凑且不遮挡。

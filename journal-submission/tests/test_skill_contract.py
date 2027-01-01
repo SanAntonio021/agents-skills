@@ -95,6 +95,12 @@ class SkillContractTests(unittest.TestCase):
         self.assertNotIn("必须同时查看 HTML 和 PDF", general_rules)
         self.assertIn("必须同时查看 HTML 和 PDF", prohibited_examples)
 
+    def test_preprint_policy_and_authorization(self):
+        ieee = (ROOT / "references" / "publishers" / "ieee.md").read_text(encoding="utf-8")
+        self.assertIn("(references/preprint-policy.md)", self.skill_text)
+        self.assertIn("(../preprint-policy.md#ieee)", ieee)
+        self.assertIn("投稿授权不含预印本操作", self.skill_text)
+
     def test_source_package_is_conditional(self):
         contracts = (ROOT / "references" / "data-contracts.md").read_text(encoding="utf-8")
         self.assertIn("LaTeX source 包是条件性产物", self.skill_text)

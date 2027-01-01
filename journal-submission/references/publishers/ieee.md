@@ -10,6 +10,7 @@
 - 保存平台原始状态；不把 `Submitted`、`In Screening` 和 `Under Review` 混为同一阶段。
 - ORCID、出版伦理、版权、OA 和费用按 IEEE Author Center 与目标期刊当日规则处理。
 - 录用后的 final files、电子版权、OA/费用和 proof 分项处理，不复用初投稿结论。
+- 投稿、拒稿改投、录用和上线时，按 [IEEE 预印本规则](../preprint-policy.md#ieee)核对声明、版本和出版信息。
 - IEEE Xplore 上线后记录 DOI、Xplore URL、上线日期和归档位置。
 
 ## 人工确认

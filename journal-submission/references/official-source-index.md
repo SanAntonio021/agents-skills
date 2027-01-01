@@ -1,6 +1,24 @@
 # 官方来源索引
 
-最后核对日期：`2026-07-26`。本页是查找入口，不代表内容永久有效。操作前重新访问目标期刊指南和当前页面。
+未另注明的条目核对于 `2026-07-26`。本页是查找入口，不代表内容永久有效。操作前重新访问目标期刊指南和当前页面。
+
+## 预印本
+
+以下来源核对于 `2027-01-01`。判断办法见[预印本规则](preprint-policy.md)。
+
+| 官方来源 | 适用范围 |
+| --- | --- |
+| [国家知识产权局《中华人民共和国专利法》](https://www.cnipa.gov.cn/art/2020/11/23/art_97_155167.html) | 第二十二条的现有技术、新颖性和创造性，第二十四条的四类例外 |
+| [IEEE PSPB Operations Manual](https://pspb.ieee.org/images/files/files/opsmanual.pdf) | 2026-06-25 修订版 §8.1.9，版本、版权声明和发布位置 |
+| [IEEE Submission and Peer Review Policies](https://journals.ieeeauthorcenter.ieee.org/become-an-ieee-journal-author/publishing-ethics/guidelines-and-policies/submission-and-peer-review-policies/) | §3.2，投稿时已公开预印本首页的声明 |
+| [IEEE Post-Publication Policies](https://journals.ieeeauthorcenter.ieee.org/become-an-ieee-journal-author/publishing-ethics/guidelines-and-policies/post-publication-policies/) | 预印本、投稿稿、录用稿、校样和正式版的公开限制 |
+| [Wiley Preprints Policy](https://authors.wiley.com/author-resources/Journal-Authors/open-access/preprints-policy.html) | 预印本通用政策、版本更新和逐刊例外 |
+| [Wiley Self-Archiving](https://authors.wiley.com/author-resources/Journal-Authors/licensing/self-archiving.html) | 投稿稿与录用稿的存档条件、禁运期 |
+| [arXiv 提交协议](https://info.arxiv.org/help/policies/submission_agreement.html)、[许可](https://info.arxiv.org/help/license/index.html) | 共同作者同意、第三方材料和各版本许可 |
+| [arXiv 提交格式](https://info.arxiv.org/help/submit/index.html)、[撤回](https://info.arxiv.org/help/withdraw.html) | LaTeX 源文件要求、撤回后旧版访问 |
+| [arXiv 背书](https://info.arxiv.org/help/endorsement.html)、[2026 年新规公告](https://blog.arxiv.org/2026/01/21/attention-authors-updated-endorsement-policy/) | 机构邮箱、领域内论文认领和个人背书 |
+| [arXiv 公告时间](https://info.arxiv.org/help/availability.html) | 美东时间表和编号分配 |
+| [arXiv journal-ref 与 DOI](https://info.arxiv.org/help/jref.html) | 录用说明与完整出版信息分别填在哪里 |
 
 ## Optica Publishing Group / Prism
 

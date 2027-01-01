@@ -1,6 +1,6 @@
 ---
 name: journal-submission
-description: 处理期刊选择、改投建议、投稿格式与材料合规检查及投稿出版事务。用户问“这篇投哪”“TTST 还是 TMTT”、分区口径或拒稿后投哪时，按需读取选刊资料并给出比较建议；准备投稿、检查目标期刊格式要求、作者与声明、返修、录用后文件、版权/OA/费用和校样按当前请求处理。支持 IEEE、T-MTT、Research Exchange、ScholarOne、Editorial Manager 和 Optica Prism。正文精修用 ieee-manuscript-edit，全文内容审查用 paper-review，格式修改按需转对应工具技能。
+description: 处理期刊选择、改投建议、投稿格式与材料合规检查及投稿出版事务。准备投稿时主动判断是否、何时挂预印本及公开前要核对什么，也回答单独的 arXiv 等预印本咨询。用户问“这篇投哪”“TTST 还是 TMTT”、分区口径或拒稿后投哪时，按需读取选刊资料并给出比较建议；准备投稿、检查目标期刊格式要求、作者与声明、返修、录用后文件、版权/OA/费用和校样按当前请求处理。支持 IEEE、T-MTT、Research Exchange、ScholarOne、Editorial Manager 和 Optica Prism。正文精修用 ieee-manuscript-edit，全文内容审查用 paper-review，格式修改按需转对应工具技能。
 ---
 
 # 期刊选择与投稿
@@ -14,6 +14,7 @@ description: 处理期刊选择、改投建议、投稿格式与材料合规检�
 ## 任务分流
 
 - **选刊与改投建议**：读取 [选刊流程](references/journal-selection.md)，需要时再读 [期刊画像](references/journal-profiles.md)。只交付当前要求的比较、建议或选刊材料；不进入下方投稿操作流程，不初始化 `submission-state.json`、索取作者声明或启动投稿前审查。
+- **单独咨询预印本**：按[预印本规则](references/preprint-policy.md)给只读建议，不新建或修改 `submission-state.json`。
 - **投稿合规与出版操作**：准备投稿、检查格式时，默认核对目标期刊的模板、篇幅、文件格式、匿名要求和必需材料；平台操作、返修提交和录用后事项按当前请求处理。只读检查给出问题和建议，明确授权修改则完成对应修改。选刊或材料检查本身不构成实际投稿授权。
 - **相邻任务**：按[职责边界](#职责边界)衔接，由本技能提供适用的投稿要求，共用当前稿件和已有授权。同时要求内容与格式检查时完成两项；仅在上下文仍有实质歧义时询问，不因“投稿”一词自动扩大成全文审稿。
 
@@ -34,6 +35,7 @@ description: 处理期刊选择、改投建议、投稿格式与材料合规检�
 - Research Exchange：[references/platforms/research-exchange.md](references/platforms/research-exchange.md)
 - Editorial Manager：[references/platforms/editorial-manager.md](references/platforms/editorial-manager.md)
 - Optica Prism：[references/platforms/prism-optica.md](references/platforms/prism-optica.md)
+- 预印本判断与版本维护：[references/preprint-policy.md](references/preprint-policy.md)
 - IEEE 扩展：[references/publishers/ieee.md](references/publishers/ieee.md)
 - SCIS 个案：[references/journals/scis.md](references/journals/scis.md)
 - T-MTT 扩展：[references/journals/tmtt.md](references/journals/tmtt.md)
@@ -70,6 +72,11 @@ description: 处理期刊选择、改投建议、投稿格式与材料合规检�
 只记录已发生事实。未确认内容使用 `pending`、`conflict`、`not_present` 或 `unknown`。
 
 ## 投稿合规与内容审查
+
+准备投稿时主动给出简短的[预印本建议](references/preprint-policy.md)，不作为投稿前提。专利、保密或作者授权未明确前不得公开预印本。投稿授权不含预印本操作。
+
+- 只查格式或指定材料时，末尾用三到五行附上判断和待核对条件，不追问专利、保密等事项。
+- 首次接手已临近最终提交时，预印本只查已有版本的申报、匿名要求及系统同步选项有无擅自勾选。尚未挂的最多提示一句，不追问，不拦截已授权的提交。
 
 定稿排版前，按[AI 使用披露](references/evidence-and-safety.md#ai-使用披露)对照期刊指南、投稿声明和实际用途，分清致谢与正文引用要求。首次接手时已定稿的，上传前核对。按当前指南和页面检查格式、材料与字段。发现明显内容问题时指出并记录，用户要求全文内容审查时再调用 `paper-review`。
 
@@ -113,6 +120,8 @@ description: 处理期刊选择、改投建议、投稿格式与材料合规检�
 
 ## 决定、返修与重投
 
+实际改投或转投时，按新目标[重查预印本政策和已有版本](references/preprint-policy.md)。
+
 收到决定后保存决定信原文、决定类型、截止日期、文件要求和来源。不要只记录“返修”。
 
 拒稿后准备复议时，按 [拒稿复议](references/material-templates.md#拒稿复议)准备复议信和邮件。
@@ -126,10 +135,11 @@ description: 处理期刊选择、改投建议、投稿格式与材料合规检�
 进入 `accepted` 后，把 final files、copyright、OA/费用和 proof 分开核对。每项先读决定信、生产页面、目标期刊指南和出版商规则。
 
 - final files：按生产端当前要求重新生成和验证；
+- 录用时按[预印本规则](references/preprint-policy.md)核对可保留的版本和版权声明；
 - copyright：由用户亲自确认许可或出版协议；
 - OA/费用：由用户亲自确认模式、金额、折扣和付款责任；
 - proof：只改允许范围内的生产错误，逐条留痕；
-- published：记录 DOI、正式 URL、上线日期和归档位置。
+- published：记录 DOI、正式 URL、上线日期和归档位置，核对[预印本的出版信息和 DOI](references/preprint-policy.md)。
 
 ## 需要真实选择的事项
 
@@ -139,6 +149,7 @@ description: 处理期刊选择、改投建议、投稿格式与材料合规检�
 - 伦理、利益冲突、重复投稿、数据与代码可用性声明；
 - 推荐或回避审稿人；
 - 最终 Submit、返修 Submit、撤稿、转投和稿件转移；
+- 预印本上传、公开、更新、撤回、许可选择和投稿系统内的预印本同步选项；
 - OA、APC、版面费、超页费、彩色印刷费和付款责任；
 - 版权许可、出版协议和第三方材料许可。
 

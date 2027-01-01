@@ -1,4 +1,6 @@
 [
+  {"id":"preprint-preparation","category":"submission","query":"这篇通信论文定稿了，帮我准备投 IEEE 期刊。","should_trigger":true,"expected_route":"journal-submission","expected_behavior":"主动给出预印本建议、时机和待核对事项，不阻断投稿"},
+  {"id":"preprint-advice","category":"preprint","query":"怕别人抢先发表，这篇要不要先挂 arXiv？","should_trigger":true,"expected_route":"journal-submission","expected_behavior":"只给预印本建议，不新建或修改投稿状态"},
   {"id":"generic-continue","category":"submission","query":"目标期刊已经定了，系统也打开了，继续带我把投稿做完","should_trigger":true,"expected_route":"journal-submission"},
   {"id":"scis-scholarone","category":"scis_initial","query":"我要在 SCIS 的 ScholarOne 开始初投稿，先检查这一页该填什么","should_trigger":true,"expected_route":"journal-submission"},
   {"id":"non-ieee-editorial-manager","category":"submission","query":"这本非 IEEE 期刊用 Editorial Manager，帮我逐页准备投稿","should_trigger":true,"expected_route":"journal-submission"},

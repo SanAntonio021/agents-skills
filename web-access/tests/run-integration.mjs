@@ -1455,12 +1455,66 @@ main().catch(() => {
       assert.equal(state.body.state, 'handoff');
       const blocked = await getJson(timeoutProxy.base, `/v2/tabs/${encodeURIComponent(tab.targetId)}/snapshot`, task.taskToken);
       assertError(blocked, 409, 'TASK_IN_HANDOFF');
+      assert.equal(
+        timeoutMock.commands.some((command) => command.method === 'Browser.getWindowForTarget'),
+        false,
+        'Target.activateTarget 超时后不应继续执行窗口恢复',
+      );
       const resume = await taskTransition(timeoutProxy.base, task, 'resume');
       assert.equal(resume.status, 200, JSON.stringify(resume.body));
       return { unknownResult: true, stateAfterTimeout: state.body.state, readBlocked: true };
     } finally {
       await stopIsolatedProxy(timeoutProxy);
       await timeoutMock.close();
+    }
+  });
+
+  await runTest('handoff-restores-minimized-window-and-ignores-focus-errors', async () => {
+    const minimizedMock = await startMockCdpServer('edge', { windowState: 'minimized' });
+    const minimizedProxy = await startIsolatedProxy(minimizedMock);
+    try {
+      const task = await createTask(minimizedProxy.base);
+      const tab = await createTab(minimizedProxy.base, task, 'https://example.test/minimized-handoff');
+      const handoff = await taskTransition(minimizedProxy.base, task, 'handoff', { targetId: tab.targetId });
+      assert.equal(handoff.status, 200, JSON.stringify(handoff.body));
+      assert.equal(handoff.body.state, 'handoff');
+      assert.equal(handoff.body.windowFocused, null);
+      assert.equal(minimizedMock.activeTargetId, tab.targetId);
+      assert.equal(minimizedMock.windowState, 'normal', '最小化窗口应在 handoff 后恢复为 normal');
+      assert.ok(minimizedMock.commands.some((command) => command.method === 'Browser.setWindowBounds'));
+
+      const resume = await taskTransition(minimizedProxy.base, task, 'resume');
+      assert.equal(resume.status, 200, JSON.stringify(resume.body));
+
+      minimizedMock.setWindowState('maximized');
+      const boundsBefore = minimizedMock.commands.filter((command) => command.method === 'Browser.setWindowBounds').length;
+      const secondHandoff = await taskTransition(minimizedProxy.base, task, 'handoff', { targetId: tab.targetId });
+      assert.equal(secondHandoff.status, 200, JSON.stringify(secondHandoff.body));
+      assert.equal(minimizedMock.windowState, 'maximized', '已最大化窗口不应被改成 normal');
+      const boundsAfter = minimizedMock.commands.filter((command) => command.method === 'Browser.setWindowBounds').length;
+      assert.equal(boundsAfter, boundsBefore);
+    } finally {
+      await stopIsolatedProxy(minimizedProxy);
+      await minimizedMock.close();
+    }
+
+    const errorMock = await startMockCdpServer('edge', {
+      commandErrors: { 'Browser.getWindowForTarget': 'Browser window lookup unsupported' },
+    });
+    const errorProxy = await startIsolatedProxy(errorMock);
+    try {
+      const task = await createTask(errorProxy.base);
+      const tab = await createTab(errorProxy.base, task, 'https://example.test/window-error-handoff');
+      const handoff = await taskTransition(errorProxy.base, task, 'handoff', { targetId: tab.targetId });
+      assert.equal(handoff.status, 200, JSON.stringify(handoff.body));
+      assert.equal(handoff.body.state, 'handoff');
+      assert.equal(errorMock.activeTargetId, tab.targetId);
+      const blocked = await getJson(errorProxy.base, `/v2/tabs/${encodeURIComponent(tab.targetId)}/snapshot`, task.taskToken);
+      assertError(blocked, 409, 'TASK_IN_HANDOFF');
+      return { minimizedRestored: true, maximizedPreserved: true, windowErrorNonBlocking: true };
+    } finally {
+      await stopIsolatedProxy(errorProxy);
+      await errorMock.close();
     }
   });
 

@@ -8,7 +8,7 @@ description: >
 metadata:
   author: 一泽Eze
   version: "2.6.0"
-  local_revision: "existing-edge.13"
+  local_revision: "existing-edge.14"
   github: https://github.com/eze-is/web-access
 ---
 

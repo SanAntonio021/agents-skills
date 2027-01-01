@@ -16,6 +16,7 @@ import { URL } from 'node:url';
 import { selectBrowser, findFallbackPort } from './browser-discovery.mjs';
 import { getProxyPort, readConfig, RuntimeConfigError } from './runtime-config.mjs';
 import { BROKER_VERSION } from './broker-version.mjs';
+import { focusBrowserWindow } from './window-focus.mjs';
 // Integration tests simulate a Broker left over from an older release.
 const REPORTED_BROKER_VERSION = process.env.WEB_ACCESS_TEST_MODE === '1' && process.env.WEB_ACCESS_TEST_REPORTED_BROKER_VERSION
   ? process.env.WEB_ACCESS_TEST_REPORTED_BROKER_VERSION : BROKER_VERSION;
@@ -1683,6 +1684,29 @@ async function waitForCondition(task, targetId, body) {
   }
 }
 
+async function bringHandoffWindowToFront(targetId, tabTitle) {
+  const windowTimeoutMs = Math.min(CDP_COMMAND_TIMEOUT, 2000);
+  try {
+    const windowInfo = await sendCDP('Browser.getWindowForTarget', { targetId }, null, windowTimeoutMs);
+    if (windowInfo?.bounds?.windowState === 'minimized' && Number.isInteger(windowInfo.windowId)) {
+      await sendCDP('Browser.setWindowBounds', {
+        windowId: windowInfo.windowId,
+        bounds: { windowState: 'normal' },
+      }, null, windowTimeoutMs);
+    }
+  } catch {}
+  try {
+    const result = await focusBrowserWindow({
+      browserId: connectedBrowser?.id || CONFIGURED_BROWSER,
+      cdpPort: chromePort,
+      tabTitle,
+    });
+    return typeof result?.focused === 'boolean' ? result.focused : null;
+  } catch {
+    return false;
+  }
+}
+
 async function taskHandoff(task, body) {
   return withTaskMutex(task, async () => {
     requireActive(task);
@@ -1692,7 +1716,8 @@ async function taskHandoff(task, body) {
     cancelTaskWaits(task, 'handoff');
     await waitForTaskIdle(task);
     try {
-      if (!await targetInfo(body.targetId)) {
+      const info = await targetInfo(body.targetId);
+      if (!info) {
         removeOwnedTab(body.targetId);
         throw new ApiError(404, 'TARGET_NOT_FOUND', 'Target was not found.');
       }
@@ -1708,7 +1733,9 @@ async function taskHandoff(task, body) {
         }
         throw error;
       }
-      return { taskId: task.id, state: task.state, targetId: body.targetId };
+      const tabTitle = info.title || tabOwners.get(body.targetId)?.title || '';
+      const windowFocused = await bringHandoffWindowToFront(body.targetId, tabTitle);
+      return { taskId: task.id, state: task.state, targetId: body.targetId, windowFocused };
     } finally {
       task.transitioning = null;
     }

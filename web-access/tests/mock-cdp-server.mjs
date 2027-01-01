@@ -131,7 +131,9 @@ export async function startMockCdpServer(browserId, options = {}) {
   let popupSequence = 0;
   let totalConnections = 0;
   let activeTargetId = null;
+  let windowState = options.windowState || 'normal';
   const commandDelays = options.commandDelays || {};
+  const commandErrors = options.commandErrors || {};
 
   if (options.includeUserTarget !== false) {
     const targetId = `${browserId}-user-target`;
@@ -448,6 +450,11 @@ export async function startMockCdpServer(browserId, options = {}) {
       case 'Target.activateTarget':
         activeTargetId = params.targetId;
         return {};
+      case 'Browser.getWindowForTarget':
+        return { windowId: 1, bounds: { left: 0, top: 0, width: 1280, height: 720, windowState } };
+      case 'Browser.setWindowBounds':
+        if (typeof params.bounds?.windowState === 'string') windowState = params.bounds.windowState;
+        return {};
       case 'Target.closeTarget': {
         const targetId = params.targetId;
         removeTarget(targetId, true);
@@ -651,10 +658,14 @@ export async function startMockCdpServer(browserId, options = {}) {
     socket.on('data', (chunk) => {
       readFrames(state, chunk, (text) => {
         const message = JSON.parse(text);
-        const result = resultFor(message);
+        const errorMessage = commandErrors[message.method];
+        const response = errorMessage
+          ? (commands.push({ method: message.method, params: message.params || {}, sessionId: message.sessionId || null }),
+            { id: message.id, error: { code: -32000, message: String(errorMessage) } })
+          : { id: message.id, result: resultFor(message) };
         const delayMs = Number(commandDelays[message.method] || 0);
-        if (delayMs > 0) setTimeout(() => send(socket, { id: message.id, result }), delayMs);
-        else send(socket, { id: message.id, result });
+        if (delayMs > 0) setTimeout(() => send(socket, response), delayMs);
+        else send(socket, response);
       });
     });
     socket.on('close', () => sockets.delete(socket));
@@ -698,6 +709,8 @@ export async function startMockCdpServer(browserId, options = {}) {
     documents,
     commands,
     get activeTargetId() { return activeTargetId; },
+    get windowState() { return windowState; },
+    setWindowState(nextState) { windowState = nextState; },
     sessionForTarget(targetId) {
       return [...sessions].find(([, attachedTargetId]) => attachedTargetId === targetId)?.[0] || null;
     },

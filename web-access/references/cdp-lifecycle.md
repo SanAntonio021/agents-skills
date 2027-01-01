@@ -87,8 +87,8 @@ handoff 状态先按用户接管流程恢复，不能用 complete 绕开屏障�
 
 可见验证码（含图形、滑块、邮箱和短信）及明确人机挑战一律保留原页面交给用户，禁止自动解答或绕过。普通登录自动尝试后仍失败、动态口令、刷脸、系统安全弹窗或账号歧义也按下列步骤交接。纯限流或拒绝时停查该站，脚本过渡页有界等待后复查。
 
-1. 调用 [handoff](cdp-protocol.md#post-v2taskstaskidhandoff)，指定准确 `targetId`。Proxy 阻止新操作、取消 wait、等待在途操作结束，再激活该 tab。
-2. 告知用户需要完成的实际动作。handoff 期间不读取、截图或修改页面。
+1. 调用 [handoff](cdp-protocol.md#post-v2taskstaskidhandoff)，指定准确 `targetId`。Proxy 阻止新操作、取消 wait、等待在途操作结束，激活该 tab，并在最小化时恢复窗口、尽量把目标浏览器窗口提到前台。
+2. 告知用户需要完成的实际动作；若响应返回 `windowFocused: false`，一并提醒用户手动切换到浏览器窗口。handoff 期间不读取、截图或修改页面。
 3. 用户完成后调用 [resume](cdp-protocol.md#post-v2taskstaskidresume)，重新 snapshot，验证目标内容是否可用。
 
 “需要登录时停下”按上述等待流程执行，不主动结束业务或清理页面；明确禁止登录、用户取消、宿主审批拒绝或站点拒绝时遵守限制。激活结果不明先查 task 是否已为 `handoff`，不能声称页面已到前台。显式 `managed` 模式不会把登录态转到日常 Edge，按原模式和用户要求处理，不自动切换。

@@ -13,6 +13,7 @@ import * as downloads from '../scripts/download-page.mjs';
 import * as frames from '../scripts/page-frames.mjs';
 import * as version from '../scripts/broker-version.mjs';
 import * as federated from '../scripts/federated-access.mjs';
+import * as windowFocus from '../scripts/window-focus.mjs';
 
 // Run: node --experimental-vm-modules --test --test-concurrency=1 tests/browser-access.test.mjs
 // Real production functions and the complete production HTTP router execute.
@@ -23,7 +24,8 @@ import * as federated from '../scripts/federated-access.mjs';
 process.env.WEB_ACCESS_TEST_MODE = '1';
 const scriptUrl = new URL('../scripts/cdp-proxy.mjs', import.meta.url);
 const protectedUrls = [scriptUrl, new URL('../scripts/browser-access.mjs', import.meta.url),
-  new URL('../scripts/login-credentials.mjs', import.meta.url)];
+  new URL('../scripts/login-credentials.mjs', import.meta.url),
+  new URL('../scripts/window-focus.mjs', import.meta.url)];
 const originals = await Promise.all(protectedUrls.map(url => readFile(url)));
 const fingerprint = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const records = [];
@@ -251,6 +253,10 @@ async function productionProxy() {
   const proxyLogs = [];
   const fetchDecisions = [];
   const pausedRequests = [];
+  const focusWindowCalls = [];
+  let focusWindowHandler = async () => ({ attempted: false, focused: null, reason: 'test_mode' });
+  let mockWindowState = 'normal';
+  let failActivateTarget = false;
   let sequence = 0;
   let server;
   let context;
@@ -306,8 +312,16 @@ async function productionProxy() {
             }
             case 'Target.getTargetInfo': {
               const page = pages.get(p.targetId);
-              result = { targetInfo: { targetId: p.targetId, type: 'page', url: page?.location?.href || 'about:blank' } }; break;
+              result = { targetInfo: { targetId: p.targetId, type: 'page', title: page?.document?.title || '', url: page?.location?.href || 'about:blank' } }; break;
             }
+            case 'Target.activateTarget':
+              if (failActivateTarget) throw new Error('synthetic activate failure');
+              break;
+            case 'Browser.getWindowForTarget':
+              result = { windowId: 1, bounds: { left: 0, top: 0, width: 1280, height: 720, windowState: mockWindowState } }; break;
+            case 'Browser.setWindowBounds':
+              if (typeof p.bounds?.windowState === 'string') mockWindowState = p.bounds.windowState;
+              break;
             case 'Fetch.continueRequest': case 'Fetch.failRequest':
               fetchDecisions.push({ requestId: p.requestId, decision: message.method === 'Fetch.continueRequest' ? 'continue' : 'fail' });
               break;
@@ -363,6 +377,12 @@ async function productionProxy() {
     ['./login-credentials.mjs', { readLoginCredential: readLoginCredentialStub,
       credentialStoreInfo: () => ({ store: 'synthetic-double', key: 'origin+account' }) }],
     ['./download-page.mjs', downloads], ['./page-frames.mjs', frames], ['./broker-version.mjs', version],
+    ['./window-focus.mjs', {
+      focusBrowserWindow: async (args) => {
+        focusWindowCalls.push(args);
+        return focusWindowHandler(args);
+      },
+    }],
     ['./runtime-config.mjs', { getProxyPort: () => port, readConfig: () => ({ WEB_ACCESS_BROWSER: 'edge' }),
       RuntimeConfigError: class RuntimeConfigError extends Error {} }],
     ['./browser-discovery.mjs', { selectBrowser: async () => ({ kind: 'ok', source: 'isolated-test',
@@ -398,7 +418,11 @@ async function productionProxy() {
     pages.set(opened.body.targetId, f);
     return { taskId: created.body.taskId, token, targetId: opened.body.targetId, fixture: f };
   }
-  return { post, ownedPage, commands, proxyLogs, fetchDecisions, pausedRequests,
+  return { post, ownedPage, commands, proxyLogs, fetchDecisions, pausedRequests, focusWindowCalls,
+    setFocusWindowHandler: (fn) => { focusWindowHandler = fn; },
+    setMockWindowState: (state) => { mockWindowState = state; },
+    getMockWindowState: () => mockWindowState,
+    setFailActivateTarget: (value) => { failActivateTarget = Boolean(value); },
     // Record that this tab visited `url` before the page under test.
     visit: (owner, url) => emitEvent({ method: 'Target.targetInfoChanged',
       params: { targetInfo: { targetId: owner.targetId, type: 'page', url, title: '' } } }),
@@ -1242,6 +1266,86 @@ test('production handler: CARSI terms-of-use page and SP evidence', async t => {
       } finally { await proxy.release(owner); }
     });
     assert.equal(CANARIES.some(value => proxy.proxyLogs.join('\n').includes(value)), false);
+  } finally { await proxy.close(); }
+});
+
+test('window-focus helpers and handoff window raising are safe and best-effort', async t => {
+  await t.test('window-focus helpers map browsers, sanitize untrusted titles, and stay inert in test mode', async () => {
+    assert.equal(windowFocus.browserProcessName('edge'), 'msedge');
+    assert.equal(windowFocus.browserProcessName('chrome'), 'chrome');
+    assert.equal(windowFocus.browserProcessName('chrome-canary'), 'chrome');
+    assert.equal(windowFocus.browserProcessName('chromium'), 'chromium');
+    assert.equal(windowFocus.browserProcessName('unknown'), null);
+    assert.equal(
+      windowFocus.sanitizeTabTitle('  Optica\u200b\t\n$(calc)\r\n"Test"  '),
+      'Optica $(calc) "Test"',
+    );
+    const inTestMode = await windowFocus.focusBrowserWindow({
+      browserId: 'edge', cdpPort: 14151, tabTitle: 'Any Page',
+    });
+    assert.equal(inTestMode.attempted, false);
+    assert.equal(inTestMode.focused, null);
+  });
+
+  const proxy = await productionProxy();
+  try {
+    await t.test('handoff restores minimized window and forwards windowFocused after Target.activateTarget', async () => {
+      proxy.setMockWindowState('minimized');
+      proxy.focusWindowCalls.length = 0;
+      proxy.commands.length = 0;
+      proxy.setFocusWindowHandler(async () => ({ attempted: true, focused: true, reason: 'focused' }));
+      const owner = await proxy.ownedPage(fixture({ login: false, title: 'Publisher Verification Page' }));
+      try {
+        const res = await proxy.post(`/v2/tasks/${owner.taskId}/handoff`, { targetId: owner.targetId }, owner.token);
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        assert.equal(res.body.state, 'handoff');
+        assert.equal(res.body.windowFocused, true);
+        assert.equal(proxy.getMockWindowState(), 'normal');
+        assert.equal(proxy.focusWindowCalls.length, 1);
+        assert.equal(proxy.focusWindowCalls[0].browserId, 'edge');
+        assert.equal(proxy.focusWindowCalls[0].cdpPort, 9);
+        assert.equal(proxy.focusWindowCalls[0].tabTitle, 'Publisher Verification Page');
+        const activateIdx = proxy.commands.indexOf('Target.activateTarget');
+        const getWinIdx = proxy.commands.indexOf('Browser.getWindowForTarget');
+        const setBoundsIdx = proxy.commands.indexOf('Browser.setWindowBounds');
+        assert.ok(activateIdx >= 0 && getWinIdx > activateIdx && setBoundsIdx > getWinIdx);
+      } finally {
+        await proxy.post(`/v2/tasks/${owner.taskId}/resume`, {}, owner.token);
+        await proxy.release(owner);
+      }
+    });
+
+    await t.test('handoff keeps 200 and handoff state when OS window focus throws', async () => {
+      proxy.setMockWindowState('normal');
+      proxy.focusWindowCalls.length = 0;
+      proxy.setFocusWindowHandler(async () => { throw new Error('synthetic os focus error'); });
+      const owner = await proxy.ownedPage(fixture({ login: false, title: 'Verification' }));
+      try {
+        const res = await proxy.post(`/v2/tasks/${owner.taskId}/handoff`, { targetId: owner.targetId }, owner.token);
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        assert.equal(res.body.state, 'handoff');
+        assert.equal(res.body.windowFocused, false);
+        assert.equal(proxy.focusWindowCalls.length, 1);
+      } finally {
+        await proxy.post(`/v2/tasks/${owner.taskId}/resume`, {}, owner.token);
+        await proxy.release(owner);
+      }
+    });
+
+    await t.test('handoff does not call window focus when Target.activateTarget fails', async () => {
+      proxy.focusWindowCalls.length = 0;
+      proxy.setFailActivateTarget(true);
+      proxy.setFocusWindowHandler(async () => ({ attempted: true, focused: true, reason: 'focused' }));
+      const owner = await proxy.ownedPage(fixture({ login: false, title: 'Failure Case' }));
+      try {
+        const res = await proxy.post(`/v2/tasks/${owner.taskId}/handoff`, { targetId: owner.targetId }, owner.token);
+        assert.notEqual(res.status, 200);
+        assert.equal(proxy.focusWindowCalls.length, 0);
+      } finally {
+        proxy.setFailActivateTarget(false);
+        await proxy.release(owner);
+      }
+    });
   } finally { await proxy.close(); }
 });
 

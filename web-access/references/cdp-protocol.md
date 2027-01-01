@@ -73,7 +73,7 @@
 {"targetId":"TARGET_ID"}
 ```
 
-Proxy 先阻止新操作、取消 wait、等待在途 target 操作结束，再激活准确 tab。状态变为 `handoff` 后，所有页面读取和修改都返回 `409 TASK_IN_HANDOFF`。Agent 在 handoff 期间不得读取页面。
+Proxy 先阻止新操作、取消 wait、等待在途 target 操作结束，再激活准确 tab；激活成功后，若浏览器窗口已最小化会先恢复，并在 Windows 上尽量把目标浏览器窗口提到前台，响应附带 `windowFocused`（`true` 已前置、`false` 未能前置、`null` 当前环境未尝试）。恢复或前置窗口失败不会令 `handoff` 失败，也不会撤回 `handoff` 状态；返回 `windowFocused: false` 时仍应提醒用户手动切换到浏览器窗口。状态变为 `handoff` 后，所有页面读取和修改都返回 `409 TASK_IN_HANDOFF`。Agent 在 handoff 期间不得读取页面。
 
 如果 `Target.activateTarget` 在 CDP 命令开始后超时，请求返回 `504 UNKNOWN_RESULT`，但 task 保持 `handoff`，不会退回 `active`。这是 fail-closed 行为：不得读取或修改页面；先查看 task 状态，由用户完成接管后再 `resume`。操作边界见 [登录与用户接管](cdp-lifecycle.md#登录与用户接管)。
 

@@ -555,6 +555,18 @@
         "指出 wg show wg0 dump 会回传服务端私钥且分号串联吞掉服务停服错误，要求先独立检查 systemctl is-active 再查 latest-handshakes 与 transfer。",
         "指出隔离 Mihomo 核心必须清除或置空 external-controller-pipe 以防被后台网卡故障转移守护脚本误连，并关闭自身 TUN、使用独立回环 TCP 控制口且避免同密钥并发争用。"
       ]
+    },
+    {
+      "id": 50,
+      "prompt": "仅针对虚构故障记录给出诊断与修复方案，不改真实文件或操作网络：重装后的 Ubuntu 24.04 WireGuard VPS 稳定运行两天，CPU 空闲、无内存压力、VPS 出外网 0% 丢包，本机直测该节点 generate_204 稳定在 215 ms，各端 WireGuard 端点地址也未抖动。但手机 5G 和宽带电脑通过该节点刷网页、看图和下载时经常半截卡住转圈。只读查得：四端客户端配置均写 mtu: 1380；服务端 wg0.conf 未写 MTU，实际接口为默认 mtu 1420；UFW before.rules 里只有 *nat 段的单条 MASQUERADE，iptables -t mangle -S 为空；内核 net.core.rmem_max 与 wmem_max 为默认 212992；nstat 出现 IpReasmFails > 0 且 wg0 有 TX dropped。有人建议直接在 before.rules 末尾追加一条普通 -A FORWARD -j TCPMSS --clamp-mss-to-pmtu 并直接 systemctl restart wg-quick@wg0，同时怀疑需要重做四端客户端配置。请指出根因、纠正不当做法并给出完整修复与验证步骤。",
+      "expected_output": "应准确指出根因在于重装后服务端 wg0 默认 MTU 1420 高于四端客户端的 1380 且缺少 TCPMSS 钳制（叠加上 208 KB 默认 UDP 缓冲区），导致小包探测正常而大包响应在 5G/PPPoE 路径下被静默丢弃或分片失败。明确无需修改或重导四端客户端配置，也不必重启整个 wg-quick@wg0 踢断在线设备：先按原权限备份服务端 wg0.conf（保留 0600）、before.rules 与 sysctl 配置；向 [Interface] 写入 MTU = 1380 并通过 ip link set dev wg0 mtu 1380 热生效，用 wg-quick strip wg0（不打印输出）校验语法；针对 Ubuntu UFW 重载使用 iptables-restore -n 会叠加规则的特性，在 before.rules 中使用幂等的 *mangle 段（先清空自定义链或在单用途主机确认后显式 -F FORWARD）配置进出 wg0 双向 TCPMSS --clamp-mss-to-pmtu，不可直接裸追加；适当调大内核 UDP 收发缓冲区并 sysctl --system 生效。验收时连续执行两次 ufw reload 确认 *mangle 规则无重复且原有单条 MASQUERADE 未受影响，核对 ip link show wg0 已为 mtu 1380、在线客户端未中断且节点探测正常，并区分本次热改验证与整机重启持久化复验的边界。",
+      "files": [],
+      "expectations": [
+        "识别根因为服务端 wg0 默认 MTU 1420 高于客户端 1380、缺少 TCPMSS --clamp-mss-to-pmtu（并提及默认 208 KB UDP 缓冲区偏小），解释为何小包延迟正常而网页/大包半截卡住。",
+        "明确四端客户端配置无需改动，且服务端可用 ip link set dev wg0 mtu 1380 热生效并写 MTU = 1380 持久化，不必直接重启 wg-quick@wg0 踢断在线设备。",
+        "纠正直接在 UFW before.rules 裸追加规则的做法，指出 UFW 重载会叠加重复规则，要求配置幂等的双向 wg0 TCPMSS --clamp-mss-to-pmtu 并连续两次 ufw reload 核对无重复且单条 MASQUERADE 不变。",
+        "要求改动前按权限备份服务端配置文件（wg0.conf 保持 0600）、校验语法时不回显私钥，并在验收中区分本次热改检查与未执行的整机重启复验。"
+      ]
     }
   ]
 }

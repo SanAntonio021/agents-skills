@@ -332,7 +332,7 @@ class BrowserClient:
     def snapshot(self, target_id: str) -> dict[str, Any]:
         return self._request(
             "GET",
-            f"/v2/tabs/{target_id}/snapshot?mode=interactive&maxNodes=500&refresh=true",
+            f"/v2/tabs/{target_id}/snapshot?mode=interactive&depth=40&maxNodes=500&refresh=true",
         )
 
     def action(
@@ -376,7 +376,7 @@ class BrowserClient:
     def access(self, target_id: str, *, allow_autofill: bool = True) -> dict[str, Any]:
         # maxSteps lets the Broker walk the whole institutional chain
         # (SP -> discovery -> IdP consent -> password page -> SP) in one call.
-        body = {"allowAutofill": allow_autofill, "maxSteps": 4 if allow_autofill else 1}
+        body = {"allowAutofill": allow_autofill, "maxSteps": 6 if allow_autofill else 1}
         return self._request("POST", f"/v2/tabs/{target_id}/access", body, timeout=120)
 
     def download(

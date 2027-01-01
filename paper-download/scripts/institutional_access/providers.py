@@ -178,7 +178,11 @@ def safe_url(value: str) -> str:
 
 def page_state_expression() -> str:
     return r"""(() => {
-      const visible = e => !!e && e.getClientRects().length > 0;
+      const visible = e => {
+        const style = getComputedStyle(e);
+        return style.visibility === 'visible' && style.opacity !== '0' &&
+          [...e.getClientRects()].some(r => r.width > 0 && r.height > 0);
+      };
       const absolute = value => {
         try {
           const url = new URL(value, location.href);
@@ -212,12 +216,21 @@ def page_state_expression() -> str:
         meta,
         links,
         embeds,
+        pending: /\/checkjs\.cfm$/i.test(location.pathname) ||
+          /^(?:please wait|checking your browser)\b/i.test((document.title || '').trim()) ||
+          (text.length < 1000 && /^\s*please wait\b/i.test(text)),
+        blocked: /^\s*(?:429\b|too many requests|rate limit exceeded)/im.test(document.title + '\n' + text.slice(0, 160))
+          ? 'rate_limited' : /^\s*(?:403\b|forbidden|access denied)/im.test(document.title + '\n' + text.slice(0, 160))
+            ? 'access_denied' : null,
         challenge:
-          /captcha|verify you are human|complete the security check|验证码/i.test(
-            document.title + '\n' + text.slice(0, 12000)
+          /(?:verify(?:ing)? (?:that )?you are (?:a )?human|complete the security check|our systems have detected unusual traffic|请完成.{0,8}人机验证)/i.test(
+            document.title + '\n' + text.slice(0, 1200)
           ) ||
-          [...document.querySelectorAll('iframe')].some(
-            e => visible(e) && /captcha|challenges\.cloudflare/i.test(e.src)
+          [...document.querySelectorAll('input, iframe, img, .geetest_panel, .cf-turnstile, .g-recaptcha, .h-captcha')].some(
+            e => visible(e) && !/size=invisible/i.test(e.src || '') &&
+              (e.matches('.geetest_panel, .cf-turnstile, .g-recaptcha, .h-captcha') ||
+               /captcha|challenges\.cloudflare\.com|验证码|滑块|verification code/i.test(
+                 [e.src, e.id, e.name, e.placeholder, e.alt, e.getAttribute('aria-label')].join(' ')))
           ),
         accessSignals: [
           /access provided by/i.test(text),

@@ -6,12 +6,13 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from institutional_access.browser import BrowserError
 from institutional_access.cli import (
     main,
     observe_and_continue,
+    wait_for_page_signal,
     reconcile_created_tab,
     session_summary,
     continue_browser_access,
@@ -30,6 +31,11 @@ class _FakeClient:
         self._state = state or {}
         self.handoff_calls = []
         self.page_reads = 0
+        self.navigations = []
+
+    def navigate(self, target_id, url):
+        self.navigations.append(url)
+        self._url = url
 
     def task(self):
         return {"state": self._task}
@@ -52,7 +58,7 @@ class _FakeClient:
     def access(self, _target_id, *, allow_autofill=True):
         self.page_reads += 1
         if self._state.get("challenge"):
-            return {"state": "challenge", "failureCode": "challenge", "handoffRequired": False, "interactionRequired": True}
+            return {"state": "challenge", "failureCode": "challenge", "handoffRequired": True, "interactionRequired": False}
         if self._state.get("personal_attribute_consent"):
             return {"state": "attribute_consent_required", "failureCode": "attribute_consent_required",
                     "handoffRequired": True, "reason": "personal_attributes", "blockedCategories": ["email"]}
@@ -194,10 +200,11 @@ class CliStateTests(unittest.TestCase):
                 Path(root) / "paper.pdf",
                 after_user_login=True,
             )
+            self.assertEqual(client.navigations, [session["requestedArticle"]])
             self.assertEqual(result["stage"], "access_unavailable")
             self.assertFalse((Path(root) / "paper.pdf").exists())
 
-    def test_publisher_challenge_delegates_without_user_handoff(self):
+    def test_publisher_challenge_before_download_hands_off(self):
         with tempfile.TemporaryDirectory() as root:
             store = FileSessionStore(Path(root))
             session = self.session()
@@ -220,6 +227,7 @@ class CliStateTests(unittest.TestCase):
                 "openAccessSignals": [],
             }
             client = _FakeClient(url=session["requestedArticle"], state=state)
+            client.snapshot = Mock(side_effect=AssertionError("must not try a PDF before verification"))
             result = observe_and_continue(
                 store,
                 session,
@@ -229,6 +237,71 @@ class CliStateTests(unittest.TestCase):
                 after_user_login=False,
             )
             self.assertEqual(result["stage"], "publisher_verification")
+            self.assertEqual(result["failure_code"], "challenge")
+            self.assertEqual(client.handoff_calls, ["target"])
+            self.assertIn("人机验证", result["instruction"])
+            self.assertNotIn("短信", result["instruction"])
+            self.assertTrue(result["user_action_required"])
+
+    def test_access_returns_to_article_once_and_downloads(self):
+        for submitted in (False, True):
+            with self.subTest(submitted=submitted), tempfile.TemporaryDirectory() as root:
+                session = self.session()
+                client = _FakeClient(url="https://idp.example.edu/login",
+                                     state={"accessSignals": [True], "meta": {"citation_doi": session["doi"]}})
+
+                def access(*args, **kwargs):
+                    if submitted:
+                        client._url = session["requestedArticle"]
+                        return {"state": "auth_required", "steps": [{"state": "attribute_consent_submitted"}]}
+                    return {"state": "ready"}
+
+                client.access = Mock(side_effect=access)
+                with patch("institutional_access.cli.try_download",
+                           return_value={"stage": "downloaded_identity_verified"}) as download:
+                    result = observe_and_continue(FileSessionStore(Path(root)), session, client, IEEE,
+                                                  Path(root) / "out.pdf", after_user_login=False)
+                self.assertEqual(result["stage"], "downloaded_identity_verified")
+                self.assertEqual(client.navigations, [] if submitted else [session["requestedArticle"]])
+                client.access.assert_called_once()
+                download.assert_called_once()
+
+    def test_not_pdf_with_login_or_denial_rechecks_once(self):
+        for signal in ("loginSignals", "denialSignals", "accessSignals"):
+            with self.subTest(signal=signal), tempfile.TemporaryDirectory() as root:
+                session = self.session()
+                client = _FakeClient(url=session["requestedArticle"],
+                                     state={signal: [True], "meta": {"citation_doi": session["doi"]}})
+                client.access = Mock(return_value={"state": "ready"})
+                with patch("institutional_access.cli.try_download",
+                           return_value={"stage": "pdf_download_failed", "failure_code": "not_pdf"}) as download:
+                    result = observe_and_continue(FileSessionStore(Path(root)), session, client, IEEE,
+                                                  Path(root) / "out.pdf", after_user_login=False)
+                if signal == "accessSignals":
+                    client.access.assert_not_called()
+                    self.assertEqual(result["stage"], "pdf_download_failed")
+                else:
+                    client.access.assert_called_once()
+                    self.assertEqual(download.call_count, 2)
+                    self.assertEqual(result["stage"], "user_login_required")
+
+    def test_pending_ignores_early_metadata_and_stops_at_deadline(self):
+        for pending in ({"path": "/checkjs.cfm"}, {"title": "Please wait..."}):
+            with self.subTest(pending=pending), patch("institutional_access.cli.time.sleep") as sleep, patch(
+                "institutional_access.cli.time.monotonic", side_effect=[0, 1, 31]
+            ):
+                client = _FakeClient(state={**pending, "meta": {"citation_doi": self.session()["doi"]}})
+                self.assertTrue(wait_for_page_signal(client, "target", IEEE)["pending"])
+                sleep.assert_called_once()
+
+    def test_rate_limit_is_not_user_verification(self):
+        with tempfile.TemporaryDirectory() as root:
+            session = self.session()
+            client = _FakeClient(url=session["requestedArticle"], state={"blocked": "rate_limited"})
+            result = observe_and_continue(FileSessionStore(Path(root)), session, client, IEEE,
+                                          Path(root) / "out.pdf", after_user_login=False)
+            self.assertFalse(result["user_action_required"])
+            self.assertEqual(result["failure_code"], "rate_limited")
             self.assertEqual(client.handoff_calls, [])
 
     def test_same_host_login_still_requires_access_readback(self):

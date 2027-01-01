@@ -112,15 +112,15 @@ The Broker owns routine saved-account autofill and authorized login submission.
 When the browser only offers its native account picker, the Broker falls back to
 the user's own OS credential store entry (web-access `login-credential.ps1`);
 `credentialStatus: not_configured` means the user must enrol once, not that the
-institution lacks a subscription. The client sends `maxSteps: 4`, so the Broker
+institution lacks a subscription. The client sends `maxSteps: 6`, so the Broker
 walks SAML/Shibboleth attribute-release consent and the password page in one
-call. Consent for affiliation, organisation or pseudonymous identifiers to a
-listed publisher is given in the background; `attribute_consent_required`
-(personal attributes, unlisted service, unparsable list) becomes a handoff
-with a consent-specific instruction.
-`web-access` handles graphical/slider challenges through page actions and email
-codes through an authorized mail tool; availability and success must be checked,
-not promised. `interactionRequired` does not by itself require user handoff.
+call. Follow the web-access federated login guide for consent decisions,
+institutional entry and school selection. Python does not click login links or
+select schools. After successful authentication, check the article once more.
+On resume, reload a stale unauthorized article before looking for a PDF.
+Hand visible verification controls, sliders and human challenges to the user
+at `publisher_verification`. Never solve or bypass them. Stop on denial or
+rate limits. Wait at most 30 seconds for a script transition.
 After the permitted automatic login attempt, unresolved ordinary institutional
 login also requires preserving and handing off the real login page, even when
 `handoffRequired` is false. Do not complete or clear the session while waiting.

@@ -272,12 +272,20 @@ def wait_for_page_signal(
     latest: dict[str, Any] = {}
     while time.monotonic() < deadline:
         latest = page_state(client, target_id)
+        if latest.get("challenge") or latest.get("blocked"):
+            return latest
+        if latest.get("pending") or re.search(r"/checkjs\.cfm$", latest.get("path", ""), re.I) or re.match(
+            r"\s*please wait\b", latest.get("title", ""), re.I
+        ):
+            latest["pending"] = True
+            login_signal_since = None
+            time.sleep(0.5)
+            continue
         if (
             metadata_doi(latest)
             or candidate_pdf_urls(provider, latest)
             or any(latest.get("accessSignals") or [])
             or any(latest.get("openAccessSignals") or [])
-            or latest.get("challenge")
         ):
             return latest
         if any(latest.get("loginSignals") or []) or any(latest.get("denialSignals") or []):
@@ -296,13 +304,33 @@ def continue_browser_access(store: Any, session: dict[str, Any], client: Browser
                             *, allow_autofill: bool) -> dict[str, Any] | None:
     """Delegate authentication and challenge decisions to web-access."""
     access = client.access(session["targetId"], allow_autofill=allow_autofill)
-    if access.get("state") == "ready":
+    state = access.get("state")
+    if state in {"access_denied", "rate_limited", "page_pending"}:
+        return save_stage(store, session, "access_unavailable", reason=state,
+                          failure_code=access.get("failureCode") or state,
+                          browserInteraction=False, userHandoffRequired=False)
+    submitted = any(step.get("state") in {"login_submitted", "attribute_consent_submitted"}
+                    for step in access.get("steps") or [])
+    if state == "ready" or (
+        submitted and not access.get("handoffRequired")
+        and state in {"auth_required", "login_submitted", "attribute_consent_submitted"}
+        and urlsplit(client.tab(session["targetId"]).get("url", "")).hostname
+        == urlsplit(session["requestedArticle"]).hostname
+    ):
+        session.update(browserInteraction=False, userHandoffRequired=False)
+        for key in ("failure_code", "reason", "instruction", "browser_interaction"):
+            session.pop(key, None)
         return None
+    verification = state in {"verification_required", "challenge"}
     session["browserInteraction"] = not bool(access.get("handoffRequired"))
     session["userHandoffRequired"] = bool(access.get("handoffRequired"))
-    session["failure_code"] = access.get("failureCode")
+    session["failure_code"] = access.get("failureCode") or state
     if access.get("handoffRequired"):
-        if access.get("state") == "attribute_consent_required":
+        if verification:
+            return set_handoff(store, session, client, stage="publisher_verification",
+                               reason=str(access.get("reason") or state),
+                               instruction="请完成当前页面的人机验证，随后继续原任务。")
+        if state == "attribute_consent_required":
             # Personal attributes, an unlisted service or an unparsable list:
             # releasing them is the user's own decision.
             instruction = "学校身份平台要求向该服务提供所列信息，需要你在当前页面确认是否同意，随后继续原任务。"
@@ -312,9 +340,9 @@ def continue_browser_access(store: Any, session: dict[str, Any], client: Browser
                            reason=str(access.get("reason") or "strong authentication required"),
                            instruction=instruction)
     return save_stage(store, session,
-                      "publisher_verification" if access.get("state") in {"verification_required", "challenge"} else "user_login_required",
+                      "publisher_verification" if verification else "user_login_required",
                       reason=str(access.get("reason") or access.get("state") or "browser interaction required"),
-                      failure_code=access.get("failureCode") or "auth_required",
+                      failure_code=session["failure_code"] or "auth_required",
                       browser_interaction=access)
 
 
@@ -503,6 +531,8 @@ def try_download(
             )
         except BrowserError as error:
             last_failure = error.code
+            if last_failure in {"access_denied", "rate_limited", "challenge"}:
+                break
             continue
         except (OperationError, ValueError):
             last_failure = "pdf_validation_failed"
@@ -542,75 +572,81 @@ def observe_and_continue(
         for key in ("failure_code", "reason", "instruction", "activation_unknown", "browser_interaction"):
             session.pop(key, None)
         store.write(session["sessionId"], session)
-    tab = client.tab(session["targetId"])
-    tab_url = str(tab.get("url") or "")
-    parsed = urlsplit(tab_url)
-    if parsed.scheme == "about":
-        client.navigate(session["targetId"], session["requestedArticle"])
-        client.wait_load(session["targetId"], timeout_ms=15000)
-        tab = client.tab(session["targetId"])
-        tab_url = str(tab.get("url") or "")
-        parsed = urlsplit(tab_url)
-    if parsed.hostname != provider.host:
+    target = session["targetId"]
+    article = session["requestedArticle"]
+    for attempt in range(2):
+        url = str(client.tab(target).get("url") or "")
+        parsed = urlsplit(url)
+        try:
+            on_article = provider.normalize_article_url(url).rstrip("/") == article.rstrip("/")
+        except ValueError:
+            on_article = False
+        if parsed.scheme == "about" or (attempt and not on_article):
+            client.navigate(target, article)
+        elif after_user_login and not attempt and on_article:
+            # The institution may have signed in in another tab. Preserve a live challenge.
+            current = page_state(client, target)
+            if not (current.get("challenge") or current.get("blocked") or current.get("pending")
+                    or any(current.get("accessSignals") or []) or any(current.get("openAccessSignals") or [])):
+                client.navigate(target, article)
+        client.wait_load(target, timeout_ms=15000)
+        current_url = urlsplit(client.tab(target).get("url") or "")
+        if current_url.scheme == "https" and current_url.hostname == provider.host:
+            data = wait_for_page_signal(client, target, provider)
+            if data.get("challenge"):
+                if attempt:
+                    session.update(userHandoffRequired=True, browserInteraction=False, failure_code="challenge")
+                    return set_handoff(store, session, client, stage="publisher_verification",
+                                       reason="challenge", instruction="请完成当前页面的人机验证，随后继续原任务。")
+            elif data.get("blocked") or data.get("pending"):
+                code = data.get("blocked") or "page_pending"
+                return save_stage(store, session, "access_unavailable", reason=code, failure_code=code)
+            else:
+                result = download_article(store, session, client, provider, data, output,
+                                          after_user_login=after_user_login or bool(attempt))
+                if result is not None:
+                    return result
+        if attempt:
+            break
         result = continue_browser_access(store, session, client, allow_autofill=allow_autofill)
         if result is not None:
             return result
-        return save_stage(store, session, "user_login_required",
-                          reason="web-access must continue the institutional redirect", failure_code="auth_required")
-    client.wait_load(session["targetId"], timeout_ms=15000)
-    state_data = wait_for_page_signal(client, session["targetId"], provider)
-    if any(state_data.get("accessSignals") or []):
-        session["accessEvidence"] = "institutional"
-    elif any(state_data.get("openAccessSignals") or []):
-        session["accessEvidence"] = "open"
-    if session.get("accessEvidence"):
-        store.write(session["sessionId"], session)
-    page_doi = metadata_doi(state_data)
+    return save_stage(store, session, "user_login_required", browserInteraction=True,
+                      reason="institutional sign-in requires web-access", failure_code="auth_required")
+
+
+def download_article(store: Any, session: dict[str, Any], client: BrowserClient, provider: Provider,
+                     data: dict[str, Any], output: Path, *, after_user_login: bool) -> dict[str, Any] | None:
+    """Return None only when web-access should inspect the login state."""
+    access = any(data.get("accessSignals") or [])
+    opened = any(data.get("openAccessSignals") or [])
+    login = any(data.get("loginSignals") or [])
+    denied = any(data.get("denialSignals") or [])
+    session.pop("accessEvidence", None)
+    if access or opened:
+        session["accessEvidence"] = "institutional" if access else "open"
+    page_doi = metadata_doi(data)
     if page_doi and page_doi != session["doi"]:
-        raise OperationError(
-            "identity_mismatch",
-            "publisher page DOI differs from the requested DOI",
-        )
-    if page_doi == session["doi"]:
-        session["pageDoi"] = page_doi
-        session["pageTitle"] = str(state_data.get("title") or "")
-        store.write(session["sessionId"], session)
-    downloaded = try_download(store, session, client, provider, state_data, output)
+        raise OperationError("identity_mismatch", "publisher page DOI differs from the requested DOI")
+    if page_doi:
+        session.update(pageDoi=page_doi, pageTitle=str(data.get("title") or ""))
+    store.write(session["sessionId"], session)
+    downloaded = try_download(store, session, client, provider, data, output)
     if downloaded is not None:
+        if downloaded.get("failure_code") == "not_pdf" and not access and (login or denied):
+            return None
         return downloaded
-    if state_data.get("challenge"):
-        return continue_browser_access(store, session, client, allow_autofill=allow_autofill) or save_stage(
-            store, session, "publisher_verification", reason="site challenge requires web-access page interaction", failure_code="challenge")
-    access = any(state_data.get("accessSignals") or [])
+    page = public_page_identity(data, session["doi"], provider)
     if access:
-        return save_stage(
-            store,
-            session,
-            "institutional_access",
-            reason="institution appears active but no usable PDF source was found",
-            page=public_page_identity(state_data, session["doi"], provider),
-        )
-    if any(state_data.get("openAccessSignals") or []):
-        return save_stage(
-            store,
-            session,
-            "pdf_source_not_found",
-            reason="open-access page was found but no usable PDF source was visible",
-            page=public_page_identity(state_data, session["doi"], provider),
-        )
-    if any(state_data.get("loginSignals") or []):
-        return continue_browser_access(store, session, client, allow_autofill=allow_autofill) or save_stage(
-            store, session, "user_login_required", reason="institutional sign-in requires web-access", failure_code="auth_required")
-    if after_user_login:
-        return save_stage(
-            store,
-            session,
-            "access_unavailable",
-            reason="publisher page is reachable but institutional PDF access is absent",
-            page=public_page_identity(state_data, session["doi"], provider),
-        )
-    return continue_browser_access(store, session, client, allow_autofill=allow_autofill) or save_stage(
-        store, session, "user_login_required", reason="publisher does not expose an authorized PDF", failure_code="auth_required")
+        return save_stage(store, session, "institutional_access",
+                          reason="institution appears active but no usable PDF source was found", page=page)
+    if opened:
+        return save_stage(store, session, "pdf_source_not_found",
+                          reason="open-access page was found but no usable PDF source was visible", page=page)
+    if after_user_login and not login:
+        return save_stage(store, session, "access_unavailable",
+                          reason="publisher page is reachable but institutional PDF access is absent", page=page)
+    return None
 
 
 def acquire(args: argparse.Namespace) -> dict[str, Any]:

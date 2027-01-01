@@ -1,6 +1,6 @@
 # 论文全文入口与出版社下载参考
 
-更新时间：2026-11-13。本文件集中维护检索渠道、机构访问与站点经验；目标版本、文件核验和完成条件以 [paper-download](../SKILL.md) 为准，通用联网与授权规则以 [web-access](../../web-access/SKILL.md) 为准。历史站点经验不代表本轮访问成功。
+更新时间：2027-01-01。本文件集中维护检索渠道、机构访问与站点经验；目标版本、文件核验和完成条件以 [paper-download](../SKILL.md) 为准，通用联网与授权规则以 [web-access](../../web-access/SKILL.md) 为准。历史站点经验不代表本轮访问成功。
 
 ## 全文入口发现
 
@@ -43,33 +43,33 @@ Windows 机构模块支持 IEEE Xplore 和 Optica Publishing Group，通过 `scr
 
 每个任务创建独立后台 tab，不改用户原有活动页；只把短生命周期 Broker task token 存入 Windows 凭据管理器，不复制 Profile，不读取或导出密码库、Cookie 或认证令牌。模块默认运行 `check-deps.mjs --browser edge --mode existing --json`，隔离任务传 `--mode managed`。创建任务前，确认 `ready:true`、浏览器为 Edge、`browserMode` 与所选模式一致，且控制探针通过。用户只要求处理已开论文页、但没有给出网站或页面标题时，先询问其中一项，再由 `web-access` 用窄条件筛选和核对页面；机构模块本身始终创建任务页，不自动认领。HTTP `/json/version` 404 不证明 CDP 不可用，WebSocket 和后台建 tab 的验证交给 `web-access`。
 
-推荐流程：
+通用浏览器已下载的 PDF 由 `zotero_archive.py` 归档，不对未完成会话强行执行 `finalize`。机构模块按以下流程执行。
 
 ```text
 文章页 -> acquire -> 当前 Edge 内新建后台任务页
     -> Broker /access 返回脱敏访问状态
     -> 已有登录可用：寻找官方 PDF
-    -> 机构属性释放同意页：只含身份类别/所属机构/匿名标识且服务方在名单内时 Broker 后台同意并只记住本服务
+    -> 学校信息发布页按 web-access 的联合登录规则核对来源、属性和表单
     -> 常规登录：Broker 复用浏览器自动填充，或用本机凭据助手后台提交，随后回读
        （/access 带 maxSteps，同意页在密码页前后都能接续）
-    -> 同意页请求个人属性或服务方不在名单：attribute_consent_required，handoff 给用户
-    -> 图形/滑块/邮箱验证：web-access 页面动作/获授权邮件工具
+    -> attribute_consent_required 时按原因核实服务标识或交用户决定
+    -> 所有可见验证码、滑块和人机挑战均交用户完成，禁止自动解答或绕过
     -> 普通登录经自动尝试仍失败，或短信/动态口令/刷脸/系统验证：保留实际登录页 handoff，等待回复后 resume
     -> Broker /download 返回完整二进制、最终 URL、长度、SHA-256
     -> 本技能核验身份/版本/PDF -> finalize --session --request
     -> 公共层 Zotero 归档与回读通过 -> 内部 complete
 ```
 
-先通过正常入口到真正的机构登录页，再判断自动登录是否可用；缺凭据按 `web-access` 安全录入，仍不能登录就交接该页，不停在文章页直接结束。`handoffRequired:false` 不阻止助手主动交接普通登录页；在 `web-access` 核实已到实际登录页后，执行 `handoff --session <原会话名>` 交接同一 task；登录开在本任务 popup 时附 `--target-id <已核实登录页ID>`，不读取凭据会话文件或向模型输出令牌。返回 `activation_unknown:true` 表示控制已暂停但前台激活结果不明，应请用户找到该站点登录页，不能声称已切到前台。“需要登录时停下”指等待用户，不能调用 `complete` 清掉页面。30 分钟过期只释放归属；用户稍后回复后先查原任务，确认终态或回收后以新会话名 `acquire` 同一文章，新页复用同一 Edge 的登录态，沿用 DOI、目标版本、输出位置及已核实信息。子任务通知和回复后的继续方式遵循 `web-access` 的[登录与用户接管](../../web-access/references/cdp-lifecycle.md#登录与用户接管)。
+按[机构联合登录](../../web-access/references/federated-login.md#从文章页进入学校认证)由 `web-access` 进入机构登录页并选校，Python 只负责核对文章、下载及交接。到达学校认证页后，再判断自动登录是否可用；缺凭据按 `web-access` 安全录入，仍不能登录就交接该页，不停在文章页直接结束。`handoffRequired:false` 不阻止助手主动交接普通登录页；在 `web-access` 核实已到实际登录页后，执行 `handoff --session <原会话名>` 交接同一 task；登录开在本任务 popup 时附 `--target-id <已核实登录页ID>`，不读取凭据会话文件或向模型输出令牌。返回 `activation_unknown:true` 表示控制已暂停但前台激活结果不明，应请用户找到该站点登录页，不能声称已切到前台。“需要登录时停下”指等待用户，不能调用 `complete` 清掉页面。30 分钟过期只释放归属；用户稍后回复后先查原任务，确认终态或回收后以新会话名 `acquire` 同一文章，新页复用同一 Edge 的登录态，沿用 DOI、目标版本、输出位置及已核实信息。子任务通知和回复后的继续方式遵循 `web-access` 的[登录与用户接管](../../web-access/references/cdp-lifecycle.md#登录与用户接管)。
 
-`POST /v2/tabs/{targetId}/access` 返回 `state`、`failureCode`、`handoffRequired`、`interactionRequired`，不返回凭据。`interactionRequired` 不等于人工；能力不足或工具限制如实报告，不承诺所有验证码都能自动通过。接口缺失或未声明能力是环境/版本缺口，不能在机构模块另写登录脚本。常规登录以外的消息、申请、权限变更和付款仍须核对准确目标及授权。
+`POST /v2/tabs/{targetId}/access` 返回 `state`、`failureCode`、`handoffRequired`、`interactionRequired`，不返回凭据。`interactionRequired` 不等于人工；能力不足或工具限制如实报告，不尝试代做验证。接口缺失或未声明能力是环境/版本缺口，不能在机构模块另写登录脚本。常规登录以外的消息、申请、权限变更和付款仍须核对准确目标及授权。
 
 | 命令或兼容状态 | 处理 |
 |---|---|
-| `acquire` | 创建或复用同一文章任务；先消费 `/access`，已有合法访问时直接寻找 PDF。 |
+| `acquire` | 创建或复用同一文章任务；先判断挑战，已有权限时寻找 PDF。认证成功或已提交并回跳时复查文章一次。 |
 | `handoff` | 自动登录走不通且已核实实际登录页后，激活原页面并等待用户，不关闭或清理。 |
 | `user_login_required` | 保留兼容状态；结合 Broker 探针确定可执行登录、能力缺口或真正 handoff，不等同于学校无订阅。 |
-| `publisher_verification` | 保留兼容状态；验证执行归 `web-access`，不默认所有验证码都交给用户。 |
+| `publisher_verification` | 可见验证码或人机挑战交用户完成。纯 403、429 停查该站，过渡页最多等 30 秒再报告状态。 |
 | `institutional_access` | 页面有机构信号，但仍未取得可核验的目标 PDF。 |
 | `access_unavailable` | 保留实际站点原因；确认登录有效与明确权限拒绝后才能报告订阅不足。 |
 | `downloaded_identity_verified` | 完整 PDF、正文、身份和目标版本已核验；仍须完成请求的 Zotero 入库回读。 |
@@ -138,7 +138,7 @@ handoff 期间不得读取、截图或修改页面；未知登录提交不重复
 
 `出版社机构登录 -> CARSI / OpenAthens / Shibboleth -> 学校 -> authorized copy / view_article.cfm -> directpdfaccess`
 
-Optica 同样使用当前 Edge 的任务自有页，访问状态、常规登录与验证由 `web-access` 执行。图形/滑块验证通过页面动作，邮箱验证码通过获授权邮件工具按实际能力处理；普通登录自动尝试后仍失败，或需短信、动态口令、刷脸或系统验证时保留准确登录页 handoff 并等待。已有可访问内容直接复用，不强制退出或重登，不读取密码或 Cookie。
+Optica 同样使用当前 Edge 的任务自有页，访问状态、常规登录与验证由 `web-access` 执行。可见验证码、滑块及人机挑战由用户完成；普通登录自动尝试后仍失败，或需短信、动态口令、刷脸或系统验证时保留准确登录页 handoff 并等待。已有可访问内容直接复用，不强制退出或重登，不读取密码或 Cookie。
 
 ### 经验
 

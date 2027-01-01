@@ -37,7 +37,7 @@ description: 获取、复用或导入论文 PDF 到 Zotero，先查已有条目�
    - **验证页必须接续**：返回 `Please wait`、JavaScript 跳转、`checkjs.cfm`、登录页或 HTML 时，先记录实际响应，再通过 `web-access` 在同一任务浏览器页观察、等待脚本和跳转，并在工具允许范围内完成页面验证；核对页面变化和 PDF 入口后继续下载。不能只记录 `not_pdf` 就结束该入口，也不能反复直抓同一验证地址。真实用户接管、站点明确拒绝或工具限制按 `web-access` 处理，不能承诺所有验证都能自动通过。
    - **超时先查原状态**：工具超时、页面仍加载或出现 `.crdownload` 时，先检查同一任务页面、下载状态及输出文件，再按 `web-access` 的有界等待和重试规则接续。记录发生超时的层次；验证页未完成、传输超时、文件截断、浏览器控制失败及权限拒绝分别报告，不把它们统称超时或学校无订阅。当前入口确有阻塞后继续第 3 步的其他来源。
 5. **原生入库与回读**：本地文件通过 [下载归档入口](scripts/zotero_archive.py) 的 `--request` 提交，机构下载使用 `finalize --session --request`；两者调用同一公共身份定位和归档实现。指定 `--required-version` 保留请求版本，`--parent-key-source` 默认 `user`；只有 key 确实来自助手交接时才传 `assistant`。业务入口复核 PDF 身份，助手错 key 仅在同库唯一目标时纠正；输出原 key、采用的 key 和依据，错误条目及其附件、集合、标签、笔记、批注保持原样。用户冲突或无唯一目标返回 `identity_review_required`，先说明差异再询问。原操作未知或仍在运行时查询原编号；只有明确终止且确认零内容写入才可提交纠正后的新请求。`finalize` 在归档与回读通过后才执行既有 `complete`；入库成功而收尾失败时再次运行同一命令，只续做收尾。请求超时保留 operation 编号及有效文件，先 `operation status`，确认原操作结束后才 `operation resume`；不重放或切换 Connector。
-6. **版本去重与收尾**：目标版本入库或复用核验成功后，仅按下文核实冗余候选并调用公共 `prune --request` 移入回收站；再次核对保留文件、分类、标签和笔记。公共层复制导入，成功验收后才清理本次自有暂存；失败时保留有效文件和旧附件。按 `web-access` 收尾自有会话和页面，保留用户页面及长期服务。
+6. **版本去重与收尾**：检索交接的相关论文先读原文确认相关性，再连同 PDF 一次归档，保留所有旧附件，不执行清理。其他下载任务在目标版本入库或复用核验成功后，仅按下文核实冗余候选并调用公共 `prune --request` 移入回收站；再次核对保留文件、分类、标签和笔记。公共层复制导入，成功验收后才清理本次自有暂存；失败时保留有效文件和旧附件。按 `web-access` 收尾自有会话和页面，保留用户页面及长期服务。
 
 准确机构登录授权、用户接管、网络重试和宿主拒绝边界统一遵循 [web-access](../web-access/SKILL.md)；站点操作见 [下载参考流程](references/publisher-download-playbook.md#公开机构访问模块)。不读取或导出密码、Cookie、令牌，不通过其他工具重放宿主明确拒绝的动作；独立获准的公开查找可继续。
 
@@ -70,7 +70,7 @@ python -B (Join-Path $skillRoot 'scripts/zotero_archive.py') --request <已核�
 - `acquire` 返回 `downloaded_identity_verified` 时复用同一 PDF，不再启动第二条机构下载路径。
 - 前检要求 `ready:true`、请求的模式与 Edge 身份一致、控制探针通过；`proxy_version_mismatch`、`control_probe_failed`、`task_capacity_reached` 等保留原状态，不改写成学校未登录或无订阅。
 - 访问状态通过 `POST /v2/tabs/{targetId}/access` 取得脱敏 `state`、`failureCode`、`handoffRequired`、`interactionRequired`。先核对 Broker 能力；缺接口是环境/版本缺口，不在本模块重建登录、验证码或 CDP 执行路径。
-- 常规登录由 Broker 完成：浏览器已自动填充时直接提交；同站点保存多个账号、只弹原生下拉框时，用用户录入的本机凭据在后台标签提交。`credentialStatus` 为 `not_configured`、`account_ambiguous` 时，请用户按 `web-access` 说明一次性录入或指定账号，不等于学校无订阅。机构模块调用 `/access` 时带 `maxSteps`，由 Broker 一次走完 CARSI/Shibboleth 使用条款声明页、属性释放同意页和密码页；同意页只请求身份类别、所属机构或匿名标识且服务方在名单内时后台同意，返回 `attribute_consent_required`（个人属性、名单外服务方或解析不出属性）时交给用户在页面上决定。图形/滑块验证由 `web-access` 页面动作、邮箱验证码由获授权邮件工具按实际能力处理。`interactionRequired` 或兼容状态 `user_login_required`、`publisher_verification` 不自动等于人工接管，也不保证脚本能解决所有验证。
+- 首次登录按 [机构联合登录](../web-access/references/federated-login.md#从文章页进入学校认证)由 `web-access` 在日常 Edge 从文章页进入机构入口、选择学校并调用 `/access`。Python 不点击机构入口或选校。Broker 优先复用自动填充，缺凭据或账号有歧义时按该技能安全录入或指定账号。认证后用 `resume` 刷新旧文章页核对权限。可见验证码、滑块和人机挑战一律由用户完成，禁止自动解答或绕过。返回 `publisher_verification` 时保留页面等待，纯限流或拒绝则停查该站。
 - 先沿出版社正常机构入口进入真正登录页，由 `web-access` 复用 Edge 自动填充、本机凭据或安全录入完成登录。普通机构登录经自动尝试仍失败或需用户验证时，即使 `handoffRequired:false` 也按 `web-access` 主动交接准确登录页，保留在日常 Edge 并说明要做什么，等待回复。handoff 期间禁读、禁截图、禁修改、禁关闭；不调用 `complete` 或删除会话。用户完成后调用 `resume` 核实实际状态，不能把回复当作登录、权限或 PDF 成功证据。工具限制、账号歧义或能力不足单独报告，不冒充强验证；发送消息、申请权限或付款不属于常规登录授权。
 - PDF 统一调用 `POST /v2/tabs/{targetId}/download`，提供准确 `url`、有限 `timeoutMs` 和 `maxBytes`，仅允许同源或已确认的出版社 PDF 主机。复核完整二进制、解码后的最终 URL、长度与 SHA-256，再进行身份/版本检查；不保留页内 fetch/Base64 分块或另一套 CDP 下载实现。
 - `access_unavailable` 需结合实际页面判断；只有确认当前机构登录有效且存在相应权限拒绝证据，才报告订阅不足。401/403/429/418、挑战和控制失败分别记录，不靠重复登录、改代理、Cookie 或端点绕过。返回 `institutional_access` 但无 PDF 时保留同一任务，报告入口缺口。

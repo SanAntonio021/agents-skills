@@ -1217,6 +1217,30 @@ test('production handler: CARSI terms-of-use page and SP evidence', async t => {
         assert.equal(result.body.state, 'ready');
       } finally { await proxy.release(owner); credentialStore.entries = new Map(); }
     });
+    await t.test('Optica via OpenAthens Wayfinder preserves SP source for SAML consent', async () => {
+      const f = consentFixture({
+        attributes: [{ id: 'eduPersonScopedAffiliation', label: 'Scoped affiliation', value: 'synthetic_mail_canary' }],
+        spName: 'Optica Publishing Group',
+        url: 'https://idp-lib.uestc.edu.cn/idp/profile/SAML2/Redirect/SSO?execution=e2s1',
+      });
+      const owner = await open(f, {
+        history: [
+          'https://opg.optica.org/ol/abstract.cfm?uri=ol-49-1-1',
+          'https://auth.optica.org/signin-oidc',
+          'https://connect.openathens.net/saml/2/auth',
+          'https://wayfinder.openathens.net/',
+          'https://connect.openathens.net/saml/2/auth',
+        ],
+        saml: 'https://auth.osa.org/oa/entity',
+      });
+      try {
+        const result = redacted(plain(await proxy.access(owner)));
+        assert.equal(result.state, 'attribute_consent_submitted', JSON.stringify(result));
+        assert.equal(result.consent.serviceProvider, 'optica');
+        assert.equal(result.consent.spEvidence, 'saml_request_issuer');
+        assert.equal(result.consent.rememberMode, 'service');
+      } finally { await proxy.release(owner); }
+    });
     assert.equal(CANARIES.some(value => proxy.proxyLogs.join('\n').includes(value)), false);
   } finally { await proxy.close(); }
 });

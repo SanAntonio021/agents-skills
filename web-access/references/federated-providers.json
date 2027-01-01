@@ -23,7 +23,8 @@
   ],
   "discoveryServices": [
     { "id": "carsi", "names": ["CARSI"], "hosts": ["ds.carsi.edu.cn", "carsi.edu.cn"] },
-    { "id": "seamlessaccess", "names": ["SeamlessAccess"], "hosts": ["service.seamlessaccess.org", "seamlessaccess.org"] }
+    { "id": "seamlessaccess", "names": ["SeamlessAccess"], "hosts": ["service.seamlessaccess.org", "seamlessaccess.org"] },
+    { "id": "openathens", "names": ["OpenAthens"], "hosts": ["wayfinder.openathens.net", "connect.openathens.net"] }
   ],
   "identityProviders": [
     { "id": "uestc", "names": ["电子科技大学", "University of Electronic Science and Technology of China"], "hosts": ["idp-lib.uestc.edu.cn"], "loginHosts": ["idas.uestc.edu.cn"] }

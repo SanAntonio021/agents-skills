@@ -212,3 +212,96 @@ def test_style_check_rejects_stale_report_and_mismatched_resolution(tmp_path):
     workflow.write_report(report, data)
     with pytest.raises(ValueError, match="does not match"):
         workflow.compare(args)
+
+
+def write_curve_frame(tmp_path, args, side, nodes, image, dx=0):
+    scene, png = tmp_path / (side + ".scene.json"), tmp_path / (side + ".png")
+    setattr(args, side + "_scene", str(scene))
+    setattr(args, side + "_png", str(png))
+    page = {"width": (image.width-dx)/72, "height": image.height/72, "units": "in"}
+    workflow.write_report(scene, {"page": page, "nodes": nodes, "edges": []})
+    image.save(png)
+    workflow.write_report(png.with_suffix(".render.json"), {
+        "status": "rendered_pending_visual_review", "scene_sha256": workflow.sha256(scene),
+        "outputs": {"png": {"sha256": workflow.sha256(png)}},
+        "export_padding": {"dpi": 72, "padding_px": 2, "scaled_objects": False,
+                           "size_px": list(image.size), "translation_in": [dx/72, 0]},
+    })
+
+
+def curve_pair(tmp_path, field, fault=None):
+    """Two continuous runs separated by missing data, plus fixed corner marks."""
+    args = SimpleNamespace(allow_id=["a", "b"], allow_page=False, report=tmp_path / "diff.json")
+    for side in ("before", "after"):
+        second = side == "after"
+        image = Image.new("RGB", (96, 42), "white")
+        pen = ImageDraw.Draw(image)
+        pen.rectangle((2, 2, 93, 39), outline="black")
+        nodes = []
+        for name, x in (("a", 9), ("b", 55)):
+            style = dict(line_weight_pt=1, line_dash="dash")
+            if second:
+                style[field] = 3 if field == "line_weight_pt" else "dash_dot"
+                if fault == "alias":
+                    style["line_dash"] = "short_dash"
+            node = dict(id=name, type="polyline_wave", x=x/72, y=8/72, w=30/72, h=24/72,
+                        points=[[0, 0], [1, 1]], style=style)
+            nodes.append(node)
+            changed = second and not (name == "b" and fault == "missing")
+            width = 3 if field == "line_weight_pt" and changed else 1
+            if fault == "thinner":
+                width = 4 - width
+            for position in (0, 20):
+                pen.line((x+position, 8+position*.8, x+position+10, 16+position*.8), fill="black", width=width)
+            if changed and field == "line_dash":
+                pen.ellipse((x+14, 19, x+16, 21), fill="black")
+        if second and fault == "stray":
+            pen.point((10, 31), fill="black")  # Inside the plot box, away from the stroke.
+        if second and fault == "mixed":
+            nodes[1]["style"]["line_weight_pt"] = 4
+        write_curve_frame(tmp_path, args, side, nodes, image)
+    return args
+
+
+@pytest.mark.parametrize("field", ["line_weight_pt", "line_dash"])
+def test_curve_runs_require_explicit_ids_and_visible_change(tmp_path, field):
+    args = curve_pair(tmp_path, field)
+    workflow.compare(args)
+    assert workflow.read_json(args.report)["style_fallback"]["ids"] == ["a", "b"]
+    args.allow_id = ["a"]
+    with pytest.raises(ValueError, match="outside requested"):
+        workflow.compare(args)
+
+
+@pytest.mark.parametrize("field,fault", [
+    ("line_dash", "stray"), ("line_dash", "alias"), ("line_dash", "missing"),
+    ("line_weight_pt", "thinner"), ("line_weight_pt", "mixed"),
+])
+def test_reject_curve_style_false_positives(tmp_path, field, fault):
+    with pytest.raises(ValueError, match="ROUND NO-OP GATE FAILED"):
+        workflow.compare(curve_pair(tmp_path, field, fault))
+
+
+@pytest.mark.parametrize("stray", [False, True])
+def test_curve_dash_changes_crop_only_at_path_extremum(tmp_path, stray):
+    args = SimpleNamespace(allow_id=["wave"], allow_page=False, report=tmp_path / "diff.json")
+    for side, dx in (("before", 0), ("after", -5)):
+        # The leftmost five pixels become a gap. The fixed text surrogate
+        # must not move relative to the path as the export is cropped.
+        node = dict(id="wave", type="polyline_wave", x=2/72, y=5/72, w=60/72, h=10/72,
+                    points=[[1, .5], [0, .5]], style=dict(line_weight_pt=1, line_dash="dash" if dx else "solid"))
+        image = Image.new("RGB", (80+dx, 30), "white")
+        draw = ImageDraw.Draw(image)
+        draw.rectangle((67+dx, 2, 77+dx, 27), outline="black")
+        draw.line((2, 10, 62+dx, 10), fill="black")
+        if dx:
+            draw.line((22, 10, 27, 10), fill="white")
+            if stray:
+                draw.rectangle((33, 21, 38, 25), fill="black")
+        write_curve_frame(tmp_path, args, side, [node], image, dx)
+    if stray:
+        with pytest.raises(ValueError, match="ROUND NO-OP GATE FAILED"):
+            workflow.compare(args)
+    else:
+        workflow.compare(args)
+        assert workflow.read_json(args.report)["style_fallback"]["pixel_diff"]["offset_px"] == [-5, 0]

@@ -410,7 +410,7 @@ def compact_frame(scene_path, png_path):
     return frame
 
 
-def style_pixels(node, page_height, field, old, new, args):
+def style_pixels(nodes, page_height, field, old, new, args):
     """Compare in drawing coordinates. Visio translates the page from bottom left."""
     from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
@@ -423,12 +423,17 @@ def style_pixels(node, page_height, field, old, new, args):
     bx, by = b["translation_in"]
     dw, dh = (v - u for u, v in zip(a["size_px"], b["size_px"]))
     dx, dy = round((bx - ax) * dpi), dh - round((by - ay) * dpi)
-    # A growing stroke can extend each affected side by at most half the delta,
-    # rounded out to the next raster pixel. Shrinking reverses the direction.
-    if field == "font_italic":
+    curves = nodes[0]["type"] == "polyline_wave"
+    if curves:
+        # The extrema of a dashed path can fall in a gap. Verify the actual
+        # stroke footprint below instead of assuming rectangular expansion.
+        if abs(dx) >= max(a["size_px"][0], b["size_px"][0]) or abs(dy) >= max(a["size_px"][1], b["size_px"][1]):
+            return None
+    elif field == "font_italic":
         if any((dx, dy, dw, dh)):
             return None
     else:
+        # Each side of a rectangle can move by at most half the stroke delta.
         limit = math.ceil(abs(new - old) * dpi / 144)
         sign = 1 if new > old else -1
         if any(not 0 <= sign * n <= limit for n in (dx, dy, dw - dx, dh - dy)):
@@ -441,24 +446,46 @@ def style_pixels(node, page_height, field, old, new, args):
         left, right = (Image.new("L", size, 255) for _ in range(2))
         left.paste(first.convert("L"), (max(dx, 0), max(dy, 0)))
         right.paste(second.convert("L"), (max(-dx, 0), max(-dy, 0)))
-    x = (node["x"] + ax) * dpi + max(dx, 0)
-    y = (node["y"] - ay) * dpi + a["size_px"][1] - page_height * dpi + max(dy, 0)
-    x2, y2 = x + node["w"] * dpi, y + node["h"] * dpi
-    mask = Image.new("L", size)
-    painter = ImageDraw.Draw(mask)
-    if field == "font_italic":
-        painter.rectangle((x, y, x2, y2), fill=255)
-    else:
-        pad = math.ceil(max(old, new) * dpi / 144) + 1
-        painter.rectangle((x-pad, y-pad, x2+pad, y2+pad), outline=255, width=2*pad+1)
+    x0 = ax * dpi + max(dx, 0)
+    y0 = a["size_px"][1] - (page_height + ay) * dpi + max(dy, 0)
     delta = ImageChops.difference(left, right)
+    mask = Image.new("L", size)
+    if curves:
+        for node in nodes:
+            points = engine.primitive_points(node, node["points"])
+            width = max(old, new) if field == "line_weight_pt" else node["style"]["line_weight_pt"]
+            radius = math.ceil(width * dpi / 144) + 1
+            path = [(round(x0 + x*dpi), round(y0 + y*dpi)) for x, y in points]
+            stroke = Image.new("L", size)
+            pen = ImageDraw.Draw(stroke)
+            pen.line(path, fill=255, width=2*radius+1, joint="curve")
+            # Round caps also occur at interior vertices when a dash ends there.
+            for x, y in path:
+                pen.ellipse((x-radius, y-radius, x+radius, y+radius), fill=255)
+            if not ImageChops.darker(delta, stroke).getbbox():
+                return None
+            if field == "line_weight_pt" and ink_gain(left, right, stroke) * (new - old) <= 0:
+                return None
+            mask = ImageChops.lighter(mask, stroke)
+    else:
+        node = nodes[0]
+        x = node["x"] * dpi + x0
+        y = node["y"] * dpi + y0
+        x2, y2 = x + node["w"] * dpi, y + node["h"] * dpi
+        painter = ImageDraw.Draw(mask)
+        if field == "font_italic":
+            painter.rectangle((x, y, x2, y2), fill=255)
+        else:
+            pad = math.ceil(max(old, new) * dpi / 144) + 1
+            painter.rectangle((x-pad, y-pad, x2+pad, y2+pad), outline=255, width=2*pad+1)
     changed = ImageChops.darker(delta, mask).getbbox()
     if not changed:
         return None
     outside = ImageChops.invert(mask)
-    if field == "font_italic" and ImageChops.darker(delta, outside).getbbox():
-        return None
-    if field == "line_weight_pt":
+    if field == "font_italic" or (curves and not any((dx, dy, dw, dh))):
+        if ImageChops.darker(delta, outside).getbbox():
+            return None
+    else:
         # A shifted PDF page rasterizes even unchanged text with different gray
         # fringes. Compare 50%-coverage silhouettes within one pixel both ways.
         silhouettes = [im.point(lambda c: 255 if c >= 128 else 0) for im in (left, right)]
@@ -467,15 +494,60 @@ def style_pixels(node, page_height, field, old, new, args):
             if ImageChops.darker(extra, outside).getbbox():
                 return None
 
-        def brightness(im):
-            return sum(i * count for i, count in enumerate(im.histogram(mask)))
-        if (brightness(left) - brightness(right)) * sign <= 0:
-            return None
+    if field == "line_weight_pt" and not curves and ink_gain(left, right, mask) * (new - old) <= 0:
+        return None
     return {"offset_px": [dx, dy], "diff_bbox": list(changed)}
 
 
+def ink_gain(left, right, mask):
+    def brightness(im):
+        return sum(i * count for i, count in enumerate(im.histogram(mask)))
+    return brightness(left) - brightness(right)
+
+
+def curve_style_change(before, changes, args):
+    """Only one explicit style transition across authorized continuous runs."""
+    patterns = {"solid": 1, "dash": 2, "short_dash": 2, "short-dash": 2, "tight_dash": 2,
+                "tiny_dash": 2, "dot": 3, "dash_dot": 5, "dash-dot": 5, "long_dash": 7}
+    transition = None
+    ids = []
+    for left, right in changes:
+        if left["type"] != "polyline_wave" or left["id"] not in (args.allow_id or []):
+            return None
+        old, new = left.get("style", {}), right.get("style", {})
+        if {**left, "style": new} != right or old.keys() != new.keys():
+            return None
+        fields = [key for key in old if old[key] != new[key]]
+        if fields not in (["line_weight_pt"], ["line_dash"]):
+            return None
+        field = fields[0]
+        change = (field, old[field], new[field])
+        if transition is not None and transition != change:
+            return None
+        transition = change
+        for style in (old, new):
+            width = style.get("line_weight_pt")
+            if type(width) not in (int, float) or not math.isfinite(width) or width <= 0:
+                return None
+        if field == "line_dash" and (old[field] not in patterns or new[field] not in patterns
+                                     or patterns[old[field]] == patterns[new[field]]):
+            return None
+        points = left.get("points")
+        if not isinstance(points, list) or len(points) < 2 or any(
+                not isinstance(p, list) or len(p) != 2 or
+                any(type(v) not in (int, float) or not 0 <= v <= 1 for v in p) for p in points):
+            return None
+        ids.append(left["id"])
+    scene = engine.normalize_scene_coordinates(before)
+    nodes = [n for n in scene["nodes"] if n["id"] in ids]
+    pixels = style_pixels(nodes, scene["page"]["height"], *transition, args)
+    if pixels:
+        return {"field": transition[0], "ids": ids, "pixel_diff": pixels}
+    return None
+
+
 def single_style_change(before, after, failures, args):
-    """Only a single existing text fragment or rectangular module may opt in."""
+    """Only a single style field can use a local pixel check."""
     if failures == [UPSTREAM_UNKNOWN_EFFECTIVE_FIELD]:
         field, kind = "font_italic", "text_block"
     elif failures == [UPSTREAM_WEAK_STYLE]:
@@ -487,6 +559,8 @@ def single_style_change(before, after, failures, args):
     if {**before, "nodes": after.get("nodes")} != after:
         return None
     changes = [(a, b) for a, b in zip(before["nodes"], after["nodes"], strict=True) if a != b]
+    if changes and failures == [UPSTREAM_WEAK_STYLE] and changes[0][0].get("type") == "polyline_wave":
+        return curve_style_change(before, changes, args)
     if len(changes) != 1:
         return None
     left, right = changes[0]
@@ -503,7 +577,7 @@ def single_style_change(before, after, failures, args):
         return None
     scene = engine.normalize_scene_coordinates(before)
     node = next(n for n in scene["nodes"] if n["id"] == left["id"])
-    pixels = style_pixels(node, scene["page"]["height"], field, old, new, args)
+    pixels = style_pixels([node], scene["page"]["height"], field, old, new, args)
     if pixels:
         return {"field": field, "id": left["id"], "pixel_diff": pixels}
     return None

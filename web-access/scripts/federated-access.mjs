@@ -1,13 +1,12 @@
 // SAML / Shibboleth / CARSI attribute-release consent.
 //
-// The user authorised (2026-11-22) releasing non-personal institutional
-// attributes to listed academic service providers as a routine login step.
-// Only affiliation, organization and pseudonymous identifiers are released
-// automatically; any personal attribute, an unlisted service provider or an
-// unparsable attribute list stops with a redacted status.
+// Listed providers may receive the configured institutional categories.
+// A new issuer needs a verified IdP, immediate HTTPS provenance and a
+// structured, group-only release. No request bodies or attribute values leave the Broker.
+import { isIP } from 'node:net';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { domainToASCII, fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 
 const PROVIDERS_FILE = fileURLToPath(new URL('../references/federated-providers.json', import.meta.url));
@@ -25,7 +24,7 @@ function normalizeEntries(list) {
     hosts: (Array.isArray(entry?.hosts) ? entry.hosts : []).map((host) => String(host).toLowerCase()).filter(Boolean).slice(0, 20),
     loginHosts: (Array.isArray(entry?.loginHosts) ? entry.loginHosts : []).map((host) => String(host).toLowerCase()).filter(Boolean).slice(0, 20),
     entityIds: (Array.isArray(entry?.entityIds) ? entry.entityIds : []).map(String).filter(Boolean).slice(0, 20),
-  })).filter((entry) => entry.id && entry.hosts.length);
+  })).filter((entry) => entry.id);
 }
 
 export function loadFederatedProviders({ localFile } = {}) {
@@ -35,14 +34,50 @@ export function loadFederatedProviders({ localFile } = {}) {
     : (process.env.WEB_ACCESS_TEST_MODE === '1' || !process.env.LOCALAPPDATA) ? null
       : path.join(process.env.LOCALAPPDATA, 'web-access', 'federated-providers.local.json');
   if (candidate) local = readJson(candidate);
-  const merge = (key) => normalizeEntries([...(base[key] || []), ...((local && local[key]) || [])]);
+  const merge = (key) => {
+    const byId = new Map();
+    for (const entry of [...normalizeEntries(base[key]), ...normalizeEntries(local?.[key])]) {
+      const previous = byId.get(entry.id);
+      for (const field of ['names', 'hosts', 'loginHosts', 'entityIds'])
+        entry[field] = [...new Set([...(previous?.[field] || []), ...entry[field]])];
+      byId.set(entry.id, entry);
+    }
+    return [...byId.values()].filter(entry => entry.hosts.length);
+  };
+  const identityProviders = merge('identityProviders');
+  const preferred = identityProviders.find(entry => entry.id === local?.defaultIdentityProvider);
   const configured = Array.isArray(local?.autoConsentCategories) ? local.autoConsentCategories : base.autoConsentCategories;
   return {
     serviceProviders: merge('serviceProviders'),
     discoveryServices: merge('discoveryServices'),
-    identityProviders: merge('identityProviders'),
+    identityProviders, defaultIdentityProvider: preferred?.id || null,
     autoConsentCategories: (Array.isArray(configured) ? configured : []).filter((value) => SAFE_CATEGORIES.has(value)),
   };
+}
+
+// Use the same ICANN and private suffix rules offline. Never guess the last
+// two labels: a.co.uk and b.co.uk (or different github.io tenants) are unrelated.
+let suffixes;
+export function registrableDomain(host) {
+  const ascii = domainToASCII(host).toLowerCase();
+  if (!ascii || isIP(ascii) || ascii.length > 253) return null;
+  const labels = ascii.split('.');
+  if (labels.some(part => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(part))) return null;
+  if (!suffixes) {
+    try {
+      const rules = fs.readFileSync(new URL('../references/public_suffix_list.dat', import.meta.url), 'utf8');
+      if (!rules.includes('// ===END PRIVATE DOMAINS===')) return null;
+      suffixes = new Set(rules.split(/\r?\n/).filter(line => line && !line.startsWith('//')));
+    } catch { return null; }
+  }
+  for (let i = 0; i < labels.length; i++) {
+    const candidate = labels.slice(i).join('.');
+    if (suffixes.has('!' + candidate)) return candidate;
+    if (suffixes.has(candidate) || suffixes.has('*.' + labels.slice(i + 1).join('.')))
+      return i ? labels.slice(i - 1).join('.') : null;
+  }
+  // RFC 2606 reserved test domains support isolated fixtures.
+  return process.env.WEB_ACCESS_TEST_MODE === '1' && labels.length > 1 && labels.at(-1) === 'test' ? labels.slice(-2).join('.') : null;
 }
 
 // Reads the SP identity from a SAML request seen on a top-level navigation:
@@ -95,6 +130,7 @@ export function classifyTermsStatement(text, allowedCategories) {
   const categories = new Set();
   for (const [category, rule] of TERMS_PERSONAL) if (rule.test(statement)) categories.add(category);
   for (const [category, rule] of TERMS_SAFE) if (rule.test(statement)) categories.add(category);
+  if (/entitlement|权限声明|授权资格/i.test(statement)) categories.add('entitlement');
   if (!categories.size) return { categories: [], blocked: ['unknown'], autoConsent: false, unparsed: true };
   const allowed = new Set((allowedCategories || []).filter((value) => SAFE_CATEGORIES.has(value)));
   const list = [...categories].sort();
@@ -141,14 +177,16 @@ export function categorizeAttribute(attribute) {
   const idCategory = ruleMatch(PERSONAL_RULES, id, 1) || (id && ENTITLEMENT.test(id) ? 'entitlement' : null) ||
     ruleMatch(SAFE_RULES, id, 1);
   const labelPersonal = ruleMatch(PERSONAL_RULES, label, 2);
+  if (labelPersonal) return labelPersonal;
+  if (label && ENTITLEMENT.test(label)) return 'entitlement';
   const labelSafe = ruleMatch(SAFE_RULES, label, 2);
   if (idCategory) {
     if (PERSONAL.has(idCategory) || idCategory === 'entitlement') return idCategory;
-    return labelPersonal && labelSafe !== idCategory ? labelPersonal : idCategory;
+    return labelSafe && labelSafe !== idCategory ? 'unknown' : idCategory;
   }
-  if (id) return labelPersonal || 'unknown';
-  if (labelPersonal) return labelPersonal;
-  if (label && ENTITLEMENT.test(label)) return 'entitlement';
+  if (id) return 'unknown';
+  // A label with no machine-readable ID must identify a single category.
+  if (!/^(?:身份类别|用户类别|人员类别|身份类型|用户身份|从属关系|隶属关系|(?:scoped )?affiliation|所属机构|所属单位|所在机构|机构名称|所属学校|(?:home )?organi[sz]ation|institution|匿名标识|定向标识|假名标识|targeted id|pairwise[- ]id|pseudonym)[:：]?$/i.test(label)) return 'unknown';
   return labelSafe || 'unknown';
 }
 export function classifyReleaseAttributes(attributes, allowedCategories) {
@@ -192,24 +230,30 @@ export function consentPageProgram(options) {
       (document.querySelectorAll('[name="_eventId_TermsRejected"]').length || /使用条款|terms of use|terms and conditions|声明/i.test(pageText)))
     kind = 'terms';
 
+  if (form.elements && [...form.elements].some(node => !form.contains(node)))
+    return {consent: true, kind, status: 'ambiguous_form'};
+  if (kind !== 'terms' && forms.length !== 1) return {consent: true, kind, status: 'ambiguous_form'};
   const rawAction = attr(form, 'action').trim();
   let action;
   try { action = new URL(rawAction || location.href, location.href); } catch (_) { return {consent: true, kind, status: 'insecure_form'}; }
-  if (action.protocol !== 'https:' || action.origin !== location.origin ||
+  if (action.protocol !== 'https:' || action.origin !== location.origin || action.username || action.password ||
+      (form.action && new URL(form.action, location.href).origin !== location.origin) ||
       String(form.method || 'get').toLowerCase() !== 'post' || !['', '_self'].includes(String(form.target || '').toLowerCase()))
     return {consent: true, kind, status: 'insecure_form'};
 
   const attributes = [];
   const rowTexts = [];
+  const identifiedRows = new Set();
   for (const input of kind === 'terms' ? [] : [...form.querySelectorAll('input[name="_shib_idp_consentIds"]')]) {
     const row = typeof input.closest === 'function' ? input.closest('tr') : null;
     const cell = row && row.querySelector('td,th');
     const id = String(input.consentId || attr(input, 'value') || input.id || '').trim().slice(0, 120);
     attributes.push({id, label: textOf(cell).slice(0, 80)});
-    if (row) rowTexts.push(textOf(row));
+    if (row) { identifiedRows.add(row); rowTexts.push(textOf(row)); }
   }
-  if (!attributes.length && kind !== 'terms') {
+  if (kind !== 'terms') {
     for (const row of [...form.querySelectorAll('tr')]) {
+      if (identifiedRows.has(row)) continue;
       const cells = [...row.querySelectorAll('td')];
       if (cells.length < 2) continue;
       const label = textOf(cells[0]);
@@ -227,18 +271,22 @@ export function consentPageProgram(options) {
     /^(?:accept|agree|allow|yes|continue|submit|同意|接受|确认|确定|提交|同意并继续|允许)$/i.test(label(node)));
   if (accepts.length !== 1) return {consent: true, kind, status: 'ambiguous_accept'};
 
+  if (['formaction', 'formmethod', 'formtarget'].some(key => attr(accepts[0], key)) ||
+      (accepts[0].form && accepts[0].form !== form)) return {consent: true, kind, status: 'insecure_form'};
+
   // Remember for this service only; a global "never ask again" would extend
   // consent to services outside the allow-list.
   const choices = [...form.querySelectorAll('input[type="radio"],input[type="checkbox"]')]
     .filter(node => attr(node, 'name') !== '_shib_idp_consentIds');
   const choiceLabel = node => textOf((node.labels && node.labels[0]) || node.parentElement) || attr(node, 'aria-label');
   const globalPattern = /globalconsent|所有服务|全部服务|任何服务|all services|any service|global/i;
-  let remember = choices.find(node => attr(node, 'value') === '_shib_idp_rememberConsent');
-  if (!remember) {
-    remember = choices.find(node => !globalPattern.test(attr(node, 'value') + ' ' + attr(node, 'name') + ' ' + choiceLabel(node)) &&
-      /(?:记住|保存).{0,8}(?:选择|同意)|以后不再询问|下次不再询问|信息(?:变化|改变)时.{0,6}询问|remember|ask me again if/i.test(choiceLabel(node)));
-  }
-  const rememberMode = remember ? 'service' : choices.some(node => globalPattern.test(attr(node, 'value') + ' ' + choiceLabel(node))) ? 'global_only_skipped' : 'not_offered';
+  const globalChoices = choices.filter(node => globalPattern.test([attr(node, 'value'), attr(node, 'name'), choiceLabel(node)].join(' ')));
+  const noRemember = choices.find(node => !globalChoices.includes(node) &&
+    /doNotRememberConsent|ask me again at next login|do not remember|不记住|每次询问/i.test(attr(node, 'value') + ' ' + choiceLabel(node)));
+  const remember = choices.find(node => !globalChoices.includes(node) && node !== noRemember &&
+    (attr(node, 'value') === '_shib_idp_rememberConsent' ||
+     /(?:仅|只).{0,8}(?:本|此|当前)服务|信息(?:变化|改变)时.{0,6}询问|remember.{0,16}this service|ask me again if/i.test(choiceLabel(node))));
+  const rememberMode = remember ? 'service' : globalChoices.length ? 'global_only_skipped' : 'not_offered';
 
   // Match the service-provider names outside the attribute table, so a value
   // that happens to contain a publisher name cannot vouch for the SP.
@@ -271,15 +319,33 @@ export function consentPageProgram(options) {
   try { flowStep = String(new URL(location.href).searchParams.get('execution') || '').slice(0, 32); } catch (_) {}
   const result = {consent: true, kind, status: 'ready', origin: location.origin, host: location.hostname, path: location.pathname, flowStep,
     attributes, spMatches, rememberMode, ...(kind === 'terms' ? {statement} : {})};
+  if (opts.checkSelection && (globalChoices.some(node => node.checked) ||
+      choices.some(node => node.checked && node !== (remember || noRemember)) ||
+      ((remember || noRemember) && !(remember || noRemember).checked)))
+    return {consent: true, kind, status: 'unsafe_remember'};
   if (opts.submit !== true) return result;
-  if (kind === 'terms' && !termsBox.checked) {
-    if (typeof termsBox.click === 'function') termsBox.click();
-    if (!termsBox.checked) termsBox.checked = true;
+  if (!opts.expected || JSON.stringify(result) !== JSON.stringify(opts.expected))
+    return {consent: true, kind, status: 'form_changed'};
+  const change = (node, checked) => {
+    if (node.disabled) return false;
+    node.checked = checked;
+    if (typeof Event === 'function' && node.dispatchEvent) node.dispatchEvent(new Event('change', {bubbles: true}));
+    return node.checked === checked;
+  };
+  const unsafe = () => ({consent: true, kind, status: 'unsafe_remember'});
+  if (kind === 'terms' && !termsBox.checked && !change(termsBox, true)) return unsafe();
+  const selected = remember || noRemember;
+  if (selected && !selected.checked && !change(selected, true)) return unsafe();
+  for (const node of globalChoices) {
+    if (node.checked && !change(node, false)) return unsafe();
   }
-  if (remember && !remember.checked) {
-    remember.checked = true;
-    try { if (typeof Event === 'function' && remember.dispatchEvent) remember.dispatchEvent(new Event('change', {bubbles: true})); } catch (_) {}
-  }
+  if (remember && noRemember?.checked && !change(noRemember, false)) return unsafe();
+  if (globalChoices.some(node => node.checked) || (selected && !selected.checked) ||
+      choices.some(node => node.checked && node !== selected)) return unsafe();
+  // A change handler may have replaced the form, destination or requested fields.
+  const checked = consentPageProgram({ ...opts, submit: false, checkSelection: true });
+  if (JSON.stringify(checked) !== JSON.stringify(result) || form.isConnected === false ||
+      globalChoices.some(node => node.checked)) return {consent: true, kind, status: 'form_changed'};
   try { form.requestSubmit(accepts[0]); } catch (_) { return {consent: true, kind, status: 'submit_failed'}; }
   return {consent: true, kind, status: 'submitted', host: location.hostname, path: location.pathname, rememberMode};
 }

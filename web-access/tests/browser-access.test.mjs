@@ -6,7 +6,8 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import zlib from 'node:zlib';
 import { EventEmitter, once } from 'node:events';
-import { readFile } from 'node:fs/promises';
+import { readFile, mkdtemp, writeFile, unlink, rmdir } from 'node:fs/promises';
+import path from 'node:path';
 import { accessProbe, loginAutofillExpression, loginFormProgram } from '../scripts/browser-access.mjs';
 import * as downloads from '../scripts/download-page.mjs';
 import * as frames from '../scripts/page-frames.mjs';
@@ -193,7 +194,7 @@ function fixture(options = {}) {
     }
     for (const option of c.options || []) {
       add(element('input', { type: c.optionType || 'radio', name: c.optionName || '_shib_idp_consentOptions', value: option.value },
-        { checked: !!option.checked, labels: [{ innerText: option.label }] }));
+        { checked: !!option.checked, disabled: !!option.disabled, labels: [{ innerText: option.label }] }));
     }
     if (!c.terms) {
       add(element('input', { type: 'submit', name: '_eventId_AttributeReleaseRejected' }, { defaultValue: c.rejectLabel || 'Reject' }));
@@ -206,7 +207,7 @@ function fixture(options = {}) {
   const document = {
     title: options.title || (options.login === false ? 'Example service' : 'Login'),
     body: { innerText: options.text ?? (options.login === false ? 'Content available' : 'Sign in') },
-    querySelectorAll: selector => elements.filter(e => e.matches(selector)),
+    querySelectorAll: selector => selector === 'form' ? [...forms, ...elements.filter(e => e.matches(selector))] : elements.filter(e => e.matches(selector)),
     querySelector: selector => elements.find(e => e.matches(selector)) || null,
   };
   const context = vm.createContext({ document, location, URL });
@@ -462,8 +463,19 @@ const verificationCases = [
   ['face verification', { text: '请刷脸进行人脸识别' }, 'user_handoff_required', 'strong_authentication'],
   ['system security prompt', { text: 'Windows Security 系统安全验证' }, 'user_handoff_required', 'strong_authentication'],
   ['access denied', { text: '403 Access denied. Automated access is forbidden.' }, 'access_denied', 'site_denied'],
-  ['rate limited', { text: '429 Too many requests; rate limit exceeded.' }, 'challenge', 'site_challenge'],
-  ['browser anti-bot check', { text: 'Cloudflare: Checking your browser' }, 'challenge', 'site_challenge'],
+  ['rate limited', { text: '429 Too many requests; rate limit exceeded.' }, 'rate_limited', 'rate_limited'],
+  ['verification in a paper', { text: 'Our CAPTCHA recognition method studies reCAPTCHA and 验证码分类.' }, 'ready', undefined],
+  ['footer only', { text: 'Article. Protected by reCAPTCHA / Cloudflare.' }, 'ready', undefined],
+  ['script waiting', { title: 'Please wait...' }, 'page_pending', 'script_transition'],
+  ['Optica transition', { url: 'https://opg.optica.org/checkjs.cfm?uri=synthetic' }, 'page_pending', 'script_transition'],
+  ['human challenge', { title: 'Verifying you are human' }, 'challenge', 'site_challenge'],
+  ['Scholar block', { url: 'https://scholar.google.com/sorry/', text: 'Unusual traffic' }, 'challenge', 'site_challenge'],
+  ['Turnstile iframe', { captchaIframe: true, captchaIframeSrc: 'https://challenges.cloudflare.com/cdn-cgi/challenge-platform/turnstile' }, 'verification_required', 'visual_verification'],
+  ['hidden widget', { extraElements: [{ tag: 'div', attrs: { class: 'cf-turnstile' }, hidden: true }] }, 'ready', undefined],
+  ['institution access', { text: 'Personal Sign In • Access provided by Example University' }, 'ready', undefined],
+  ['institution sponsor', { text: 'Personal Sign In • Brought to you by Example University' }, 'ready', undefined],
+  ['active password', { login: true, text: 'Access provided by Example University' }, 'auth_required', 'login'],
+  ['browser anti-bot check', { text: 'Cloudflare: Checking your browser' }, 'page_pending', 'script_transition'],
   ['ready content', { text: 'Requested content available' }, 'ready', undefined],
 ];
 for (const [name, options, state, reason] of verificationCases) {
@@ -472,7 +484,7 @@ for (const [name, options, state, reason] of verificationCases) {
     const result = probe(f);
     record(name, 'actual-accessProbe', result, f);
     assert.equal(result.state, state); assert.equal(result.reason, reason);
-    assert.equal(result.handoffRequired, state === 'user_handoff_required');
+    assert.equal(result.handoffRequired, ['verification_required', 'challenge', 'user_handoff_required'].includes(state));
     assert.equal(f.actions.length, 0); assert.equal(f.sensitiveReads, 0);
   });
 }
@@ -536,7 +548,7 @@ test('production HTTP access router and original handler (separate layers)', asy
         } finally { await proxy.release(owner); }
       });
     }
-    for (const [name, options] of verificationCases.filter(([, , state]) => state !== 'ready')) {
+    for (const [name, options] of verificationCases.filter(([, , state]) => !['ready', 'auth_required'].includes(state))) {
       await t.test(`handler does not submit on ${name}`, async () => {
         const f = fixture({ login: true, ...options }); const owner = await proxy.ownedPage(f);
         try {
@@ -618,6 +630,7 @@ for (const [name, options, state, reason] of activeFormCases) {
     const result = probe(f);
     record(name, 'actual-accessProbe', result, f);
     assert.equal(result.state, state); assert.equal(result.reason, reason);
+    assert.equal(result.handoffRequired, ['verification_required', 'challenge', 'user_handoff_required'].includes(state));
     assert.equal(f.actions.length, 0); assert.equal(f.sensitiveReads, 0);
   });
 }
@@ -838,6 +851,34 @@ test('consent classification: only non-personal categories are auto-releasable',
     assert.ok(providers.serviceProviders.some(entry => entry.id === id), id);
 });
 
+test('local providers merge by id, including partial overrides and the preferred institution', async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), 'web-access-list-'));
+  const localFile = path.join(root, 'providers.json');
+  await writeFile(localFile, JSON.stringify({
+    serviceProviders: [{ id: 'cnki', hosts: ['cnki.net', 'example.test'], names: ['CNKI', 'Test'],
+      entityIds: ['https://fsso.cnki.net/shibboleth'] }],
+    identityProviders: [{ id: 'uestc', loginHosts: ['idas.uestc.edu.cn', 'login.example.test'] }],
+    defaultIdentityProvider: 'uestc'
+  }));
+  try {
+    const config = federated.loadFederatedProviders({ localFile });
+    const entries = config.serviceProviders.filter(item => item.id === 'cnki');
+    assert.equal(entries.length, 1);
+    assert.deepEqual(entries[0].hosts, ['cnki.net', 'example.test']);
+    assert.deepEqual(entries[0].names, ['中国知网', 'CNKI', 'Test']);
+    assert.equal(entries[0].entityIds.length, 2);
+    assert.equal(config.defaultIdentityProvider, 'uestc');
+    assert.deepEqual(config.identityProviders.find(e => e.id === 'uestc').loginHosts,
+      ['idas.uestc.edu.cn', 'login.example.test']);
+  } finally { await unlink(localFile); await rmdir(root); }
+});
+
+test('registrable domains use ICANN, private, wildcard and exception rules', () => {
+  for (const [host, expected] of [['a.publisher.co.uk', 'publisher.co.uk'], ['co.uk', null],
+    ['a.github.io', 'a.github.io'], ['a.b.ck', 'a.b.ck'], ['www.ck', 'www.ck'], ['127.0.0.1', null]])
+    assert.equal(federated.registrableDomain(host), expected, host);
+});
+
 test('production handler: attribute-release consent and the SP -> IdP -> CAS -> SP chain', async t => {
   const proxy = await productionProxy();
   const consentOwner = async (f, history = [SP_URL]) => {
@@ -858,7 +899,7 @@ test('production handler: attribute-release consent and the SP -> IdP -> CAS -> 
           spEvidence: 'page_name_and_history', attributeCategories: ['affiliation', 'organization'], rememberMode: 'service' });
         const submit = f.actions.find(a => a.action === 'consentSubmit');
         assert.equal(submit.accept, '_eventId_proceed');
-        assert.ok(submit.remember.includes('_shib_idp_rememberConsent'));
+        assert.deepEqual(submit.remember, ['_shib_idp_rememberConsent']);
         assert.ok(!submit.remember.includes('_shib_idp_globalConsent'), 'Never choose global consent');
         assert.ok(!JSON.stringify(result.body).includes('member@uestc.edu.cn'), 'Attribute values never leave the page');
         assert.equal(f.sensitiveReads, 0);
@@ -922,6 +963,23 @@ test('production handler: attribute-release consent and the SP -> IdP -> CAS -> 
         assert.deepEqual(f.actions.find(a => a.action === 'consentSubmit').remember, []);
       } finally { await proxy.release(owner); }
     });
+    for (const disabled of [false, true]) {
+      await t.test('preselected global consent, disabled=' + disabled, async () => {
+        const f = consentFixture({ consent: { options: [{ ...SHIB_OPTIONS[2], checked: true, disabled }] } });
+        const owner = await consentOwner(f);
+        try {
+          const result = redacted(plain(await proxy.access(owner)));
+          if (disabled) {
+            assert.equal(result.reason, 'unsafe_remember');
+            assert.equal(result.handoffRequired, true);
+            assert.equal(f.actions.length, 0);
+          } else {
+            assert.equal(result.state, 'attribute_consent_submitted');
+            assert.deepEqual(f.actions.find(a => a.action === 'consentSubmit').remember, []);
+          }
+        } finally { await proxy.release(owner); }
+      });
+    }
     await t.test('allowAutofill:false only observes an eligible consent page', async () => {
       const f = consentFixture(); const owner = await consentOwner(f);
       try {
@@ -1009,6 +1067,72 @@ test('production handler: CARSI terms-of-use page and SP evidence', async t => {
     return owner;
   };
   try {
+    const vendor = 'https://vendor.example.test/';
+    const issuer = 'https://sp.vendor.example.test/shibboleth';
+    const cases = [
+      ['Wiley', 'https://onlinelibrary.wiley.com/', 'https://onlinelibrary.wiley.com/shibboleth', 'saml_request_issuer'],
+      ['Clarivate', 'https://www.webofknowledge.com/', 'https://sp.tshhosting.com/shibboleth', 'saml_request_issuer'],
+      ['new IEEE identifier', SP_URL, 'https://login.ieee.org/new-sp', 'publisher_host_and_history'],
+      ['same registrable domain', vendor, issuer, 'https_same_registrable_domain'],
+      ['different publisher', SP_URL, issuer, 'saml_issuer_unlisted'],
+      ['third-party host', vendor, 'https://hosted.else.test/shibboleth?session=synthetic_query_canary', 'saml_issuer_unlisted'],
+      ['private suffix', 'https://vendor.github.io', 'https://other.github.io/sp', 'saml_issuer_unlisted'],
+      ['HTTP source', 'http://vendor.example.test/', issuer, 'insecure_source'],
+      ['no source', null, issuer, 'no_evidence'],
+      ['unrelated known issuer', vendor, 'https://dl.acm.org/shibboleth', 'saml_issuer_without_history'],
+    ];
+    for (const [name, source, saml, evidence] of cases) {
+      await t.test(name, async () => {
+        const f = consentFixture({ spName: name === 'new IEEE identifier' ? 'IEEE' : 'Example Vendor Portal' });
+        const owner = await open(f, { history: [...(source ? [source] : []), 'https://ds.carsi.edu.cn/'], saml });
+        try {
+          const result = redacted(plain(await proxy.access(owner)));
+          const eligible = ['saml_request_issuer', 'publisher_host_and_history', 'https_same_registrable_domain'].includes(evidence);
+          assert.equal(result.state, eligible ? 'attribute_consent_submitted' : 'attribute_consent_required', name);
+          assert.equal((result.consent || result).spEvidence, evidence);
+          if (name === 'third-party host') {
+            assert.equal(result.spEntityId, 'https://hosted.else.test/shibboleth');
+            assert.equal(result.handoffRequired, false);
+          }
+          assert.equal(f.actions.length, eligible ? 1 : 0);
+        } finally { await proxy.release(owner); }
+      });
+    }
+    for (const [name, options, reason] of [
+      ['mixed rows', { attributes: [{ id: 'o', label: '所属机构' }, { label: '邮箱' }] }, 'personal_attributes'],
+      ['ambiguous label', { attributes: [{ label: 'Organization tracking code' }] }, 'attributes_not_allowed'],
+      ['anonymous ID', { attributes: [{ id: 'eduPersonTargetedID' }] }, 'attributes_not_allowed'],
+      ['entitlement', { attributes: [{ id: 'eduPersonEntitlement' }] }, 'attributes_not_allowed'],
+      ['unknown', { attributes: [{ id: 'other' }] }, 'attributes_not_allowed'],
+      ['email', { attributes: [{ id: 'mail' }] }, 'personal_attributes'],
+      ['unknown IdP', { url: 'https://idp.example.test/login' }, 'idp_unverified'],
+      ['GET', { consent: { method: 'get' } }, 'insecure_form'],
+      ['off-origin POST', { consent: { action: 'https://external.example.test/submit' } }, 'insecure_form'],
+      ['second form', { extra: { login: true } }, 'ambiguous_form']
+    ]) {
+      await t.test('reject group-only exception: ' + name, async () => {
+        const f = consentFixture({ spName: 'Example Vendor Portal', ...options });
+        const owner = await open(f, { history: [vendor], saml: issuer });
+        try {
+          const result = redacted(plain(await proxy.access(owner)));
+          assert.equal(result.reason, reason);
+          assert.equal(result.handoffRequired, true);
+          assert.equal(f.actions.length, 0);
+        } finally { await proxy.release(owner); }
+      });
+    }
+    await t.test('external navigation discards the prior flow and HTTPS evidence', async () => {
+      const f = consentFixture({ spName: 'Example Vendor Portal' });
+      const owner = await open(f, { history: [vendor], saml: issuer });
+      try {
+        proxy.visit(owner, 'https://else.test/');
+        proxy.visit(owner, vendor);
+        proxy.visit(owner, IDP_URL);
+        const result = redacted(plain(await proxy.access(owner)));
+        assert.equal(result.spEvidence, 'came_from_unlisted_host');
+        assert.equal(f.actions.length, 0);
+      } finally { await proxy.release(owner); }
+    });
     await t.test('SAML Issuer = IEEE: agree to the terms in the background', async () => {
       const f = termsFixture(); const owner = await open(f, { saml: 'https://ieeexplore.ieee.org/shibboleth-sp' });
       try {
@@ -1067,6 +1191,7 @@ test('production handler: CARSI terms-of-use page and SP evidence', async t => {
       try {
         const result = await proxy.post(`/v2/tabs/${owner.targetId}/access`, { allowAutofill: true, maxSteps: 4 }, owner.token);
         record('UESTC terms then release', 'actual-production-HTTP-router', result, c);
+        assert.equal(result.body.steps[1].spEvidence, 'saml_request_issuer');
         assert.deepEqual(result.body.steps.map(step => step.state), ['attribute_consent_submitted', 'attribute_consent_submitted', 'ready'],
           JSON.stringify(result.body));
         assert.equal(c.index, 2);

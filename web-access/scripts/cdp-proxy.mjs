@@ -7,7 +7,7 @@ import { startPageDownload, downloadUrlAllowed } from './download-page.mjs';
 import { loginAutofillExpression, loginFormProgram, accessProbe } from './browser-access.mjs';
 import { readLoginCredential, credentialStoreInfo } from './login-credentials.mjs';
 import { loadFederatedProviders, hostMatches, classifyReleaseAttributes, classifyTermsStatement, consentPageProgram,
-  extractSamlRequestInfo } from './federated-access.mjs';
+  registrableDomain, extractSamlRequestInfo } from './federated-access.mjs';
 import { createPageFrames, FrameError } from './page-frames.mjs';
 import http from 'node:http';
 import os from 'node:os';
@@ -502,11 +502,7 @@ function handleCdpMessage(message) {
     if (!owner || !rawUrl) return;
     recordTabHost(owner, rawUrl);
     const saml = extractSamlRequestInfo(rawUrl, params.request?.postData);
-    if (saml) {
-      if (!Array.isArray(owner.samlRequests)) owner.samlRequests = [];
-      owner.samlRequests.push({ ...saml, at: Date.now() });
-      if (owner.samlRequests.length > 10) owner.samlRequests.splice(0, owner.samlRequests.length - 10);
-    }
+    if (saml?.spEntityId && owner.inFederation) owner.samlRequest = saml;
   } else if (method === 'Fetch.requestPaused') {
     const policy = downloadPolicies.get(sessionId);
     const guard = policy ? null : loginGuards.get(sessionId);
@@ -647,15 +643,33 @@ function requireActive(task) {
 }
 
 function recordTabHost(entry, rawUrl) {
-  let host;
-  try {
-    const url = new URL(rawUrl);
-    if (!['https:', 'http:'].includes(url.protocol)) return;
-    host = url.hostname.toLowerCase();
-  } catch { return; }
-  if (!Array.isArray(entry.hosts)) entry.hosts = [];
-  if (entry.hosts.at(-1) !== host) entry.hosts.push(host);
-  if (entry.hosts.length > 30) entry.hosts.splice(0, entry.hosts.length - 30);
+  let url;
+  try { url = new URL(rawUrl); } catch { return; }
+  const host = url.hostname.toLowerCase();
+  const protocol = url.protocol;
+  if (entry.lastHost === host && entry.lastProtocol === protocol) return;
+  entry.lastHost = host;
+  entry.lastProtocol = protocol;
+  const providers = loadFederatedProviders();
+  const idp = providers.identityProviders.find(item => item.hosts.includes(host) || item.loginHosts.includes(host));
+  const discovery = providers.discoveryServices.some(item => hostMatches(host, item.hosts));
+  if (protocol === 'https:' && (idp || discovery)) {
+    if (entry.idpId && (discovery || (idp && entry.idpId !== idp.id))) {
+      entry.source = null;
+      entry.samlRequest = null;
+      entry.insecureChain = true;
+    }
+    if (idp) entry.idpId = idp.id;
+    entry.inFederation = true;
+    return;
+  }
+  // Start a new flow on every external hop. Never carry an old issuer,
+  // an opener's history or a prior HTTPS visit through an HTTP intermediary.
+  entry.source = ['http:', 'https:'].includes(protocol) ? { host, protocol } : null;
+  entry.samlRequest = null;
+  entry.idpId = null;
+  entry.inFederation = false;
+  entry.insecureChain = protocol !== 'https:';
 }
 
 function ownTab(task, targetId, kind, openerId = null, info = {}, options = {}) {
@@ -674,10 +688,8 @@ function ownTab(task, targetId, kind, openerId = null, info = {}, options = {}) 
     generation: 0,
     title: info.title || '',
     url: info.url || 'about:blank',
-    // Hosts this tab has visited, oldest first. Used to verify that a SAML
-    // consent page was reached from a listed service provider.
-    hosts: [...(openerOwner?.hosts || [])],
-    samlRequests: [...(openerOwner?.samlRequests || [])],
+    source: null,
+    samlRequest: null,
   };
   recordTabHost(entry, entry.url);
   tabOwners.set(targetId, entry);
@@ -2128,7 +2140,7 @@ async function downloadViaPage(task, targetId, body) {
         const code = policy.blocked ? 'unexpected_origin' : String(probe.code || 'download_failed');
         const mapped = code === 'http_401' ? 'auth_required'
           : code === 'http_403' ? 'access_denied'
-            : ['http_418', 'http_429'].includes(code) ? 'challenge'
+            : code === 'http_429' ? 'rate_limited' : code === 'http_418' ? 'challenge'
               : code.startsWith('http_') ? 'access_denied'
                 : ['too_large', 'not_pdf', 'incomplete', 'download_timeout'].includes(code) ? code
                   : 'download_failed';
@@ -2277,41 +2289,43 @@ function loginOutcome(probe, submitted, guard, extra, statusKey) {
 const PERSONAL_ATTRIBUTE_CATEGORIES = new Set(['name', 'email', 'person_id', 'phone']);
 const PROGRESS_STATES = new Set(['login_submitted', 'attribute_consent_submitted']);
 
-// Which listed SP will receive the attributes, strongest evidence first:
-// 1. the SP entityID in the SAML request this tab sent to this IdP, which must
-//    belong to a listed SP whose host the tab visited;
-// 2. the SP named on the page, plus that SP's host in this tab's history;
-// 3. the tab came straight from a listed SP host to this IdP (only
-//    discovery services in between) and no SAML request said otherwise.
+// Only the immediate external source in this tab may vouch for the recipient.
 function verifyServiceProvider(owner, idpHost, consent, providers) {
-  const hosts = owner?.hosts || [];
-  const visited = (entry) => hosts.some((value) => value !== idpHost && hostMatches(value, entry.hosts));
-  const listed = providers.serviceProviders.filter((entry) => !hostMatches(idpHost, entry.hosts));
-  const requests = (owner?.samlRequests || []).filter((item) => item.host === idpHost && item.spEntityId);
-  const latest = requests.at(-1);
-  if (latest) {
-    const entry = listed.find((item) => item.entityIds.includes(latest.spEntityId));
-    if (entry && visited(entry)) return { entry, evidence: 'saml_request_issuer' };
-    // A known SAML requester outside the list (or not visited) is never overridden.
-    return { entry: null, evidence: entry ? 'saml_issuer_without_history' : 'saml_issuer_unlisted' };
+  const source = owner?.source;
+  const issuer = owner?.samlRequest?.host === idpHost ? owner.samlRequest.spEntityId : null;
+  const entries = providers.serviceProviders;
+  const listed = issuer ? entries.filter(entry => entry.entityIds.includes(issuer)) : [];
+  const from = source?.protocol === 'https:' && !owner.insecureChain
+    ? entries.filter(entry => hostMatches(source.host, entry.hosts)) : [];
+  if (listed.length > 1 || from.length > 1) return { evidence: 'ambiguous' };
+  if (listed.length) return from.includes(listed[0])
+    ? { entry: listed[0], evidence: 'saml_request_issuer' } : { evidence: 'saml_issuer_without_history' };
+  if (!source) return { evidence: 'no_evidence' };
+  if (source.protocol !== 'https:' || owner.insecureChain) return { evidence: 'insecure_source' };
+  if (issuer) {
+    let url;
+    try { url = new URL(issuer); } catch { return { evidence: 'saml_issuer_unlisted' }; }
+    const unlisted = { evidence: 'saml_issuer_unlisted' };
+    if (url.protocol !== 'https:' || url.username || url.password || url.port) return unlisted;
+    // Never echo request parameters, credentials, fragments or opaque identifiers.
+    const path = /^\/(?:(?:oa|sp|sso|saml2?|shibboleth|metadata)\/){0,4}(?:shibboleth(?:-sp)?|entity|saml2?|metadata|sp)?\/?$/i.test(url.pathname)
+      ? url.pathname : '';
+    unlisted.spEntityId = url.origin + path;
+    if (url.search || url.hash) return unlisted;
+    if (from.length && hostMatches(url.hostname, from[0].hosts) &&
+        (!consent.spMatches?.length || consent.spMatches.includes(from[0].id)))
+      return { entry: from[0], evidence: 'publisher_host_and_history' };
+    const domain = registrableDomain(source.host);
+    if (!from.length && consent.kind !== 'terms' && domain && domain === registrableDomain(url.hostname) &&
+        !entries.some(entry => hostMatches(url.hostname, entry.hosts)) && !consent.spMatches?.length)
+      return { groupOnly: true, evidence: 'https_same_registrable_domain' };
+    return unlisted;
   }
-  const named = listed.filter((entry) => consent.spMatches?.includes(entry.id) && visited(entry));
-  if (named.length === 1) return { entry: named[0], evidence: 'page_name_and_history' };
-  if (named.length > 1) return { entry: null, evidence: 'ambiguous' };
-  const isDiscovery = (value) => providers.discoveryServices.some((entry) => hostMatches(value, entry.hosts)) ||
-    providers.identityProviders.some((entry) => hostMatches(value, [...entry.hosts, ...entry.loginHosts]));
-  const index = hosts.lastIndexOf(idpHost);
-  for (let i = (index < 0 ? hosts.length : index) - 1; i >= 0; i--) {
-    if (isDiscovery(hosts[i])) continue;
-    const entry = listed.find((item) => hostMatches(hosts[i], item.hosts));
-    return entry ? { entry, evidence: 'navigation_history' } : { entry: null, evidence: 'came_from_unlisted_host' };
-  }
-  return { entry: null, evidence: 'no_evidence' };
+  if (!from.length) return { evidence: 'came_from_unlisted_host' };
+  if (consent.spMatches?.length && !consent.spMatches.includes(from[0].id)) return { evidence: 'name_mismatch' };
+  return { entry: from[0], evidence: consent.spMatches?.length ? 'page_name_and_history' : 'navigation_history' };
 }
 
-// SAML/Shibboleth attribute-release consent. Authorised by the user as a
-// routine login step only for non-personal attributes released to a listed
-// service provider that this tab actually came from.
 async function handleConsentStep(task, targetId, sessionId, consent, providers, spNames, body) {
   const stop = (reason, extra = {}) => ({ state: 'attribute_consent_required', failureCode: 'attribute_consent_required',
     interactionRequired: true, handoffRequired: reason !== 'observe_only', reason, ...extra });
@@ -2329,23 +2343,29 @@ async function handleConsentStep(task, targetId, sessionId, consent, providers, 
     : classifyReleaseAttributes(consent.attributes, providers.autoConsentCategories);
   const details = { consentType: consent.kind === 'terms' ? 'terms_of_use' : 'attribute_release',
     attributeCategories: classification.categories };
+  if (!providers.identityProviders.some(entry => entry.hosts.includes(host)) || pageOrigin !== 'https://' + host)
+    return stop('idp_unverified', details);
   const verified = verifyServiceProvider(owner, host, consent, providers);
-  if (!verified.entry) return stop('sp_unverified', { ...details, spEvidence: verified.evidence });
-  details.serviceProvider = verified.entry.id;
   details.spEvidence = verified.evidence;
-  const knownIdp = providers.identityProviders.some((entry) => hostMatches(host, entry.hosts));
-  if (['generic', 'terms'].includes(consent.kind) && !knownIdp) return stop('idp_unverified', details);
+  if (verified.spEntityId) details.spEntityId = verified.spEntityId;
+  if (verified.entry) details.serviceProvider = verified.entry.id;
+  if (verified.groupOnly) {
+    const extra = classification.categories.filter(value => !['affiliation', 'organization'].includes(value));
+    if (extra.length && classification.autoConsent) return stop('attributes_not_allowed', { ...details, blockedCategories: extra });
+  }
   if (classification.unparsed) return stop('attributes_unparsed', details);
   if (!classification.autoConsent) {
     const personal = classification.blocked.some((category) => PERSONAL_ATTRIBUTE_CATEGORIES.has(category));
     return stop(personal ? 'personal_attributes' : 'attributes_not_allowed', { ...details, blockedCategories: classification.blocked });
   }
+  if (!verified.entry && !verified.groupOnly)
+    return stop('sp_unverified', { ...details, handoffRequired: !details.spEntityId });
   if (!body.allowAutofill || body.allowAttributeConsent === false) return stop('observe_only', { ...details, consentEligible: true });
   const attemptKey = `${task.id}:${targetId}:consent:${consent.kind}:${host}:${consent.path}:${consent.flowStep || ''}`;
   if (loginAttempts.has(attemptKey)) return stop('already_attempted', details);
   loginAttempts.set(attemptKey, Date.now());
   const { value: submitted } = await fallbackEval(sessionId,
-    `(${consentPageProgram.toString()})(${JSON.stringify({ submit: true, spNames })})`);
+    `(${consentPageProgram.toString()})(${JSON.stringify({ submit: true, spNames, expected: consent })})`);
   if (submitted?.status !== 'submitted') return stop(submitted?.status || 'submit_unknown', details);
   return { state: 'attribute_consent_submitted', failureCode: null, interactionRequired: false, handoffRequired: false,
     reason: 'attribute_release', consent: { ...details, rememberMode: submitted.rememberMode } };
@@ -2383,7 +2403,8 @@ async function handleBrowserAccess(task, targetId, body) {
     const beforeUrl = tabOwners.get(targetId)?.url;
     result = await accessStep(task, targetId, sessionId, body);
     steps.push({ state: result.state, ...(result.loginMethod ? { loginMethod: result.loginMethod } : {}),
-      ...(result.reason ? { reason: result.reason } : {}) });
+      ...(result.reason ? { reason: result.reason } : {}),
+      ...(result.consent?.spEvidence ? { spEvidence: result.consent.spEvidence } : {}) });
     if (!PROGRESS_STATES.has(result.state)) break;
     if (maxSteps === 1) break;
     await settleAfterStep(targetId, sessionId, beforeUrl);
@@ -2405,10 +2426,11 @@ async function accessStep(task, targetId, sessionId, body) {
   const spNames = Object.fromEntries(providers.serviceProviders.map((entry) => [entry.id, entry.names]));
   const { value: consent } = await fallbackEval(sessionId,
     `(${consentPageProgram.toString()})(${JSON.stringify({ submit: false, spNames })})`);
-  if (consent?.consent) return handleConsentStep(task, targetId, sessionId, consent, providers, spNames, body);
   const { value: probe } = await fallbackEval(sessionId, `(${accessProbe.toString()})()`);
   if (!probe || typeof probe !== 'object') throw new ApiError(502, 'action_timeout', 'Access probe did not return a state.');
-  if (probe.handoffRequired || !body.allowAutofill || probe.state !== 'auth_required') return probe;
+  if (probe.handoffRequired || ['access_denied', 'rate_limited', 'page_pending'].includes(probe.state)) return probe;
+  if (consent?.consent) return handleConsentStep(task, targetId, sessionId, consent, providers, spNames, body);
+  if (!body.allowAutofill || probe.state !== 'auth_required') return probe;
   if (downloadPolicies.has(sessionId) || loginGuards.has(sessionId)) return { ...probe, autofillStatus: 'busy' };
   const { value: form } = await fallbackEval(sessionId, loginAutofillExpression(false, { allowScriptSubmit: true }));
   if (form?.status === 'ready') {

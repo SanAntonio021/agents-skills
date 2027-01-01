@@ -197,10 +197,10 @@ Body 为 `{}`。只有 `handoff` task 可以恢复，且至少一个自建或已
 新增访问契约，仍须 Bearer task token、JSON body 和幂等键：
 
 ```json
-{"allowAutofill":true, "allowCredentialHelper":true, "account":"<可选，本机凭据中的账号>", "maxSteps":4, "allowAttributeConsent":true}
+{"allowAutofill":true, "allowCredentialHelper":true, "account":"<可选，本机凭据中的账号>", "maxSteps":6, "allowAttributeConsent":true}
 ```
 
-`maxSteps`（1–6，默认 1）让 Broker 在一次请求里连续处理属性释放同意页和登录页，每步之后等页面跳转再重新判断，结果附 `steps`。同意页和使用条款声明页返回 `attribute_consent_submitted`（附 `consent.consentType`、`serviceProvider`、`spEvidence`、`attributeCategories`、`rememberMode`）或 `attribute_consent_required`（附 `reason`、`spEvidence`、`attributeCategories`、`blockedCategories`）；Broker 为此被动开启本标签的 Network 事件，只从顶层文档请求里读 SAML 请求的 SP entityID；`allowAttributeConsent:false` 时只观察。条件见[机构联合登录](federated-login.md)。
+`maxSteps`（1–6，默认 1）让 Broker 在一次请求里连续处理属性释放同意页和登录页，每步之后等页面跳转再重新判断，结果附 `steps`。同意页和使用条款声明页返回 `attribute_consent_submitted`（附 `consent.consentType`、`serviceProvider`、`spEvidence`、`attributeCategories`、`rememberMode`）或 `attribute_consent_required`（附 `reason`、`spEvidence`、`attributeCategories`、`blockedCategories`，陌生服务可附脱敏 `spEntityId`）；Broker 为此被动开启本标签的 Network 事件，只从顶层文档请求里读 SAML 请求的 SP entityID；`allowAttributeConsent:false` 时只观察。条件见[机构联合登录](federated-login.md)。
 
 返回脱敏的 `state`、`failureCode`、`handoffRequired`、`interactionRequired`，可附 `reason`、`autofillStatus`、`loginMethod`、`credentialStatus`、`submitMode`、`networkGuard`；不返回密码、账号、Cookie、认证头或验证码值。`allowAutofill:false` 仅观察。`true` 时 Broker 先走浏览器自动填充：账号和密码框都已自动填充时提交一次（`loginMethod:"browser_autofill"`）。浏览器只给原生账号下拉框或没有填入（`autofillStatus` 为 `identity_not_filled`、`password_not_filled`）时，除非 `allowCredentialHelper:false`，Broker 改用本机凭据助手（`loginMethod:"credential_helper"`），细节见[登录与用户接管](cdp-lifecycle.md#本机凭据助手)。同一 task、tab、host 和路径只尝试一次，未知提交结果不能重放。`ready` 只表示访问探针未发现阻碍，`login_submitted` 只表示已尝试提交，均不证明机构订阅或 PDF 已取得。
 
@@ -209,8 +209,8 @@ Body 为 `{}`。只有 `handoff` task 可以恢复，且至少一个自建或已
 `state` 的判定只看当前可见、激活的表单：“验证码登录”“短信登录”“扫码登录”“Sign in with a one-time code”这类切换入口、标签和链接文字先剔除，隐藏面板里的输入框不计；激活的密码表单旁出现可见验证码输入框或“请输入……验证码”这类明确提示，才返回 `verification_required` 或 `user_handoff_required`。
 
 - 常规登录自动填充与提交归 Broker；业务客户端只消费状态，不另写登录脚本。
-- `interactionRequired:true` 不等于人工接管：图形/滑块验证由 `web-access` 页面动作、邮箱验证码由获授权邮件工具按实际能力处理，不承诺全部自动成功。
-- `handoffRequired` 是 Broker 对短信、动态口令、刷脸或系统级验证等页面的判断，不是调用 `/handoff` 的唯一条件。常规登录经允许的自动尝试和安全录入仍失败时，调用方也应主动交接实际登录页并等待用户；保留原 failureCode，不伪报强验证。宿主明确拒绝或站点权限拒绝另行处理，不绕过。handoff 期间禁读、禁截图、禁修改，resume 后回读。
+- 可见验证码（包括图形、滑块、邮箱）和明确人机挑战返回 `verification_required` 或 `challenge`，均为 `handoffRequired:true`，禁止自动解答或绕过。纯 429 返回 `rate_limited`，纯 403 返回 `access_denied`，脚本过渡页返回 `page_pending`，三者都不要求用户接管。仅过渡页可有界等待后复查。
+- `handoffRequired` 是 Broker 对验证码、人机验证、短信、动态口令、刷脸或系统级验证等页面的判断，不是调用 `/handoff` 的唯一条件。常规登录经允许的自动尝试和安全录入仍失败时，调用方也应主动交接实际登录页并等待用户；保留原 failureCode，不伪报强验证。宿主明确拒绝或站点权限拒绝另行处理，不绕过。handoff 期间禁读、禁截图、禁修改，resume 后回读。
 - 发送消息、提交申请、扩大权限或付款不是常规登录，须核对明确目标与授权。
 
 此处规定接口行为；源码存在、能力声明、独立行为验收和真实站点验收应分别核对，不能互相替代。
@@ -260,7 +260,7 @@ Body 为 `{}`。只有 `handoff` task 可以恢复，且至少一个自建或已
 业务失败另附分类，不覆盖上述协议状态或既有 CLI 状态：
 
 - 控制层：`cdp_unreachable`、`tab_create_failed`、`action_timeout`、`browser_restart_required`。
-- 站点层：`auth_required`、`verification_required`、`access_denied`、`challenge`、`user_handoff_required`、`attribute_consent_required`。
+- 站点层：`auth_required`、`verification_required`、`rate_limited`、`page_pending`、`access_denied`、`challenge`、`user_handoff_required`、`attribute_consent_required`。
 - 文件层：`not_pdf`、`incomplete`、`identity_mismatch`、`too_large`、`download_timeout`。
 
 401/403/429/418、访问检查页和挑战不做无界重试；仅在控制证据失败时恢复控制层，仍受阻则保留站点原因。不能把它们直接写成学校无订阅，也不能把控制恢复当作下载成功。

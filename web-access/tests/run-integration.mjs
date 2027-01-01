@@ -2816,14 +2816,14 @@ main().catch(() => {
       ], env);
       await waitUntil(async () => {
         const h = await getHealth(proxyPort);
-        return h?.connected === true && h?.chromePort === mock1.port;
+        return h?.connected === true && h.cdp?.lastHandshakeAt && h.chromePort === mock1.port;
       }, 'proxy connected via --devtools-path');
       mock2 = await startMockCdpServer('edge');
       fs.writeFileSync(customDevTools, `${mock2.port}\n/devtools/browser/edge\n`, 'utf8');
       await mock1.close();
       await waitUntil(async () => {
         const h = await getHealth(proxyPort);
-        return h?.connected === true && h?.chromePort === mock2.port;
+        return h?.connected === true && h.cdp?.lastHandshakeAt && h.chromePort === mock2.port;
       }, 'proxy reconnected via --devtools-path to mock2');
       const finalLog = fs.readFileSync(logFile, 'utf8');
       assert.match(finalLog, /Invalid broker profile mode: invalid-mode/);

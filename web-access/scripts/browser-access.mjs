@@ -164,10 +164,10 @@ export function accessProbe() {
     try {
       if (typeof getComputedStyle === 'function') {
         const style = getComputedStyle(node);
-        if (style && (style.visibility === 'hidden' || style.display === 'none')) return false;
+        if (style && (style.visibility === 'hidden' || style.display === 'none' || style.opacity === '0')) return false;
       }
     } catch (_) {}
-    return true;
+    return [...node.getClientRects()].some(rect => rect.width !== 0 && rect.height !== 0);
   };
   const rawText = ((document.title || '') + '\n' + (document.body?.innerText || '').slice(0, 16000));
   // Login-method switch entries ("验证码登录", "短信登录", "Sign in with SMS") are
@@ -195,14 +195,35 @@ export function accessProbe() {
 
   const inputs = [...document.querySelectorAll('input')].filter(visible);
   const inputHints = inputs.map(node => [node.type, node.name, node.id, node.autocomplete,
-    node.getAttribute('placeholder'), node.getAttribute('aria-label')].filter(Boolean).join(' '));
+    node.getAttribute('placeholder'), node.getAttribute('aria-label'),
+    ...[...(node.labels || [])].map(label => label.innerText)].filter(Boolean).join(' '));
   const hints = inputHints.join(' ');
   const activePassword = inputs.some(node => String(node.type || '').toLowerCase() === 'password');
-  const visualWidget = [...document.querySelectorAll('iframe[src*="recaptcha"],iframe[src*="hcaptcha"],.geetest_panel')]
-    .some(node => visible(node) && !/size=invisible/i.test(node.getAttribute('src') || ''));
-
-  if (/403\s+access denied|access denied|forbidden|automated access/i.test(rawText))
+  const visualWidget = [...document.querySelectorAll('iframe,img,.geetest_panel,.cf-turnstile,.g-recaptcha,.h-captcha')].some(node => {
+    const src = node.getAttribute('src') || '';
+    if (!visible(node) || /size=invisible/i.test(src) || node.getAttribute('data-size') === 'invisible') return false;
+    if (node.matches('.geetest_panel,.cf-turnstile,.g-recaptcha,.h-captcha')) return true;
+    const hint = [node.id, node.getAttribute('title'), node.getAttribute('alt')].join(' ');
+    if (node.tagName === 'IMG') return /^(?:\s*(?:captcha|验证码|图形验证码|图片验证码)\s*)+$/i.test(hint) ||
+      /(?:^|\/)(?:captcha|verifycode)(?:[.\/?]|$)/i.test(src);
+    return /recaptcha|hcaptcha|challenges\.cloudflare\.com\/|turnstile/i.test(src + ' ' + hint);
+  });
+  const lead = rawText.slice(0, 1200);
+  const handoff = (state, reason) => ({ state, failureCode: state, interactionRequired: false, handoffRequired: true, reason });
+  if (visualWidget || /captcha|verify[_-]?code|vcode|滑块|图形验证码|图片验证码|拼图/i.test(hints) ||
+      /(?:请输入|请填写|输入)(?:图形|图片)验证码|拖动.{0,12}(?:滑块|拼图).{0,12}验证/i.test(lead))
+    return handoff('verification_required', 'visual_verification');
+  if (/(?:^|\n|:)\s*(?:please\s+)?(?:verify(?:ing)? (?:that )?you are (?:a )?human|complete the security check|prove (?:that )?you(?:'re| are) not a robot|i(?:'m| am) not a robot|请完成.{0,8}人机验证|请证明你不是机器人|请验证您是人类|人机验证\s*(?:$|\n))|our systems have detected unusual traffic/i.test(lead) ||
+      (/unusual traffic/i.test(lead) && /^scholar\.google\./i.test(location.hostname)))
+    return handoff('challenge', 'site_challenge');
+  const status = rawText.slice(0, 300);
+  if (/^\s*(?:HTTP\s+)?(?:429\b|too many requests|rate limit(?:ed| exceeded))/im.test(status))
+    return { state: 'rate_limited', failureCode: 'rate_limited', interactionRequired: false, handoffRequired: false, reason: 'rate_limited' };
+  if (/^\s*(?:HTTP\s+)?(?:403\b|access denied|forbidden|automated access (?:is )?(?:denied|forbidden))/im.test(status))
     return { state: 'access_denied', failureCode: 'access_denied', interactionRequired: false, handoffRequired: false, reason: 'site_denied' };
+  if (/\/checkjs\.cfm$/i.test(location.pathname) ||
+      /^\s*(?:cloudflare:\s*)?(?:please wait|checking your browser)\b/im.test(status))
+    return { state: 'page_pending', failureCode: 'page_pending', interactionRequired: false, handoffRequired: false, reason: 'script_transition' };
   // While a password form is active, a code requirement must show up as a
   // visible input or as an explicit instruction ("请输入短信验证码"); a bare
   // mention such as help text does not count. Prompts without an input (face,
@@ -211,22 +232,20 @@ export function accessProbe() {
   const strongPrompt = /face (?:recognition|verification)|刷脸|人脸识别|windows security|系统安全|安全密钥|security key/i;
   const strongCodeWords = '(?:authenticator|动态口令|totp|短信验证码|sms.?(?:code|verification))';
   const strongCode = new RegExp(strongCodeWords, 'i');
-  const strongCodeText = activePassword ? new RegExp(instruction + strongCodeWords, 'i') : strongCode;
+  const strongCodeText = new RegExp(instruction + strongCodeWords, 'i');
   if (strongPrompt.test(text) || strongCode.test(hints) || strongCodeText.test(text))
     return { state: 'user_handoff_required', failureCode: 'user_handoff_required', handoffRequired: true, interactionRequired: false, reason: 'strong_authentication' };
-  if (/captcha|滑块|图形验证码|图片验证码|拖动.*验证|拼图|recaptcha|hcaptcha/i.test(text + ' ' + hints) || visualWidget)
-    return { state: 'verification_required', failureCode: 'verification_required', interactionRequired: true, handoffRequired: false, reason: 'visual_verification' };
   const codeWords = '(?:验证码|校验码|动态码|verification code|one.time.(?:code|password)|\\botp\\b)';
   const codePattern = new RegExp(codeWords, 'i');
-  const codeText = activePassword ? new RegExp(instruction + codeWords, 'i') : codePattern;
+  const codeText = new RegExp(instruction + codeWords, 'i');
   if (codePattern.test(hints) || codeText.test(text)) {
     // Judge the channel from the code field and page text, not from an email-type account field.
     const codeHints = inputHints.filter(value => codePattern.test(value)).join(' ');
-    return { state: 'verification_required', failureCode: 'verification_required', interactionRequired: true, handoffRequired: false,
-      reason: /email|e-mail|邮箱|电子邮件/i.test(text + ' ' + codeHints) ? 'email_code' : 'verification_method_unresolved' };
+    return handoff('verification_required',
+      /email|e-mail|邮箱|电子邮件/i.test(text + ' ' + codeHints) ? 'email_code' : 'verification_method_unresolved');
   }
-  if (/unusual traffic|too many requests|rate limit|verify you are human|checking your browser|cloudflare|access check/i.test(rawText))
-    return { state: 'challenge', failureCode: 'challenge', interactionRequired: true, handoffRequired: false, reason: 'site_challenge' };
+  if (!activePassword && /access provided by|brought to you by/i.test(rawText))
+    return { state: 'ready', failureCode: null, interactionRequired: false, handoffRequired: false };
   if (activePassword || /sign in|log in|single sign.on|institutional login|登录|统一身份认证/i.test(rawText))
     return { state: 'auth_required', failureCode: 'auth_required', interactionRequired: true, handoffRequired: false, reason: 'login' };
   return { state: 'ready', failureCode: null, interactionRequired: false, handoffRequired: false };

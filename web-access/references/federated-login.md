@@ -4,39 +4,34 @@
 
 ## 授权来源与边界
 
-2026-11-22 用户明确授权：向学术出版商或数据库释放非个人的机构属性，属于常规登录步骤，同类页面以后在后台自动处理，不再停下来询问。
+学校认证页可能列出要发给出版商的信息。Broker 在提交前逐项检查，提交后核对是否回到目标文章。该授权不包括其他数据共享或新增法律承诺。
 
-授权只覆盖以下情况，其他数据共享和法律承诺仍按原授权规则处理：
+1. 认证站必须是名单中已核实的学校图书馆 IdP 主机，页面与当前标签的 HTTPS 来源一致。只使用本标签紧邻进入发现服务或学校认证前的 HTTPS 来源。回到外部站点即开始新一段记录，不沿用上次的 SAML 请求或父标签的来源。
+2. 优先核对当前 SAML 请求的服务标识。标识和来源同属名单内出版商时用 `saml_request_issuer`，出版商换用自己域名下的新标识时用 `publisher_host_and_history`。未观察到标识时才按页面服务名和来源，或直接按来源匹配。名单内允许身份类别、所属机构和匿名标识，已核实的使用条款声明页按明示类别处理。
+3. 名单外服务只允许结构明确的属性释放页。请求只能含 `affiliation` 和/或 `organization`，本标签紧邻的 HTTPS 来源与 HTTPS 标识必须有相同的注册主域名，按[公开后缀表](public_suffix_list.dat)计算，包含私有后缀。满足时记录 `https_same_registrable_domain`。缺少来源、已知标识与来源不符、匿名标识、权限声明、个人信息和未知属性均不适用。
+4. 属性释放表单必须唯一，目标为同源 HTTPS POST，只有一个同意按钮。只选记住本服务。没有该项时切回不记住或取消预选的全局记住。不能确认全局选项已取消时停止。提交前复查页面和属性，变化时不提交。
 
-- **页面**：同意页位于 HTTPS 的机构 IdP origin，是以下两类之一。结构不明的通用页面和使用条款声明页，只在 IdP 已列入名单时才处理。
-  - Shibboleth 或 uApprove 的属性释放表单（如 UESTC 的“信息发布”），按表单里的属性 ID 判断；
-  - Shibboleth 使用条款声明页（如 CARSI 的“关于身份认证与隐私的声明”：一个“我同意此使用条款”复选框，“拒绝”在另一个表单）。这类页面不列属性表，按声明正文里写明的属性类别判断，并勾选同意框后提交。
-- **服务提供商**：按以下顺序取证据，取到第一条就按它判断，结果里的 `spEvidence` 说明用了哪条：
-  1. `saml_request_issuer`：本标签发往该 IdP 的 SAML 请求里的 SP entityID（HTTP-Redirect 的 `SAMLRequest` 解码后的 Issuer、HTTP-POST 正文、Shibboleth 1.x 的 `providerId`）。Broker 被动观察本标签的顶层文档请求取得，不保存请求本身。entityID 必须在名单里，且本标签到过该 SP 的主机；entityID 不在名单中时直接停下，不再看其他证据。
-  2. `page_name_and_history`：页面显示的服务名对应名单中的一个 SP，且本标签到过该 SP 的主机。
-  3. `navigation_history`：没有观察到 SAML 请求时，本标签进入 IdP 之前到过的最后一个主机（发现服务和学校登录主机除外）是名单中的 SP。
-  三条都不满足（如来自名单外主机、或没有任何来源记录）时停下，返回 `sp_unverified` 和对应的 `spEvidence`。
-- **属性**：只限身份类别或从属关系（`eduPersonAffiliation`、`eduPersonScopedAffiliation`）、所属机构（`o`、`schacHomeOrganization`）、匿名或定向标识（`eduPersonTargetedID`、`pairwise-id`）。按属性 ID 判断；没有 ID 时按“身份类别”“所属机构”等显示名判断。认不出的 ID 一律不自动释放。
-- **记住选择**：只选“仅对此服务记住，信息变化时再询问”（Shibboleth 的 `_shib_idp_rememberConsent`）。“以后对所有服务都不再询问”会把同意扩大到名单外的服务，不选；页面只有这一种记住选项时，直接同意、不记住，返回 `rememberMode:"global_only_skipped"`。
+陌生服务的标识与来源跨域时停止提交。可核实标识时返回 `handoffRequired:false`，保留当前任务供助手核实。助手用脱敏 `spEntityId` 查公开 MDQ 或 eduGAIN，核实服务、完整标识与实际出版商域名的对应关系后，才将准确条目写入本机名单，并在原标签重试一次 `/access`。不得依据跳转地址猜测或把共享托管域名加入 `hosts`。无法核实时交用户决定。
 
-以下情况停下交给用户，返回 `state:"attribute_consent_required"`、`handoffRequired:true` 及原因：
+以下情况停止提交，除可先核实的跨域标识外，交给用户，返回 `state:"attribute_consent_required"`、`handoffRequired:true` 及原因：
 
 | `reason` | 含义 |
 |---|---|
 | `personal_attributes` | 请求了姓名、邮箱、学号或工号、手机号等个人属性，`blockedCategories` 给出类别 |
 | `attributes_not_allowed` | 请求了权限声明（entitlement）或认不出的属性 |
 | `sp_unverified` | 服务提供商不在名单中，或本标签不是从该服务提供商来的；`spEvidence` 给出原因（如 `saml_issuer_unlisted`、`came_from_unlisted_host`、`no_evidence`） |
-| `idp_unverified` | 页面 origin 与标签不一致，或结构不明且 IdP 不在名单中 |
+| `idp_unverified` | 页面来源与标签不一致，或认证站未核实 |
 | `attributes_unparsed` | 页面结构解析不出可靠的属性清单 |
 | `ambiguous_form`、`ambiguous_accept`、`insecure_form` | 表单不唯一、找不到唯一的“同意”按钮，或不是同源 HTTPS POST |
+| `unsafe_remember`、`form_changed` | 无法安全选择记住范围，或表单在提交前变化 |
 | `already_attempted` | 本任务已在这一页同意过一次，不重放 |
 
-返回值只含 `consentType`（`attribute_release` 或 `terms_of_use`）、属性类别、服务提供商 ID 和 `spEvidence`，不含属性值；停下时也给出这些字段，便于判断原因。同一路径上的不同 Shibboleth 步骤（URL 的 `execution` 不同）各算一页，各自只尝试一次。
+脱敏结果可含 `consentType`（`attribute_release` 或 `terms_of_use`）、属性类别、服务提供商 ID、`spEvidence` 和去除查询参数等敏感信息的服务标识，不含属性值；停下时也给出这些字段，便于判断原因。同一路径上的不同 Shibboleth 步骤（URL 的 `execution` 不同）各算一页，各自只尝试一次。
 
 ## 从文章页进入学校认证
 
 1. 在日常 Edge 后台打开原文，先查机构授权提示和正文访问权限。需登录时从文章页选择 Institutional Sign In、Access through your institution 等机构入口，避开个人登录。IEEE 的入口见下方实测记录。
-2. 在出版商面板或发现服务中按已确认的学校名称检索，匹配时统一 `&` 与 `and`、`Tech` 与 `Technology`，核对完整校名和认证域名。多项有歧义时停下，不默认选择第一项。
+2. 在出版商面板或发现服务中优先按本机 `defaultIdentityProvider` 对应的已确认校名检索，匹配时统一 `&` 与 `and`、`Tech` 与 `Technology`，核对完整校名和认证域名。多项有歧义时停下，不默认选择第一项。
 3. 到学校认证页后调用本标签的 `/access`，传 `maxSteps:6`。遇可见验证码或人机挑战交用户完成。返回后核对原文和机构权限，再由同一浏览器里的 `paper-download` 执行 `resume` 或 `acquire`。若已通过通用浏览器下载，核对 PDF 后用 `zotero_archive.py` 归档，不对未完成的会话执行 `finalize`。
 
 ## 链路与 `maxSteps`
@@ -47,7 +42,7 @@ UESTC 的实际顺序（2026-11-23 真实页面核实）：IEEE 文章页 → In
 
 ## 名单维护
 
-名单在 [federated-providers.json](federated-providers.json)，分为 `serviceProviders`、`discoveryServices` 和 `identityProviders`，每项写 `id`、`names`（页面上显示的服务名）、`hosts`（主机，含子域），SP 可再写 `entityIds`。本机补充写在 `%LOCALAPPDATA%\web-access\federated-providers.local.json`。`autoConsentCategories` 只能缩小允许范围。
+名单在 [federated-providers.json](federated-providers.json)，分为 `serviceProviders`、`discoveryServices` 和 `identityProviders`，每项写 `id`、`names`（页面上显示的服务名）、`hosts`（主机，含子域），SP 可再写 `entityIds`。本机补充写在 `%LOCALAPPDATA%\web-access\federated-providers.local.json`。同一 `id` 的名称、主机、登录主机和服务标识合并去重。本机可用 `defaultIdentityProvider` 指定 `identityProviders` 中的一项 `id`，未指定或无匹配时不设默认值。`autoConsentCategories` 只能缩小允许范围。
 
 IEEE、Elsevier、Springer、ACM 的标识已通过 InCommon 核实。Wiley Online Library 使用 OpenAthens / SeamlessAccess 元数据中的 `https://onlinelibrary.wiley.com/shibboleth`，带 `sp.` 前缀的另一条属于 Cochrane。Optica、CNKI、IOP、Taylor & Francis、APS、ACS、RSC 和 SAGE 采用 eduGAIN 记录。AIP 与 INFORMS 暂只列域名，不猜标识。
 

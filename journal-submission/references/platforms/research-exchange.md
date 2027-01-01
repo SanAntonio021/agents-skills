@@ -33,7 +33,7 @@ Wiley 文档只能作为 Wiley 租户规则，或作为 IEEE 当前页面的比�
 2. 对照目标期刊当日指南。
 3. 填写后回读值，并更新 `operation_history`。
 4. 机构状态记录为 `matched`、`manually_entered` 或 `not_listed`。
-5. 只查看当前页面要求的 proof/preview。
+5. 核对页面要求的 proof/preview。换稿后可选预览的处理见下文。
 6. 清除阻断错误后，按当前稿件准确提交授权执行并读取平台回执。
 
 
@@ -43,4 +43,12 @@ Wiley 文档只能作为 Wiley 租户规则，或作为 IEEE 当前页面的比�
 
 平台联络人与论文通信作者分开记录；某次系统仅允许一个平台联络人，不限制论文正文通信作者数量。CRediT、推荐审稿人及 Qualifications 由期刊动态启用；没有字段时记为 `not_present`，不向 Cover Letter 强塞名单。Qualifications 曾询问相关 T-MTT 论文，不能扩大成固定引用数量。
 
-Reviewer PDF 只在页面要求时生成或检查，核对顺序、图表、匿名要求、重复和遗漏；必须基于最后上传文件。正文、引用或图件变化后，旧 Reviewer PDF 结论失效。编辑部退回未作决定时保留 Resume Submission 原意，不伪造返修决定；Accepted, Updates Requested 按当前补件页处理。
+编辑部退回未作决定时保留 Resume Submission 原意，不伪造返修决定；Accepted, Updates Requested 按当前补件页处理。
+
+### TTST 初投换稿示例
+
+以下为 IEEE Transactions on Terahertz Science and Technology（TTST）一次初投的操作经验，以当前页面接受的文件类型和提示为准。
+
+1. **替换主稿。** 页面要求 LaTeX 源文件且接受 ZIP 时，多文件工程优先用完整源码包，包含主文件、子文件、文献库、图件和必要的模板依赖。用解压后的工程编译核对。若页面要求选择主文件，选包内实际编译入口。另有 PDF 栏时上传同版 PDF。保存后确认源码包与 PDF 各一份，未重复上传独立的主文件，其他附件保持原样。
+2. **重查进度。** 换稿后返回进度页。若 Additional Information 被标记为需重确认，逐项对照已确认的回答及关联附件，包括投稿信、前期论文与差异说明、代码和数据共享选项。原意未变就沿用已有授权并确认，新增或变化的实质选择另行核实。保存后重查进度。
+3. **核对审稿人版本。** 正文、引用或图件有变动，旧 Reviewer PDF 的检查结果即失效。用最终上传件重新生成并打开预览，核对修改处、图表、匿名要求和送审附件的顺序、遗漏与重复。按页面区分送审文件和仅编辑可见的文件。若预览可选且暂不可用，说明未核对的部分，不自行增加提交条件。`Build Reviewer PDF` 只生成预览，`Complete my submission` 才是本例的正式提交操作。

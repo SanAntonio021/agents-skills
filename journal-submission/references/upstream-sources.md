@@ -12,9 +12,9 @@
 ## journal-selection-bryce-twc
 
 - 仓库：https://github.com/brycewang-stanford/Awesome-Journal-Skills.git
-- 当前上游路径：`Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-wireless-communications`
+- 当前上游路径：`journals/engineering/Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-wireless-communications`
 - 接受时上游路径：`Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-wireless-communications`
-- 技能入口：`Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-wireless-communications/SKILL.md`
+- 技能入口：`journals/engineering/Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-wireless-communications/SKILL.md`
 - 已接受提交：`d08b584985bb7bd306607c40b47acdd061bb9c41`
 - 基线类型：`exact`
 - 更新策略：`review`
@@ -26,6 +26,11 @@
 - 本地期刊画像说明记录 TWC 红线与秒拒条目的结构改写。
 - 本地证据文件：`journal-submission/references/selection-upstream-source.md`
 - 本地证据文件：`journal-submission/references/journal-profiles.md`
+
+### 路径迁移证据
+
+- 迁移提交：`36b9177792d3c9752c3f1d582c8fdd1720c21980`
+- 上游提交 36b9177792d3c9752c3f1d582c8fdd1720c21980 将各期刊包统一移入 journals/<discipline>/，经 git rev-parse 核对四个期刊目录迁移前后 tree 完全一致。
 
 ### 已吸收
 
@@ -47,9 +52,9 @@
 ## journal-selection-bryce-tcom
 
 - 仓库：https://github.com/brycewang-stanford/Awesome-Journal-Skills.git
-- 当前上游路径：`Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-communications`
+- 当前上游路径：`journals/engineering/Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-communications`
 - 接受时上游路径：`Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-communications`
-- 技能入口：`Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-communications/SKILL.md`
+- 技能入口：`journals/engineering/Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-communications/SKILL.md`
 - 已接受提交：`d08b584985bb7bd306607c40b47acdd061bb9c41`
 - 基线类型：`exact`
 - 更新策略：`review`
@@ -61,6 +66,11 @@
 - 本地期刊画像说明记录 TCOM 红线与秒拒条目的结构改写。
 - 本地证据文件：`journal-submission/references/selection-upstream-source.md`
 - 本地证据文件：`journal-submission/references/journal-profiles.md`
+
+### 路径迁移证据
+
+- 迁移提交：`36b9177792d3c9752c3f1d582c8fdd1720c21980`
+- 上游提交 36b9177792d3c9752c3f1d582c8fdd1720c21980 将各期刊包统一移入 journals/<discipline>/，经 git rev-parse 核对四个期刊目录迁移前后 tree 完全一致。
 
 ### 已吸收
 
@@ -82,9 +92,9 @@
 ## journal-selection-bryce-tap
 
 - 仓库：https://github.com/brycewang-stanford/Awesome-Journal-Skills.git
-- 当前上游路径：`Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-antennas-and-propagation`
+- 当前上游路径：`journals/engineering/Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-antennas-and-propagation`
 - 接受时上游路径：`Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-antennas-and-propagation`
-- 技能入口：`Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-antennas-and-propagation/SKILL.md`
+- 技能入口：`journals/engineering/Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-antennas-and-propagation/SKILL.md`
 - 已接受提交：`d08b584985bb7bd306607c40b47acdd061bb9c41`
 - 基线类型：`exact`
 - 更新策略：`review`
@@ -96,6 +106,11 @@
 - 本地来源说明记录 TAP 画像格式的参考及其幽灵 TMTT 引用问题。
 - 本地证据文件：`journal-submission/references/selection-upstream-source.md`
 - 本地证据文件：`journal-submission/references/journal-profiles.md`
+
+### 路径迁移证据
+
+- 迁移提交：`36b9177792d3c9752c3f1d582c8fdd1720c21980`
+- 上游提交 36b9177792d3c9752c3f1d582c8fdd1720c21980 将各期刊包统一移入 journals/<discipline>/，经 git rev-parse 核对四个期刊目录迁移前后 tree 完全一致。
 
 ### 已吸收
 
@@ -118,9 +133,9 @@
 ## journal-selection-bryce-nature-communications
 
 - 仓库：https://github.com/brycewang-stanford/Awesome-Journal-Skills.git
-- 当前上游路径：`English-NaturalScience-Journal-Skills/skills/nature-communications`
+- 当前上游路径：`journals/multidisciplinary/English-NaturalScience-Journal-Skills/skills/nature-communications`
 - 接受时上游路径：`English-NaturalScience-Journal-Skills/skills/nature-communications`
-- 技能入口：`English-NaturalScience-Journal-Skills/skills/nature-communications/SKILL.md`
+- 技能入口：`journals/multidisciplinary/English-NaturalScience-Journal-Skills/skills/nature-communications/SKILL.md`
 - 已接受提交：`d08b584985bb7bd306607c40b47acdd061bb9c41`
 - 基线类型：`exact`
 - 更新策略：`review`
@@ -133,9 +148,14 @@
 - 本地证据文件：`journal-submission/references/selection-upstream-source.md`
 - 本地证据文件：`journal-submission/references/journal-profiles.md`
 
+### 路径迁移证据
+
+- 迁移提交：`36b9177792d3c9752c3f1d582c8fdd1720c21980`
+- 上游提交 36b9177792d3c9752c3f1d582c8fdd1720c21980 将各期刊包统一移入 journals/<discipline>/，经 git rev-parse 核对四个期刊目录迁移前后 tree 完全一致。
+
 ### 已吸收
 
-- Nature Communications 定位、跨领域意义、证据链红线和分流结构。
+- Nature Communications 定位、本领域同行重要推进口径、强制透明同行评审、数据/核心代码可用性红线与分流结构。
 
 ### 明确不吸收
 

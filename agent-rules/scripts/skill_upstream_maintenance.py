@@ -614,6 +614,19 @@ def validate_registry(
                                 source_error(source.id,
                                     f"{skill.name}/{source.id}: license path missing at accepted commit: {license_path}"
                                 )
+                            if (
+                                mirror_head
+                                and source.update_policy != "provenance_only"
+                                and git(
+                                    mirror.local_path,
+                                    ["cat-file", "-e", f"{mirror_head}:{license_path}"],
+                                ).returncode
+                                != 0
+                            ):
+                                source_error(
+                                    source.id,
+                                    f"{skill.name}/{source.id}: license path missing at current HEAD: {license_path}",
+                                )
                         if paths_migrated and SHA_PATTERN.fullmatch(source.path_migration_commit):
                             migration = source.path_migration_commit
                             migration_exists = git(

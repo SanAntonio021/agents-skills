@@ -1570,6 +1570,55 @@ class SkillUpstreamMaintenanceTests(unittest.TestCase):
         self.assertIn("接受时上游路径", rendered)
         self.assertIn(migration_commit, rendered)
 
+    def test_validate_flags_license_path_missing_at_current_head_except_provenance_only(self) -> None:
+        sub_license = self.mirror / "skills" / "LICENSE"
+        sub_license.write_text("MIT License\n", encoding="utf-8")
+        baseline = commit_all(self.mirror, "add pack license")
+
+        (self.mirror / "packs" / "skills").mkdir(parents=True, exist_ok=True)
+        run_git(self.mirror, "mv", "skills/source-skill", "packs/skills/source-skill")
+        run_git(self.mirror, "mv", "skills/LICENSE", "packs/skills/LICENSE")
+        migration_commit = commit_all(self.mirror, "move pack directory and pack license")
+
+        registry_text = (
+            self.registry.read_text(encoding="utf-8")
+            .replace(f'accepted_commit = "{self.baseline}"', f'accepted_commit = "{baseline}"')
+            .replace(
+                'upstream_path = "skills/source-skill"',
+                "\n".join(
+                    [
+                        'upstream_path = "packs/skills/source-skill"',
+                        'accepted_upstream_path = "skills/source-skill"',
+                        f'path_migration_commit = "{migration_commit}"',
+                        'path_migration_evidence = ["Moved into packs/skills with identical skill tree."]',
+                    ]
+                ),
+            )
+            .replace('license_paths = ["LICENSE"]', 'license_paths = ["LICENSE", "skills/LICENSE"]')
+        )
+        self.registry.write_text(registry_text, encoding="utf-8")
+        skills, mirrors = self.load()
+
+        validation = MODULE.validate_registry(skills, mirrors, self.skills)
+        self.assertEqual(validation["status"], "invalid")
+        self.assertEqual(validation["fatal_errors"], [])
+        self.assertTrue(
+            any(
+                "license path missing at current HEAD: skills/LICENSE" in item
+                for item in validation["source_errors"].get("example-source", [])
+            ),
+            validation,
+        )
+
+        provenance_text = registry_text.replace(
+            'baseline_kind = "exact"',
+            'baseline_kind = "exact"\nupdate_policy = "provenance_only"',
+        )
+        self.registry.write_text(provenance_text, encoding="utf-8")
+        prov_skills, prov_mirrors = self.load()
+        prov_validation = MODULE.validate_registry(prov_skills, prov_mirrors, self.skills)
+        self.assertEqual(prov_validation["status"], "ok", prov_validation["errors"])
+
     def test_prepare_review_does_not_touch_source_and_blocks_dirty_target(self) -> None:
         skills, mirrors = self.load()
         (self.mirror / "skills" / "source-skill" / "SKILL.md").write_text("# source v2\n", encoding="utf-8")

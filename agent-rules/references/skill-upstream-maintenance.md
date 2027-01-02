@@ -117,7 +117,7 @@ Windows 镜像管理器的 `clone`、`fetch` 和 `ls-remote` 保留已有 Git �
 
 脏镜像、非快进历史、许可证变化、上游路径删除或基线不可用时，不生成候选。许可证始终相对 `accepted_commit` 检查，不能用已审核提交跳过。只读诊断、网络重试和新建 zero-exposure 镜像可以直接执行；清理用户修改、强制重置、改 Windows ACL、修改 origin/branch、迁移接受基线或确认新上游路径前必须取得用户批准。
 
-上游路径移动经 Git 历史确认后，用 `upstream_path` 记录当前路径，用 `accepted_upstream_path` 保留 `accepted_commit` 当时的路径，并登记 `path_migration_commit` 和 `path_migration_evidence`。校验器必须确认接受提交是迁移提交的祖先、当前镜像包含迁移提交，且迁移前后的技能目录 tree 相同。路径确认只修正来源身份；`accepted_commit` 保持不变，迁移后真正发生的内容变化仍进入收益评估。以后本地真正吸收新提交时，同时把 `accepted_upstream_path` 更新到该接受提交对应的路径。
+上游路径移动经 Git 历史确认后，用 `upstream_path` 记录当前路径，用 `accepted_upstream_path` 保留 `accepted_commit` 当时的路径，并登记 `path_migration_commit` 和 `path_migration_evidence`。校验器必须确认接受提交是迁移提交的祖先、当前镜像包含迁移提交，且迁移前后的技能目录 tree 相同；非 `provenance_only` 来源的 `license_paths` 也须在接受提交与当前 HEAD 同时存在，子目录许可证随目录搬迁时须同步核对。路径确认只修正来源身份；`accepted_commit` 保持不变，迁移后真正发生的内容变化仍进入收益评估。以后本地真正吸收新提交时，同时把 `accepted_upstream_path` 更新到该接受提交对应的路径。
 
 当一个来源需要从仓库根同时跟踪运行时、启动器和技能子目录时，`upstream_path = "."` 保留仓库根范围，并用仓库相对的 `skill_entry_path` 明确真正的 `SKILL.md`。校验、差异和候选准备必须分别使用入口路径与跟踪范围，不能假定仓库根一定存在 `SKILL.md`。未登记 `skill_entry_path` 时，仍按 `<upstream_path>/SKILL.md` 处理，保持现有来源兼容。
 

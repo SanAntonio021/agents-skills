@@ -23,13 +23,13 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 
-OFFICECLI_VERSION = "1.0.166"
+OFFICECLI_VERSION = "1.0.169"
 ASSET_NAME = "officecli-win-x64.exe"
-EXPECTED_ASSET_SHA256 = "BB070C12E3B232D478232F1E701B897CEB9EF4BEF1A2A606A79FCF58DE0A8DBF"
-EXPECTED_SUMS_SHA256 = "2C98B8EF87CBA2C5D5192E555484E1CDD983ECEF3CBCE62B3D541D5E7BC52553"
-ASSET_URL = "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.166/officecli-win-x64.exe"
-SUMS_URL = "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.166/SHA256SUMS"
-DEFAULT_TARGET = Path(r"D:\BaiduSyncdisk\.agents\tools\officecli\v1.0.166\officecli.exe")
+EXPECTED_ASSET_SHA256 = "A6C0BF845B0E3328B3D60290624D30084CD76F1EDAAD2A19DB722ACDDF820936"
+EXPECTED_SUMS_SHA256 = "A25988A36E1AF11756EA439D6097010F9EFF619B7F099CB6851A72A9B8ECEC52"
+ASSET_URL = "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.169/officecli-win-x64.exe"
+SUMS_URL = "https://github.com/iOfficeAI/OfficeCLI/releases/download/v1.0.169/SHA256SUMS"
+DEFAULT_TARGET = Path(r"D:\BaiduSyncdisk\.agents\tools\officecli\v1.0.169\officecli.exe")
 LOCK_NAME = ".officecli_repair.lock"
 LOCK_TIMEOUT_SECONDS = 5.0
 

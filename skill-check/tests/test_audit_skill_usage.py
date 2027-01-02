@@ -603,7 +603,11 @@ class AuditSkillUsageTests(unittest.TestCase):
 
         evidence = summary["usage_evidence"].get("beta-skill", [])
         self.assertFalse(any("expanded_slash_command" in item.get("evidence_kinds", []) for item in evidence))
-        self.assertEqual(summary["warnings"]["unmapped_request_count"], 1)
+        self.assertEqual(len(evidence), 1)
+        self.assertEqual(evidence[0]["evidence_kinds"], ["skill_tool_use"])
+        self.assertEqual(evidence[0]["request_ref"], AUDIT.short_request_ref("queued-boundary", "queued"))
+        self.assertEqual(summary["warnings"]["unmapped_request_count"], 0)
+        self.assertFalse(any(item["source"]["line"] == 2 for item in summary["classifications"]["疑似漏用"]))
 
     def test_claude_multiple_ide_hints_preserve_slash_command_attribution(self) -> None:
         self.write_jsonl(self.codex / "sample.jsonl", [])
@@ -1581,6 +1585,80 @@ class AuditSkillUsageTests(unittest.TestCase):
         AUDIT.add_candidates(msg_claude, inventory, matcher, set(), candidates, args)
         self.assertEqual(len(candidates.items()), 1)
 
+
+    def test_claude_empty_queued_prompt_remains_unmapped_boundary(self) -> None:
+        self.write_jsonl(self.codex / "sample.jsonl", [])
+        self.write_jsonl(self.telemetry / "sample.jsonl", [])
+        rows = [
+            {"type": "user", "uuid": "u1", "promptId": "p1", "sessionId": "queued-empty",
+             "timestamp": "2026-01-02T00:00:00Z", "message": {"content": "Initial request"}},
+            {"type": "attachment", "uuid": "queued", "parentUuid": "u1",
+             "sessionId": "queued-empty", "attachment": {
+                 "type": "queued_command", "commandMode": "prompt", "prompt": "",
+             }},
+            {"type": "assistant", "uuid": "call1", "parentUuid": "queued", "sessionId": "queued-empty",
+             "timestamp": "2026-01-02T00:00:02Z", "message": {"content": [
+                 {"type": "tool_use", "name": "Skill", "id": "queued-empty-call", "input": {"skill": "beta-skill"}}
+             ]}},
+        ]
+        self.write_jsonl(self.claude / "sample.jsonl", rows)
+        summary = self.run_audit()
+        self.assertEqual(summary["warnings"]["unmapped_request_count"], 1)
+
+    def test_codex_list_command_with_windows_backslashes_counts_skill_read(self) -> None:
+        self.write_jsonl(self.claude / "sample.jsonl", [])
+        self.write_jsonl(self.telemetry / "sample.jsonl", [])
+        rows = [
+            {"type": "session_meta", "payload": {"id": "win-list-cmd", "cwd": "D:\\project"}},
+            {"timestamp": "2026-01-02T00:00:00Z", "type": "event_msg", "payload": {
+                "type": "item_completed", "turn_id": "turn-1",
+                "item": {"type": "UserMessage", "id": "msg-1", "content": [
+                    {"type": "text", "text": "请按 beta-skill 检查这份材料"}
+                ]}
+            }},
+            {"timestamp": "2026-01-02T00:00:01Z", "type": "event_msg", "payload": {
+                "type": "item_completed", "turn_id": "turn-1",
+                "item": {
+                    "type": "CommandExecution",
+                    "id": "exec-1",
+                    "status": "completed",
+                    "exit_code": 0,
+                    "command": [
+                        "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                        "-Command",
+                        "$sk='C:\\skills'; Get-Content \"$sk\\beta-skill\\SKILL.md\" -Encoding UTF8",
+                    ],
+                },
+            }},
+        ]
+        self.write_jsonl(self.codex / "sample.jsonl", rows)
+        summary = self.run_audit()
+        self.assertIn("beta-skill", summary["usage_evidence"])
+        self.assertEqual(summary["classifications"]["疑似漏用"], [])
+
+    def test_t3_server_error_recovery_wrapper_is_stripped_before_candidate_matching(self) -> None:
+        self.write_jsonl(self.claude / "sample.jsonl", [])
+        self.write_jsonl(self.telemetry / "sample.jsonl", [])
+        rows = [
+            {"type": "session_meta", "payload": {"id": "t3-err-wrap", "cwd": "D:\\project"}},
+            {"timestamp": "2026-01-02T00:00:00Z", "type": "event_msg", "payload": {
+                "type": "item_completed", "turn_id": "turn-1",
+                "item": {"type": "UserMessage", "id": "msg-1", "content": [{"type": "text", "text": (
+                    "Note: T3 Code stopped your previous turn because of a server error, not because of the user. "
+                    "A tool call mentioning beta-skill was cut short.\n\nNote: the T3 server restarted."
+                )}]}
+            }},
+            {"timestamp": "2026-01-02T00:00:05Z", "type": "event_msg", "payload": {
+                "type": "item_completed", "turn_id": "turn-2",
+                "item": {"type": "UserMessage", "id": "msg-2", "content": [{"type": "text", "text": (
+                    "Note: T3 Code stopped your previous turn because of a server error, not because of the user. "
+                    "A tool call mentioning beta-skill was cut short.\n\nUser message:\n继续"
+                )}]}
+            }},
+        ]
+        self.write_jsonl(self.codex / "sample.jsonl", rows)
+        summary = self.run_audit()
+        self.assertEqual(summary["classifications"]["疑似漏用"], [])
 
 if __name__ == "__main__":
     unittest.main()

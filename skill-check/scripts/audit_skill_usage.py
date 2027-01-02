@@ -1054,8 +1054,14 @@ READ_COMMAND_MARKERS = (
 )
 
 
+def codex_command_text(raw_command: Any) -> str:
+    if isinstance(raw_command, list):
+        return " ".join(str(part) for part in raw_command if part is not None)
+    return str(raw_command or "")
+
+
 def codex_command_reads_skill(item: dict[str, Any]) -> bool:
-    command = str(item.get("command") or "")
+    command = codex_command_text(item.get("command"))
     lowered = command.lower()
     if "skill.md" not in lowered or not any(marker in lowered for marker in READ_COMMAND_MARKERS):
         return False
@@ -1141,12 +1147,20 @@ def decode_antigravity_arg(value: Any) -> str:
 T3_NON_USER_PROMPT_RE = re.compile(
     r"\A\s*(?:\[T3 Code:[^\r\n]*\bnot (?:from )?the user\b[^\r\n]*\]|Delegated task )"
 )
+T3_SERVER_ERROR_STOP_RE = re.compile(
+    r"\A\s*Note: T3 Code stopped your previous turn because of a server error, not because of the user\."
+)
 
 
 def is_t3_non_user_prompt(text: str) -> bool:
     cleaned = re.sub(
         r"<t3_code_instructions>.*?</t3_code_instructions>", "", text, flags=re.DOTALL
     )
+    if T3_SERVER_ERROR_STOP_RE.search(cleaned):
+        parts = re.split(r"(?:\r?\n){2,}User message:\r?\n", cleaned, maxsplit=1)
+        if len(parts) < 2 or not parts[1].strip():
+            return True
+        cleaned = parts[1]
     return bool(T3_NON_USER_PROMPT_RE.search(cleaned))
 
 
@@ -1158,7 +1172,7 @@ def strip_t3_context_wrappers(text: str) -> str:
         r"<assistant_citations\b[^>]*>.*?</assistant_citations>", "", text, flags=re.DOTALL
     )
     text = re.sub(r"<t3_context\b[^>]*>.*?</t3_context>", "", text, flags=re.DOTALL)
-    if re.match(r"\s*Context handoff \([^)\r\n]+\):", text):
+    if re.match(r"\s*Context handoff \([^)\r\n]+\):", text) or T3_SERVER_ERROR_STOP_RE.search(text):
         parts = re.split(r"(?:\r?\n){2,}User message:\r?\n", text, maxsplit=1)
         text = parts[1] if len(parts) == 2 else ""
     return text
@@ -1749,7 +1763,8 @@ def scan_codex_history(
                     and item.get("type") == "CommandExecution"
                     and codex_command_reads_skill(item)
                 ):
-                    matched_keys = command_skill_keys(str(item.get("command") or ""), inventory)
+                    cmd_text = codex_command_text(item.get("command"))
+                    matched_keys = command_skill_keys(cmd_text, inventory)
                     if not matched_keys:
                         continue
                     request_id = payload_turn_id or current_turn_id
@@ -1767,7 +1782,7 @@ def scan_codex_history(
                     ):
                         continue
                     command_events.append(
-                        (request_id, timestamp, str(item.get("command") or ""), source, item, matched_keys)
+                        (request_id, timestamp, cmd_text, source, item, matched_keys)
                     )
                     continue
 
@@ -2008,7 +2023,29 @@ def scan_claude_history(
                         and attachment.get("commandMode") == "prompt"
                     )
                     if queued_user_prompt:
-                        request_boundaries.add(row_id)
+                        queued_text = claude_text_content({"content": attachment.get("prompt")})
+                        queued_ts = str(attachment.get("timestamp") or timestamp)
+                        if queued_text.strip():
+                            nodes[row_id] = ("user", parent_id)
+                            users[row_id] = MessageRecord(
+                                host="claude",
+                                session_id=session_id,
+                                timestamp=queued_ts,
+                                text=queued_text,
+                                source=source,
+                                message_id=row_id,
+                                request_id=row_id,
+                            )
+                            if (
+                                not claude_host_generated_prompt(row, queued_text)
+                                and not claude_host_generated_prompt(attachment, queued_text)
+                                and timestamp_in_window(
+                                    queued_ts, window, warnings, source, target="Claude queued user record"
+                                )
+                            ):
+                                candidate_users_in_window.add(row_id)
+                        else:
+                            request_boundaries.add(row_id)
                     else:
                         host_context[row_id] = (recorded_session_id, prompt_id)
 

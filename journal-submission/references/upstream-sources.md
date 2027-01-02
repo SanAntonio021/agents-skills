@@ -13,9 +13,9 @@
 
 - 仓库：https://github.com/brycewang-stanford/Awesome-Journal-Skills.git
 - 当前上游路径：`journals/engineering/Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-wireless-communications`
-- 接受时上游路径：`Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-wireless-communications`
+- 接受时上游路径：`journals/engineering/Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-wireless-communications`
 - 技能入口：`journals/engineering/Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-wireless-communications/SKILL.md`
-- 已接受提交：`d08b584985bb7bd306607c40b47acdd061bb9c41`
+- 已接受提交：`c5a83499eca4af7a90cb7647157e70a95d6d66ae`
 - 基线类型：`exact`
 - 更新策略：`review`
 - 许可证：`MIT`
@@ -27,14 +27,9 @@
 - 本地证据文件：`journal-submission/references/selection-upstream-source.md`
 - 本地证据文件：`journal-submission/references/journal-profiles.md`
 
-### 路径迁移证据
-
-- 迁移提交：`36b9177792d3c9752c3f1d582c8fdd1720c21980`
-- 上游提交 36b9177792d3c9752c3f1d582c8fdd1720c21980 将各期刊包统一移入 journals/<discipline>/，经 git rev-parse 核对四个期刊目录迁移前后 tree 完全一致。
-
 ### 已吸收
 
-- TWC 定位、证据链红线、秒拒条件和分流结构。
+- TWC 定位（含无线原型/系统实测验证）、证据链红线、秒拒条件和分流结构。
 
 ### 明确不吸收
 
@@ -47,15 +42,15 @@
 ### 许可证监控
 
 - `LICENSE`
-- `Engineering-Technology-Journal-Skills/LICENSE`
+- `journals/engineering/Engineering-Technology-Journal-Skills/LICENSE`
 
 ## journal-selection-bryce-tcom
 
 - 仓库：https://github.com/brycewang-stanford/Awesome-Journal-Skills.git
 - 当前上游路径：`journals/engineering/Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-communications`
-- 接受时上游路径：`Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-communications`
+- 接受时上游路径：`journals/engineering/Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-communications`
 - 技能入口：`journals/engineering/Engineering-Technology-Journal-Skills/skills/ieee-transactions-on-communications/SKILL.md`
-- 已接受提交：`d08b584985bb7bd306607c40b47acdd061bb9c41`
+- 已接受提交：`c5a83499eca4af7a90cb7647157e70a95d6d66ae`
 - 基线类型：`exact`
 - 更新策略：`review`
 - 许可证：`MIT`
@@ -67,14 +62,9 @@
 - 本地证据文件：`journal-submission/references/selection-upstream-source.md`
 - 本地证据文件：`journal-submission/references/journal-profiles.md`
 
-### 路径迁移证据
-
-- 迁移提交：`36b9177792d3c9752c3f1d582c8fdd1720c21980`
-- 上游提交 36b9177792d3c9752c3f1d582c8fdd1720c21980 将各期刊包统一移入 journals/<discipline>/，经 git rev-parse 核对四个期刊目录迁移前后 tree 完全一致。
-
 ### 已吸收
 
-- TCOM 定位、证据链红线、秒拒条件和分流结构。
+- TCOM 定位、无线/MIMO/毫米波受众分流说明、证据链红线、秒拒条件和分流结构。
 
 ### 明确不吸收
 
@@ -87,7 +77,7 @@
 ### 许可证监控
 
 - `LICENSE`
-- `Engineering-Technology-Journal-Skills/LICENSE`
+- `journals/engineering/Engineering-Technology-Journal-Skills/LICENSE`
 
 ## journal-selection-bryce-tap
 
@@ -128,15 +118,14 @@
 ### 许可证监控
 
 - `LICENSE`
-- `Engineering-Technology-Journal-Skills/LICENSE`
 
 ## journal-selection-bryce-nature-communications
 
 - 仓库：https://github.com/brycewang-stanford/Awesome-Journal-Skills.git
 - 当前上游路径：`journals/multidisciplinary/English-NaturalScience-Journal-Skills/skills/nature-communications`
-- 接受时上游路径：`English-NaturalScience-Journal-Skills/skills/nature-communications`
+- 接受时上游路径：`journals/multidisciplinary/English-NaturalScience-Journal-Skills/skills/nature-communications`
 - 技能入口：`journals/multidisciplinary/English-NaturalScience-Journal-Skills/skills/nature-communications/SKILL.md`
-- 已接受提交：`d08b584985bb7bd306607c40b47acdd061bb9c41`
+- 已接受提交：`c5a83499eca4af7a90cb7647157e70a95d6d66ae`
 - 基线类型：`exact`
 - 更新策略：`review`
 - 许可证：`MIT`
@@ -147,11 +136,6 @@
 - 本地期刊画像说明记录 Nature Communications 红线与秒拒条目的结构改写。
 - 本地证据文件：`journal-submission/references/selection-upstream-source.md`
 - 本地证据文件：`journal-submission/references/journal-profiles.md`
-
-### 路径迁移证据
-
-- 迁移提交：`36b9177792d3c9752c3f1d582c8fdd1720c21980`
-- 上游提交 36b9177792d3c9752c3f1d582c8fdd1720c21980 将各期刊包统一移入 journals/<discipline>/，经 git rev-parse 核对四个期刊目录迁移前后 tree 完全一致。
 
 ### 已吸收
 
@@ -168,6 +152,6 @@
 ### 许可证监控
 
 - `LICENSE`
-- `English-NaturalScience-Journal-Skills/LICENSE`
+- `journals/multidisciplinary/English-NaturalScience-Journal-Skills/LICENSE`
 
 发现更新后只生成隔离候选和测试报告；用户逐项批准前，不修改本地技能源码。
